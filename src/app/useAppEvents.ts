@@ -5,6 +5,7 @@ import {
   AniListHistoryStatus,
   AppSettings,
   DetectedMediaSession,
+  LibraryStatus,
   RelationsUpdatedEvent,
   ScanSummary,
   SyncSummary,
@@ -20,6 +21,8 @@ import { log } from "@/lib/log";
 /** Handlers for every backend event; always called with the latest render's closures */
 export interface AppEventHandlers {
   libraryChanged: (summary: ScanSummary) => void;
+  /** A library folder went offline or came back */
+  libraryStatusChanged: (status: LibraryStatus) => void;
   torrentAutoDownloaded: (event: TorrentAutoDownloadedEvent) => void;
   /** A sign-in finished: the account now stored */
   authUpdated: (account: AccountInfo) => void;
@@ -45,6 +48,7 @@ export interface AppEventHandlers {
 
 const EVENTS: [string, Exclude<keyof AppEventHandlers, "ready">][] = [
   ["library-changed", "libraryChanged"],
+  ["library-status-changed", "libraryStatusChanged"],
   ["torrent-auto-downloaded", "torrentAutoDownloaded"],
   ["tracker-auth-updated", "authUpdated"],
   ["settings-changed", "settingsChanged"],

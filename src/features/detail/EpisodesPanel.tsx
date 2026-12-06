@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronRight,
   CircleHelp,
+  CloudOff,
   Film,
   FolderOpen,
   FolderTree,
@@ -15,6 +16,7 @@ import { AnimeEntry, LocalEpisodeFile } from "@/lib/types";
 import { toraApi } from "@/lib/api";
 import { formatBytes, plural } from "@/lib/format";
 import { useToast } from "@/contexts/toast";
+import { useOfflineFolders } from "@/contexts/library";
 import {
   EXTRA_KIND_LABELS,
   EXTRA_KIND_ORDER,
@@ -67,6 +69,7 @@ interface FileRow {
 /** A windowed list of file rows: only the visible ones (+ overscan) are mounted. */
 const FileRows: React.FC<{ rows: FileRow[]; releases: Release[] }> = ({ rows, releases }) => {
   const showToast = useToast();
+  const offlineFolders = useOfflineFolders();
   const [scrollTop, setScrollTop] = useState(0);
   const height = Math.min(rows.length * ROW_HEIGHT, LIST_MAX_HEIGHT);
   const first = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
@@ -85,11 +88,12 @@ const FileRows: React.FC<{ rows: FileRow[]; releases: Release[] }> = ({ rows, re
           const color = colorOf(row.releaseIndex);
           const release = releases[row.releaseIndex];
           const weak = f.match_kind === "folder" || f.match_kind === "fuzzy";
+          const offline = offlineFolders.has(f.folder_id);
           return (
             <div
               key={f.id}
               className={`absolute inset-x-0 flex items-center gap-2 px-3 text-xs hover:bg-bg-tertiary/60 shadow-[inset_0_-1px_0_0_rgb(var(--border-subtle))] ${
-                f.watched ? "opacity-60" : ""
+                offline ? "opacity-50" : f.watched ? "opacity-60" : ""
               }`}
               style={{ top: (first + i) * ROW_HEIGHT, height: ROW_HEIGHT }}
             >
@@ -121,6 +125,11 @@ const FileRows: React.FC<{ rows: FileRow[]; releases: Release[] }> = ({ rows, re
                   title={f.match_kind === "folder" ? "Matched by folder" : "Fuzzy title match"}
                 >
                   {f.match_kind === "folder" ? <FolderTree className="w-3.5 h-3.5" /> : <CircleHelp className="w-3.5 h-3.5" />}
+                </span>
+              )}
+              {offline && (
+                <span className="shrink-0 text-text-muted" title="Library folder offline: this file can't be read right now">
+                  <CloudOff className="w-3.5 h-3.5" />
                 </span>
               )}
               <span className="w-16 shrink-0 text-right text-[10px] font-mono text-text-muted">{formatBytes(f.file_size)}</span>
@@ -160,6 +169,7 @@ export const EpisodesPanel: React.FC<{
   onMissingEpisode: () => void;
 }> = ({ anime, files, progress, playingEpisode = null, onMissingEpisode }) => {
   const showToast = useToast();
+  const offlineFolders = useOfflineFolders();
   const total = anime.episodes;
   const pinned = usePinnedRelease(anime.id);
   const [filterKey, setFilterKey] = useState<string | null>(null);
@@ -226,8 +236,11 @@ export const EpisodesPanel: React.FC<{
   // The known total (more only when progress or files go past it); 12 cells while the total is unknown
   const gridCount = Math.max(total || 12, progress, ...anime.available_episodes, ...onDisk);
 
+  /** The file that plays this episode (the filtered release's, else the usual pick) */
+  const episodeFile = (ep: number) => (filtered ? releaseFile(filtered, ep, total) : fileByEpisode.get(ep));
+
   const playEpisode = async (ep: number) => {
-    const file = filtered ? releaseFile(filtered, ep, total) : fileByEpisode.get(ep);
+    const file = episodeFile(ep);
     if (!file) {
       onMissingEpisode();
       return;
@@ -343,8 +356,12 @@ export const EpisodesPanel: React.FC<{
           const hasLocal = onDisk.has(epNum);
           const isWatched = epNum <= progress;
           const copies = filtered ? 0 : releasesPerEpisode.get(epNum) ?? 0;
+          const fileFolder = hasLocal && offlineFolders.size > 0 ? episodeFile(epNum)?.folder_id : undefined;
+          const offline = fileFolder !== undefined && offlineFolders.has(fileFolder);
           let btnClass = "bg-bg-tertiary text-text-muted border-border-subtle hover:border-text-secondary";
-          if (hasLocal && !isWatched) {
+          if (offline) {
+            btnClass = "bg-bg-tertiary/60 text-text-muted border-dashed border-text-muted/50 hover:border-text-secondary";
+          } else if (hasLocal && !isWatched) {
             btnClass =
               "bg-amber-500/20 text-amber-300 border-amber-500/60 font-bold hover:bg-amber-500 hover:text-black shadow-sm";
           } else if (hasLocal && isWatched) {
@@ -357,9 +374,11 @@ export const EpisodesPanel: React.FC<{
               key={epNum}
               onClick={() => playEpisode(epNum)}
               title={
-                hasLocal
-                  ? `Play episode ${epNum}${copies > 1 ? ` (${copies} releases)` : ""}`
-                  : `Episode ${epNum} — search torrents`
+                offline
+                  ? `Episode ${epNum} — library folder offline`
+                  : hasLocal
+                    ? `Play episode ${epNum}${copies > 1 ? ` (${copies} releases)` : ""}`
+                    : `Episode ${epNum} — search torrents`
               }
               className={`relative py-1.5 rounded-md text-xs font-mono border transition flex items-center justify-center ${btnClass} ${
                 epNum === playingEpisode ? "ring-2 ring-accent ring-offset-1 ring-offset-bg-primary" : ""

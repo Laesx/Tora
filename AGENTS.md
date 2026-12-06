@@ -113,6 +113,7 @@ Tora/
 │   │   ├── customLists.ts                # AniList custom lists context (`useCustomLists`), optimistic membership edit, coverage helper
 │   │   ├── anilistHistory.ts             # AniList activity import context (`useAniListHistory`), `importProgress`
 │   │   ├── scoreFormat.ts                # The AniList account's score format (`useScoreFormat`)
+│   │   ├── library.ts                    # Library folders that can't be read right now (`useOfflineFolders`: folder id → offline since)
 │   │   ├── tracker.ts                    # The active tracker + signed-in account (`useTracker`: name, `signedIn`, `link`, `animeUrl`, `supports(feature)`)
 │   │   └── titles.ts                     # Display title language (`useAnimeTitle`, `altTitles`, `displayTitle` for plain helpers)
 │   ├── hooks/                            # Generic hooks
@@ -368,6 +369,9 @@ Rules that keep it that way:
   - Worker thread blocks in the Windows kernel with **0.00% idle CPU** (`GetQueuedCompletionStatus`).
   - Coalesces burst file system notifications (250ms debounce) to handle bulk torrent additions, file unpacks, or temporary file renames without stutter.
   - Dynamically reloads watched directory handles on folder add/remove by posting a zero-key completion packet (`PostQueuedCompletionStatus`).
+  - **Recovers on its own** (`win32_monitor::Monitor`): a folder that can't be watched (offline share, unplugged drive, a read that failed after a disconnect or sleep) goes to the `tora-library-probe` thread, which probes it off the monitor thread (an unreachable share blocks ~20 s per probe) every 30 s (`RETRY_INTERVAL`), or at once on `retry_offline_folders` (Settings → Library "Retry now", `RETRY_KEY`). Once it can be read it is watched again and rescanned (`MonitorMsg::Rescan` → `Database::quick_scan_folders`); so is a folder whose read overflowed (too many changes at once).
+  - **Watched network folders are checked too** (`is_network_folder`: a UNC path or a `DRIVE_REMOTE` drive, never a local disk, which reports its own errors and could be woken from sleep): a network drive can stay mounted while its server is gone (an rclone / WinFsp mount), and its pending read then never fails. The prober checks those every 30 s (`ProbeMsg::Watched`); one that can't be read goes back to the monitor (`LOST_KEY` → `drop_unreadable`: the read is cancelled, the folder is offline and waits like the others). `retry_offline_folders` and a full scan (`scan_library`, F5) check every folder at once.
+  - Every watched entry has exactly one read pending. Completion keys are never reused; a reload cancels the reads (`CancelIoEx`) and keeps the entries in `retired` until their abort completion arrives, because the kernel writes into the `OVERLAPPED` until then.
 - **Atomic Delta Handling (`Database::handle_directory_change_events`)**:
   - Handles `Added`, `Removed`, and `Renamed` notifications in a single SQLite transaction without full directory rescans.
   - Emits the `library-changed` Tauri event with `ScanSummary` so the frontend updates instantly.
@@ -376,10 +380,19 @@ Rules that keep it that way:
   - A link is a fallback for files whose title names nothing, not an override (section 3). After a scan links a folder, the unmatched files are matched again for those entries.
   - Folder renames in Windows Explorer automatically update `anime_entries.custom_folder`.
 - **Matches are never sticky**: scans and rematches write what the file resolves to now, also when that is "nothing". A full scan ("Rescan") ends with a rematch of every indexed file (each one parsed again from its path, ~1 s for 11,000 files), so it repairs wrong matches. A folder whose root is missing (unplugged drive) keeps its rows.
+- **Offline is not deleted**:
+  - A folder link is cleared only when the folder is gone *and* what holds it can be read: the deepest library folder containing it, else its drive or share root (`anchor_of`, probed once per scan through `Reachability`).
+  - A scan keeps the rows under any directory the walk couldn't read (`kept_by_walk_errors`). A folder that stopped being readable mid-walk counts as not scanned.
+  - Scans and the watcher read folders through `library_folder_rows` (no disk access). Only `list_library_folders` (the UI) asks for drive space, once per drive.
+- **Offline folders are a view state** (no "network drive" setting: offline = the folder can't be read, whatever the drive):
+  - The watcher owns `Database::offline_folders` (folder id → since, in memory, never stored): a folder it can't watch is offline, one watched again is online. Each change goes out as `library-status-changed` (`LibraryStatus`: the offline folders + `changed_anime_ids`, which the frontend refetches); `get_library_status` gives the current set.
+  - `AnimeEntry.offline_episodes` (computed with `available_episodes`, `episode_availability`): episodes whose every copy is in an offline folder. Hints: the progress bar's strip (faded), the episodes panel (dimmed file rows, dashed grid cells), Continue watching (dimmed, sorted last), Settings → Library (offline since, Retry now).
+  - Offline files still count as on disk everywhere else (torrents never re-download them, Stats and sorting don't move).
 - **System and Hidden File Filtering**:
   - The scanner filters out Windows hidden and system files/directories (`FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM`) such as `$RECYCLE.BIN`, `.git`, or hidden OS thumbnails.
 
 ### 5. Playback Recognition, Scrobbling & Optimistic Stepping
+- **Playing a file** (`play_episode_file`, every play button): a file in an offline library folder is refused with "<folder> can't be reached right now", without touching the disk; any other file must open and give one byte within 5 s (`check_readable`: a network drive can answer from a cached listing while its files can't be read) before the player starts.
 - **Already-Seen Episode Suppression**:
   - The scrobbler countdown timer (`elapsed_seconds`) **only** advances if the detected episode is strictly greater than the user's current progress (`detected_ep > user_progress`).
   - If a user rewinds or rewatches an episode (`detected_ep <= user_progress`), `elapsed_seconds` stays reset to `0` and auto-scrobbling is suppressed to prevent accidental regressions or redundant notifications.

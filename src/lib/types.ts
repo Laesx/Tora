@@ -69,6 +69,8 @@ export interface AnimeEntry {
   // Local library state
   local_episode_count: number;
   available_episodes: number[];
+  /** Episodes whose every copy is in a library folder that can't be read right now */
+  offline_episodes: number[];
 }
 
 export interface MediaTag {
@@ -369,6 +371,20 @@ export interface DriveStorageSummary {
   anime_bytes: number;
   anime_file_count: number;
   folder_count: number;
+}
+
+/** A library folder that can't be read right now (unplugged drive, network drive offline) */
+export interface OfflineFolder {
+  folder_id: number;
+  /** Unix seconds it went offline */
+  since: number;
+}
+
+/** `get_library_status`, `library-status-changed` */
+export interface LibraryStatus {
+  offline: OfflineFolder[];
+  /** Entries with files in the folders that changed (event only): refetch these */
+  changed_anime_ids: number[];
 }
 
 export interface ScanSummary {

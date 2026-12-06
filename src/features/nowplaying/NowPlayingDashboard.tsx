@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { CalendarCheck, CalendarPlus, Clock, Film, HardDrive, Play, Tv } from "lucide-react";
+import { CalendarCheck, CalendarPlus, Clock, CloudOff, Film, HardDrive, Play, Tv } from "lucide-react";
 import { AnimeEntry, WatchStats } from "@/lib/types";
 import { getOptimizedCoverUrl } from "@/lib/covers";
 import { toraApi } from "@/lib/api";
@@ -49,6 +49,9 @@ export function followRenamedNowPlayingList(old: string, name: string) {
 const CONTINUE_LIMIT = 12;
 const RECENT_DAYS = 14;
 const WATCHING = ["CURRENT", "REPEATING"];
+
+/** The next episode is only in a library folder that can't be read right now. */
+const nextOffline = (a: AnimeEntry) => (a.offline_episodes ?? []).includes(a.user_progress + 1);
 
 /**
  * Watch time left on an anime that finished airing (episode count known); 24 min/episode when the
@@ -104,7 +107,8 @@ export const NowPlayingDashboard: React.FC<NowPlayingDashboardProps> = ({
             a.available_episodes.includes(a.user_progress + 1) &&
             (listFilter === null || !!membership(a.id)?.lists.includes(listFilter))
         )
-        .sort((a, b) => b.updated_at - a.updated_at),
+        // Next episode in an offline library folder: after the ones that play now
+        .sort((a, b) => Number(nextOffline(a)) - Number(nextOffline(b)) || b.updated_at - a.updated_at),
     [animeList, listFilter, membership]
   );
 
@@ -228,6 +232,7 @@ export const NowPlayingDashboard: React.FC<NowPlayingDashboardProps> = ({
               const next = a.user_progress + 1;
               const more = unwatchedOnDisk(a).length - 1;
               const left = timeToFinish(a, skipOpEd);
+              const offline = nextOffline(a);
               return (
                 <button
                   key={a.id}
@@ -237,8 +242,14 @@ export const NowPlayingDashboard: React.FC<NowPlayingDashboardProps> = ({
                     e.stopPropagation();
                     setMenu({ anime: a, x: e.clientX, y: e.clientY });
                   }}
-                  title={`Play episode ${next}`}
-                  className="group flex items-center gap-3 p-2.5 rounded-xl bg-bg-primary border border-border-subtle hover:border-accent/60 text-left transition focus:outline-none"
+                  title={
+                    offline
+                      ? `Episode ${next} is in a library folder that can't be read right now`
+                      : `Play episode ${next}`
+                  }
+                  className={`group flex items-center gap-3 p-2.5 rounded-xl bg-bg-primary border border-border-subtle hover:border-accent/60 text-left transition focus:outline-none ${
+                    offline ? "opacity-60" : ""
+                  }`}
                 >
                   <div className="relative w-11 h-16 shrink-0 rounded-lg overflow-hidden">
                     <img
@@ -255,7 +266,14 @@ export const NowPlayingDashboard: React.FC<NowPlayingDashboardProps> = ({
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-bold text-text-primary truncate">{titleOf(a)}</div>
-                    <div className="text-[11px] font-semibold text-emerald-400 mt-1">Ep {next} ready</div>
+                    {offline ? (
+                      <div className="text-[11px] font-semibold text-text-muted mt-1 flex items-center gap-1">
+                        <CloudOff className="w-3 h-3 shrink-0" />
+                        Ep {next} offline
+                      </div>
+                    ) : (
+                      <div className="text-[11px] font-semibold text-emerald-400 mt-1">Ep {next} ready</div>
+                    )}
                     <div className="text-[10px] text-text-muted mt-0.5">
                       {a.user_progress}/{a.episodes ?? "?"}
                       {more > 0 ? ` · +${more} more on disk` : ""}

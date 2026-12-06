@@ -77,6 +77,9 @@ pub struct AnimeEntry {
     // Computed local library fields
     pub local_episode_count: u32,
     pub available_episodes: Vec<u32>,
+    /// Episodes whose every copy is in a library folder that can't be read right now (computed, never stored).
+    #[serde(default)]
+    pub offline_episodes: Vec<u32>,
     // Tracker sync bookkeeping
     /// `true` while a local change has not been confirmed by the tracker yet.
     #[serde(default)]
@@ -829,6 +832,14 @@ pub fn normalize_dir_key(path: &str) -> String {
     key
 }
 
+/// `child_key` is strictly inside `dir_key` (both [`normalize_dir_key`] keys), by whole path segments.
+pub fn key_within(child_key: &str, dir_key: &str) -> bool {
+    !dir_key.is_empty()
+        && child_key.len() > dir_key.len()
+        && child_key.starts_with(dir_key)
+        && child_key[dir_key.len()..].starts_with('\\')
+}
+
 /// Episode `n` exists in an anime with `episodes` episodes (unknown totals accept any number but 0).
 fn is_valid_episode(n: u32, episodes: Option<u32>) -> bool {
     n != 0 && episodes.map_or(true, |max| max == 0 || n <= max)
@@ -1546,6 +1557,9 @@ pub struct Database {
     /// Which account database is attached: bumped by every switch, which holds it for writing. Work that
     /// started for one account writes through [`Database::for_account`], so it never lands in another's.
     account_epoch: RwLock<u64>,
+    /// Library folders the watcher can't read right now (folder id → unix second it went offline). A view
+    /// state, never stored: nothing of an offline folder is deleted.
+    offline_folders: RwLock<HashMap<i64, i64>>,
 }
 
 /// AniList ids of the demo entries the removed seed used to insert.
@@ -1651,7 +1665,31 @@ const ENTRY_SELECT_COLUMNS: &str = "id, anilist_id, mal_id, title_romaji, title_
     user_started_at, user_completed_at, sync_pending, anilist_list_entry_id,
     start_date, end_date, custom_synonyms_json";
 
-fn row_to_entry(row: &rusqlite::Row<'_>, avail: Vec<u32>) -> rusqlite::Result<AnimeEntry> {
+/// An anime's episodes on disk from its `(episode, folder)` rows: every episode, and the ones whose every
+/// copy is in an offline folder. Both sorted, without duplicates.
+fn episode_availability(
+    rows: impl IntoIterator<Item = (u32, i64)>,
+    offline: &HashMap<i64, i64>,
+) -> (Vec<u32>, Vec<u32>) {
+    let mut all: Vec<u32> = Vec::new();
+    let mut online: HashSet<u32> = HashSet::new();
+    for (ep, folder) in rows {
+        all.push(ep);
+        if !offline.contains_key(&folder) {
+            online.insert(ep);
+        }
+    }
+    all.sort_unstable();
+    all.dedup();
+    let away = if offline.is_empty() {
+        Vec::new()
+    } else {
+        all.iter().copied().filter(|ep| !online.contains(ep)).collect()
+    };
+    (all, away)
+}
+
+fn row_to_entry(row: &rusqlite::Row<'_>, avail: Vec<u32>, offline: Vec<u32>) -> rusqlite::Result<AnimeEntry> {
     let synonyms_str: String = row.get(6)?;
     let genres_str: String = row.get(18)?;
     let studios_str: String = row.get(19)?;
@@ -1701,6 +1739,7 @@ fn row_to_entry(row: &rusqlite::Row<'_>, avail: Vec<u32>) -> rusqlite::Result<An
             .unwrap_or_default(),
         local_episode_count: avail.len() as u32,
         available_episodes: avail,
+        offline_episodes: offline,
     })
 }
 
@@ -2546,6 +2585,7 @@ impl Database {
             backup_dir: None,
             accounts_dir,
             account_epoch: RwLock::new(0),
+            offline_folders: RwLock::new(HashMap::new()),
         };
         db.init_schema()?;
         db.migrate_legacy_torrent_rules()?;
@@ -2607,6 +2647,73 @@ impl Database {
 
     fn bump_matcher_generation(&self) {
         self.matcher_generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Library folders that can't be read right now (folder id → unix second they went offline).
+    pub fn offline_folders(&self) -> HashMap<i64, i64> {
+        self.offline_folders.read().map(|m| m.clone()).unwrap_or_default()
+    }
+
+    /// Marks a library folder offline or online (the watcher's call); true when that changed anything.
+    pub(crate) fn set_folder_offline(&self, folder_id: i64, offline: bool) -> bool {
+        let Ok(mut map) = self.offline_folders.write() else { return false };
+        if offline {
+            if map.contains_key(&folder_id) {
+                return false;
+            }
+            map.insert(folder_id, chrono::Utc::now().timestamp());
+            true
+        } else {
+            map.remove(&folder_id).is_some()
+        }
+    }
+
+    /// Forgets offline folders that are no longer watched (removed or disabled); returns the ones dropped.
+    pub(crate) fn retain_offline_folders(&self, folder_ids: &HashSet<i64>) -> Vec<i64> {
+        let Ok(mut map) = self.offline_folders.write() else { return vec![] };
+        let dropped: Vec<i64> = map.keys().filter(|id| !folder_ids.contains(id)).copied().collect();
+        for id in &dropped {
+            map.remove(id);
+        }
+        dropped
+    }
+
+    /// Anime with matched files in these library folders.
+    pub fn anime_ids_in_folders(&self, folder_ids: &[i64]) -> Result<Vec<i64>, String> {
+        if folder_ids.is_empty() {
+            return Ok(vec![]);
+        }
+        let reader = self.reader()?;
+        let mut out: Vec<i64> = Vec::new();
+        for chunk in folder_ids.chunks(IN_CHUNK) {
+            let mut stmt = reader
+                .prepare(&format!(
+                    "SELECT DISTINCT matched_anime_id FROM local_episodes
+                     WHERE folder_id IN ({}) AND matched_anime_id IS NOT NULL",
+                    placeholders(chunk.len())
+                ))
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(chunk.iter()), |r| r.get::<_, i64>(0))
+                .map_err(|e| e.to_string())?;
+            out.extend(rows.flatten());
+        }
+        out.sort_unstable();
+        out.dedup();
+        Ok(out)
+    }
+
+    /// The library folder (id, path) an indexed file belongs to.
+    pub fn folder_of_file(&self, file_path: &str) -> Option<(i64, String)> {
+        let reader = self.reader().ok()?;
+        reader
+            .query_row(
+                "SELECT f.id, f.path FROM local_episodes e JOIN library_folders f ON f.id = e.folder_id
+                 WHERE e.file_path = ?1",
+                params![file_path],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok()
     }
 
     /// Shared, cached matcher index. Rebuilt lazily only when `matcher_generation` changed since the last build.
@@ -3073,30 +3180,27 @@ impl Database {
         // One read transaction so all queries see the same committed snapshot.
         let conn = reader.unchecked_transaction().map_err(|e| e.to_string())?;
 
-        let mut ep_map: HashMap<i64, Vec<u32>> = HashMap::new();
+        let offline = self.offline_folders();
+        let mut ep_map: HashMap<i64, Vec<(u32, i64)>> = HashMap::new();
         let mut by_id: HashMap<i64, AnimeEntry> = HashMap::with_capacity(unique.len());
         for chunk in unique.chunks(IN_CHUNK) {
             let marks = placeholders(chunk.len());
             {
                 let mut stmt = conn
                     .prepare(&format!(
-                        "SELECT matched_anime_id, episode_number FROM local_episodes
+                        "SELECT matched_anime_id, episode_number, folder_id FROM local_episodes
                          WHERE matched_anime_id IN ({marks}) AND episode_number IS NOT NULL"
                     ))
                     .map_err(|e| e.to_string())?;
                 let rows = stmt
                     .query_map(rusqlite::params_from_iter(chunk.iter()), |r| {
-                        Ok((r.get::<_, i64>(0)?, r.get::<_, u32>(1)?))
+                        Ok((r.get::<_, i64>(0)?, r.get::<_, u32>(1)?, r.get::<_, i64>(2)?))
                     })
                     .map_err(|e| e.to_string())?;
                 for row in rows {
-                    let (aid, ep) = row.map_err(|e| e.to_string())?;
-                    ep_map.entry(aid).or_default().push(ep);
+                    let (aid, ep, folder) = row.map_err(|e| e.to_string())?;
+                    ep_map.entry(aid).or_default().push((ep, folder));
                 }
-            }
-            for eps in ep_map.values_mut() {
-                eps.sort_unstable();
-                eps.dedup();
             }
 
             let mut stmt = conn
@@ -3107,8 +3211,9 @@ impl Database {
             let rows = stmt
                 .query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
                     let id: i64 = row.get(0)?;
-                    let avail = ep_map.get(&id).cloned().unwrap_or_default();
-                    row_to_entry(row, avail)
+                    let (avail, away) =
+                        episode_availability(ep_map.get(&id).cloned().unwrap_or_default(), &offline);
+                    row_to_entry(row, avail, away)
                 })
                 .map_err(|e| e.to_string())?;
             for row in rows {
@@ -3126,27 +3231,25 @@ impl Database {
         // One read transaction so both queries see the same committed snapshot.
         let conn = reader.unchecked_transaction().map_err(|e| e.to_string())?;
 
-        let mut avail: Vec<u32> = Vec::new();
+        let mut eps: Vec<(u32, i64)> = Vec::new();
         {
             let mut ep_stmt = conn
                 .prepare(
-                    "SELECT DISTINCT episode_number FROM local_episodes
-                     WHERE matched_anime_id = ?1 AND episode_number IS NOT NULL
-                     ORDER BY episode_number ASC",
+                    "SELECT episode_number, folder_id FROM local_episodes
+                     WHERE matched_anime_id = ?1 AND episode_number IS NOT NULL",
                 )
                 .map_err(|e| e.to_string())?;
             let rows = ep_stmt
-                .query_map(params![anime_id], |r| r.get::<_, u32>(0))
+                .query_map(params![anime_id], |r| Ok((r.get::<_, u32>(0)?, r.get::<_, i64>(1)?)))
                 .map_err(|e| e.to_string())?;
-            for ep in rows.flatten() {
-                avail.push(ep);
-            }
+            eps.extend(rows.flatten());
         }
+        let (avail, away) = episode_availability(eps, &self.offline_folders());
 
         conn.query_row(
             &format!("SELECT {ENTRY_SELECT_COLUMNS} FROM anime_entries WHERE id = ?1"),
             params![anime_id],
-            |row| row_to_entry(row, avail),
+            |row| row_to_entry(row, avail, away),
         )
         .map_err(|e| format!("Anime entry not found: {}", e))
     }
@@ -3157,29 +3260,23 @@ impl Database {
         let conn = reader.unchecked_transaction().map_err(|e| e.to_string())?;
 
         // Build map of matched local episodes per anime_id
-        let mut ep_map: HashMap<i64, Vec<u32>> = HashMap::new();
+        let offline = self.offline_folders();
+        let mut ep_map: HashMap<i64, Vec<(u32, i64)>> = HashMap::new();
         {
             let mut stmt = conn
                 .prepare(
-                    "SELECT matched_anime_id, episode_number FROM local_episodes WHERE matched_anime_id IS NOT NULL",
+                    "SELECT matched_anime_id, episode_number, folder_id FROM local_episodes
+                     WHERE matched_anime_id IS NOT NULL AND episode_number IS NOT NULL",
                 )
                 .map_err(|e| e.to_string())?;
             let rows = stmt
                 .query_map([], |row| {
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, Option<u32>>(1)?))
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, u32>(1)?, row.get::<_, i64>(2)?))
                 })
                 .map_err(|e| e.to_string())?;
-            for r in rows.flatten() {
-                let entry = ep_map.entry(r.0).or_default();
-                if let Some(ep) = r.1 {
-                    if !entry.contains(&ep) {
-                        entry.push(ep);
-                    }
-                }
+            for (aid, ep, folder) in rows.flatten() {
+                ep_map.entry(aid).or_default().push((ep, folder));
             }
-        }
-        for eps in ep_map.values_mut() {
-            eps.sort_unstable();
         }
 
         let mut stmt = conn
@@ -3191,8 +3288,8 @@ impl Database {
         let rows = stmt
             .query_map([], |row| {
                 let id: i64 = row.get(0)?;
-                let avail = ep_map.get(&id).cloned().unwrap_or_default();
-                row_to_entry(row, avail)
+                let (avail, away) = episode_availability(ep_map.remove(&id).unwrap_or_default(), &offline);
+                row_to_entry(row, avail, away)
             })
             .map_err(|e| e.to_string())?;
 
@@ -4339,13 +4436,9 @@ impl Database {
                             .collect::<Result<Vec<_>, _>>()
                     })
                     .unwrap_or_default();
-                folders.iter().any(|folder| {
-                    let key = normalize_dir_key(folder);
-                    !key.is_empty()
-                        && file_key.len() > key.len()
-                        && file_key.starts_with(&key)
-                        && file_key[key.len()..].starts_with('\\')
-                })
+                folders
+                    .iter()
+                    .any(|folder| key_within(&file_key, &normalize_dir_key(folder)))
             }
             None => {
                 let name = file_name.trim();
@@ -4642,6 +4735,7 @@ pub(crate) fn test_entry(id: i64, title: &str) -> AnimeEntry {
         updated_at: 0,
         local_episode_count: 0,
         available_episodes: vec![],
+        offline_episodes: vec![],
         sync_pending: false,
         remote_entry_id: None,
         custom_synonyms: vec![],
@@ -4691,6 +4785,7 @@ pub(crate) fn test_fixture_entries() -> Vec<AnimeEntry> {
         updated_at: now - 100000,
         local_episode_count: 0,
         available_episodes: vec![],
+        offline_episodes: vec![],
         sync_pending: false,
         remote_entry_id: None,
         custom_synonyms: vec![],
@@ -4735,6 +4830,7 @@ pub(crate) fn test_fixture_entries() -> Vec<AnimeEntry> {
             updated_at: now - 3600,
             local_episode_count: 0,
             available_episodes: vec![],
+            offline_episodes: vec![],
         sync_pending: false,
         remote_entry_id: None,
         custom_synonyms: vec![],
@@ -4778,6 +4874,7 @@ pub(crate) fn test_fixture_entries() -> Vec<AnimeEntry> {
             updated_at: now - 7200,
             local_episode_count: 0,
             available_episodes: vec![],
+            offline_episodes: vec![],
         sync_pending: false,
         remote_entry_id: None,
         custom_synonyms: vec![],
@@ -4821,6 +4918,7 @@ pub(crate) fn test_fixture_entries() -> Vec<AnimeEntry> {
             updated_at: now - 18000,
             local_episode_count: 0,
             available_episodes: vec![],
+            offline_episodes: vec![],
         sync_pending: false,
         remote_entry_id: None,
         custom_synonyms: vec![],
@@ -4864,6 +4962,7 @@ pub(crate) fn test_fixture_entries() -> Vec<AnimeEntry> {
             updated_at: now - 86400,
             local_episode_count: 0,
             available_episodes: vec![],
+            offline_episodes: vec![],
         sync_pending: false,
         remote_entry_id: None,
         custom_synonyms: vec![],
@@ -4907,6 +5006,7 @@ pub(crate) fn test_fixture_entries() -> Vec<AnimeEntry> {
             updated_at: now - 172800,
             local_episode_count: 0,
             available_episodes: vec![],
+            offline_episodes: vec![],
         sync_pending: false,
         remote_entry_id: None,
         custom_synonyms: vec![],
@@ -4950,6 +5050,7 @@ pub(crate) fn test_fixture_entries() -> Vec<AnimeEntry> {
             updated_at: now - 250000,
             local_episode_count: 0,
             available_episodes: vec![],
+            offline_episodes: vec![],
         sync_pending: false,
         remote_entry_id: None,
         custom_synonyms: vec![],
@@ -4993,6 +5094,7 @@ pub(crate) fn test_fixture_entries() -> Vec<AnimeEntry> {
             updated_at: now - 300000,
             local_episode_count: 0,
             available_episodes: vec![],
+            offline_episodes: vec![],
         sync_pending: false,
         remote_entry_id: None,
         custom_synonyms: vec![],
@@ -5007,6 +5109,15 @@ pub(crate) fn test_fixture_entries() -> Vec<AnimeEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_episode_is_offline_only_when_every_copy_is() {
+        let offline: HashMap<i64, i64> = HashMap::from([(1, 0)]);
+        // Episode 1 only in folder 1 (offline), episode 2 in folders 1 and 2, episode 3 only in folder 2
+        let rows = vec![(2, 1), (1, 1), (2, 2), (3, 2), (1, 1)];
+        assert_eq!(episode_availability(rows.clone(), &offline), (vec![1, 2, 3], vec![1]));
+        assert_eq!(episode_availability(rows, &HashMap::new()), (vec![1, 2, 3], vec![]));
+    }
     use crate::detection::anitomy::{normalize_anime_title, parse_filename};
 
     fn fixture_db(name: &str) -> (Database, std::path::PathBuf) {

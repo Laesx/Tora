@@ -10,6 +10,7 @@ import { setDateSettings } from "@/lib/dates";
 import { CustomListsContext } from "@/contexts/customLists";
 import { ToastContext } from "@/contexts/toast";
 import { ScoreFormatContext } from "@/contexts/scoreFormat";
+import { OfflineFoldersContext, offlineFolderMap } from "@/contexts/library";
 import { TrackerContext, TrackerContextValue, trackerSupports } from "@/contexts/tracker";
 import { trackerLink } from "@/lib/trackers";
 import { DEFAULT_SCORE_FORMAT, parseScoreFormat, ScoreFormat } from "@/lib/scores";
@@ -140,6 +141,7 @@ export const App: React.FC = () => {
   const [historyRequest, setHistoryRequest] = useState<HistoryRequest | null>(null);
   const [scheduleRequest, setScheduleRequest] = useState<ScheduleRequest | null>(null);
   const [scoreFormat, setScoreFormat] = useState<ScoreFormat>(DEFAULT_SCORE_FORMAT);
+  const [offlineFolders, setOfflineFolders] = useState<ReadonlyMap<number, number>>(() => new Map());
   // Kept after it is handled: the Search tab searches it again when it mounts
   const [globalSearch, setGlobalSearch] = useState<SearchRequest | null>(null);
 
@@ -366,6 +368,10 @@ export const App: React.FC = () => {
         .then((f) => setScoreFormat(parseScoreFormat(f)))
         .catch(() => { });
       sync.loadStatus();
+      toraApi
+        .getLibraryStatus()
+        .then((status) => setOfflineFolders(offlineFolderMap(status)))
+        .catch(() => { });
 
       // Fill in the account's avatar / name (or user id, after the move out of the settings) in the background
       const account = tracking.account;
@@ -406,6 +412,11 @@ export const App: React.FC = () => {
       if (summary.newly_parsed > 0) {
         showToast(`Detected ${plural(summary.newly_parsed, "new episode")} in library folders`, "success");
       }
+    },
+    // A library folder went offline or came back: its anime's `offline_episodes` changed
+    libraryStatusChanged: async (status) => {
+      setOfflineFolders(offlineFolderMap(status));
+      if (status.changed_anime_ids.length) await list.refreshEntries(status.changed_anime_ids);
     },
     torrentAutoDownloaded: async ({ count, failed, bound_anime_ids }) => {
       if (count > 0) showToast(`Auto-downloaded ${plural(count, "new episode")}`, "success");
@@ -844,6 +855,7 @@ export const App: React.FC = () => {
             <AnimeActionsContext.Provider value={animeActions}>
               <NavigationContext.Provider value={navigation}>
                 <ScoreFormatContext.Provider value={scoreFormat}>
+                <OfflineFoldersContext.Provider value={offlineFolders}>
                 <TrackerContext.Provider value={trackerContext}>
                   <div
                     className="flex h-screen w-screen overflow-hidden bg-bg-primary text-text-primary select-none"
@@ -1125,6 +1137,7 @@ export const App: React.FC = () => {
                     {toast && <Toast toast={toast} />}
                   </div>
                 </TrackerContext.Provider>
+                </OfflineFoldersContext.Provider>
                 </ScoreFormatContext.Provider>
               </NavigationContext.Provider>
             </AnimeActionsContext.Provider>

@@ -85,13 +85,16 @@ export function episodeTotalLabel(anime: AnimeEntry): string {
   return est ? `~${est}` : "?";
 }
 
-/** A contiguous run of episodes in the thin strip: on disk, or aired past the progress but missing. */
+/**
+ * A contiguous run of episodes in the thin strip: on disk, on disk in a library folder that can't be read
+ * right now, or aired past the progress but missing.
+ */
 export interface StripRun {
   from: number;
   to: number;
   leftPct: number;
   widthPct: number;
-  kind: "disk" | "missing";
+  kind: "disk" | "offline" | "missing";
 }
 
 export interface EpisodeBarModel {
@@ -130,6 +133,7 @@ export function episodeBar(anime: AnimeEntry, now = nowSeconds()): EpisodeBarMod
     total ?? estimate ?? (anime.airing_status === "RELEASING" ? known + tail : known);
 
   const onDisk = new Set(eps);
+  const offline = new Set(anime.offline_episodes ?? []);
   const airedLimit = Math.min(aired ?? maxOnDisk, scale);
   const missing: number[] = [];
   for (let ep = progress + 1; ep <= airedLimit; ep++) {
@@ -138,7 +142,7 @@ export function episodeBar(anime: AnimeEntry, now = nowSeconds()): EpisodeBarMod
 
   // Strip runs: disk episodes anywhere, missing ones past the progress (both sorted)
   const marks: { ep: number; kind: StripRun["kind"] }[] = [];
-  for (const ep of eps) if (ep <= scale) marks.push({ ep, kind: "disk" });
+  for (const ep of eps) if (ep <= scale) marks.push({ ep, kind: offline.has(ep) ? "offline" : "disk" });
   for (const ep of missing) marks.push({ ep, kind: "missing" });
   marks.sort((a, b) => a.ep - b.ep);
   const strip: StripRun[] = [];
@@ -166,11 +170,13 @@ export function episodeBar(anime: AnimeEntry, now = nowSeconds()): EpisodeBarMod
       : `Ep ${progress + 1}–${nextRun.to}`
     : null;
   const missingText = rangesText(missing);
+  const offlineText = offline.size > 0 ? rangesText(eps.filter((ep) => offline.has(ep))) : null;
 
   const lines = [
     `Watched ${progress} / ${total ?? (estimate ? `~${estimate} (estimated total)` : "?")}`,
   ];
   if (readyText) lines.push(`Ready to watch: ${readyText}`);
+  if (offlineText) lines.push(`Offline: ${offlineText} (library folder can't be read)`);
   if (missingText) lines.push(`Missing: ${missingText}`);
   else if (ready > 0) lines.push("All aired episodes are on disk");
   if (anime.next_airing_episode && anime.next_airing_at && anime.next_airing_at > now) {

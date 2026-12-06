@@ -286,6 +286,7 @@ impl AniListPlugin {
             updated_at,
             local_episode_count: 0,
             available_episodes: vec![],
+            offline_episodes: vec![],
             sync_pending: false,
             remote_entry_id: list_entry_id,
             custom_synonyms: vec![],

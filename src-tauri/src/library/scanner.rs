@@ -1,4 +1,7 @@
-use crate::db::{AnimeMatcherIndex, Database, EpisodeMatch, LibraryFolder, LocalEpisodeFile, TitleCandidates};
+use crate::db::{
+    key_within, normalize_dir_key, AnimeMatcherIndex, Database, EpisodeMatch, LibraryFolder, LocalEpisodeFile,
+    TitleCandidates,
+};
 use crate::detection::anitomy::{directory_title, extra_kind, normalize_anime_title, parse_filename, AnitomyElements};
 use rayon::prelude::*;
 use rusqlite::params;
@@ -96,6 +99,67 @@ pub fn query_drive_space(path: &str) -> (u64, u64) {
 #[cfg(not(windows))]
 pub fn query_drive_space(_path: &str) -> (u64, u64) {
     (0, 0)
+}
+
+/// Whether folder roots can be read, probed once per root for the duration of one scan or call: an
+/// unreachable network share blocks for ~20 s on every probe.
+#[derive(Default)]
+pub(crate) struct Reachability(HashMap<String, bool>);
+
+impl Reachability {
+    pub(crate) fn is_reachable(&mut self, root: &str) -> bool {
+        // Paths whose root couldn't be worked out never count as readable
+        if root == "UNC\\" || root == "Local\\" || root.trim().is_empty() {
+            return false;
+        }
+        let key = normalize_dir_key(root);
+        *self.0.entry(key).or_insert_with(|| Path::new(root).is_dir())
+    }
+}
+
+/// The root whose reachability says whether `path` can be checked: the deepest library folder containing it,
+/// else its drive or share root.
+fn anchor_of(path: &str, library_roots: &[String]) -> String {
+    let key = normalize_dir_key(path);
+    library_roots
+        .iter()
+        .filter(|root| key_within(&key, &normalize_dir_key(root)))
+        .max_by_key(|root| normalize_dir_key(root).len())
+        .cloned()
+        .unwrap_or_else(|| extract_drive_root(path))
+}
+
+/// Opens `path` and reads one byte, giving up after `timeout`: a network drive can answer from a cached
+/// listing while its files can't be read, and an unreachable share blocks for ~20 s.
+pub fn check_readable(path: &Path, timeout: std::time::Duration) -> Result<(), String> {
+    use std::io::Read;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string_lossy().to_string());
+    let owned = path.to_path_buf();
+    let (tx, rx) = mpsc::channel();
+    // The thread is left behind on a timeout; it ends when the read finally fails or succeeds
+    std::thread::spawn(move || {
+        let result = std::fs::File::open(&owned).and_then(|mut f| f.read(&mut [0u8; 1]).map(|_| ()));
+        let _ = tx.send(result);
+    });
+    match rx.recv_timeout(timeout) {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(e)) => Err(format!("Couldn't open {}: {}", name, e)),
+        Err(_) => Err(format!(
+            "{} didn't answer in {} s: is its drive reachable?",
+            name,
+            timeout.as_secs()
+        )),
+    }
+}
+
+/// A stored file under a directory the walk couldn't read (or the file itself) is kept, not taken as gone.
+fn kept_by_walk_errors(row_key: &str, error_keys: &[String]) -> bool {
+    error_keys
+        .iter()
+        .any(|err| row_key == err || key_within(row_key, err))
 }
 
 pub fn is_video_file(path: &Path) -> bool {
@@ -512,7 +576,22 @@ fn upsert_episode_rows(
 }
 
 impl Database {
+    /// Library folders with their drive's space (asked once per drive: an offline share blocks on each ask).
     pub fn list_library_folders(&self) -> Result<Vec<LibraryFolder>, String> {
+        let mut folders = self.library_folder_rows()?;
+        let mut space: HashMap<String, (u64, u64)> = HashMap::new();
+        for f in &mut folders {
+            let (total, free) = *space
+                .entry(f.drive_root.clone())
+                .or_insert_with(|| query_drive_space(&f.path));
+            f.drive_total_bytes = total;
+            f.drive_free_bytes = free;
+        }
+        Ok(folders)
+    }
+
+    /// Library folders without drive space (scans, the watcher): never touches the disk.
+    pub(crate) fn library_folder_rows(&self) -> Result<Vec<LibraryFolder>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
@@ -522,19 +601,17 @@ impl Database {
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |r| {
-                let path: String = r.get(1)?;
-                let (drive_total, drive_free) = query_drive_space(&path);
                 Ok(LibraryFolder {
                     id: r.get(0)?,
-                    path,
+                    path: r.get(1)?,
                     label: r.get(2)?,
                     drive_root: r.get(3)?,
                     enabled: r.get::<_, i32>(4)? != 0,
                     file_count: r.get(5)?,
                     total_bytes: r.get(6)?,
                     last_scanned_at: r.get(7)?,
-                    drive_total_bytes: drive_total,
-                    drive_free_bytes: drive_free,
+                    drive_total_bytes: 0,
+                    drive_free_bytes: 0,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -574,7 +651,7 @@ impl Database {
             .map_err(|e| e.to_string())?;
         }
 
-        let folders = self.list_library_folders()?;
+        let folders = self.library_folder_rows()?;
         folders
             .into_iter()
             .find(|f| f.path.eq_ignore_ascii_case(&clean_path))
@@ -621,8 +698,10 @@ impl Database {
         Ok(out)
     }
 
-    /// Clears any saved `custom_folder` that no longer exists on disk.
-    fn validate_anime_folders(&self) -> Result<(), String> {
+    /// Clears any saved `custom_folder` that no longer exists on disk. A folder is only known to be gone
+    /// when the library folder (or drive / share) holding it can be read: an offline share or an unplugged
+    /// drive keeps its links.
+    fn validate_anime_folders(&self, library_roots: &[String], reach: &mut Reachability) -> Result<(), String> {
         let folders: Vec<(i64, String)> = {
             let conn = self.conn.lock().map_err(|e| e.to_string())?;
             let mut stmt = conn
@@ -637,11 +716,19 @@ impl Database {
             rows.flatten().collect()
         };
 
-        let stale: Vec<i64> = folders
-            .into_iter()
-            .filter(|(_, path)| !Path::new(path).is_dir())
-            .map(|(id, _)| id)
-            .collect();
+        let mut stale: Vec<i64> = Vec::new();
+        let mut kept: HashMap<String, usize> = HashMap::new();
+        for (id, path) in folders {
+            let anchor = anchor_of(&path, library_roots);
+            if !reach.is_reachable(&anchor) {
+                *kept.entry(anchor).or_default() += 1;
+            } else if !Path::new(&path).is_dir() {
+                stale.push(id);
+            }
+        }
+        for (anchor, count) in kept {
+            log::info!(target: "library", "{} folder links kept: {} can't be read", count, anchor);
+        }
 
         if !stale.is_empty() {
             let conn = self.conn.lock().map_err(|e| e.to_string())?;
@@ -657,7 +744,7 @@ impl Database {
 
     /// Full library scan across all enabled library root folders.
     pub fn scan_all_library_folders(&self) -> Result<ScanSummary, String> {
-        self.scan_library_internal(false)
+        self.scan_library_internal(false, None)
     }
 
     /// Startup quick scan:
@@ -666,7 +753,12 @@ impl Database {
         if self.library_match_version() < LIBRARY_MATCH_VERSION {
             return self.repair_library_matches();
         }
-        self.scan_library_internal(true)
+        self.scan_library_internal(true, None)
+    }
+
+    /// Quick scan of some library folders only (the watcher, after it lost changes or got a folder back).
+    pub fn quick_scan_folders(&self, folder_ids: &HashSet<i64>) -> Result<ScanSummary, String> {
+        self.scan_library_internal(true, Some(folder_ids))
     }
 
     /// Version of the matching rules the stored matches were made with (0 before versions existed).
@@ -693,7 +785,7 @@ impl Database {
         );
         self.renormalize_titles()?;
         // A full scan ends with a rematch of every indexed file
-        let mut summary = self.scan_library_internal(false)?;
+        let mut summary = self.scan_library_internal(false, None)?;
         self.clear_links_and_rematch(&mut summary)?;
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute(
@@ -821,14 +913,17 @@ impl Database {
     }
 
     /// Unified scanner implementation.
-    fn scan_library_internal(&self, quick_mode: bool) -> Result<ScanSummary, String> {
+    /// `only`: scan these library folders, leave the rows of the others as they are.
+    fn scan_library_internal(&self, quick_mode: bool, only: Option<&HashSet<i64>>) -> Result<ScanSummary, String> {
         let start = std::time::Instant::now();
-        let _ = self.validate_anime_folders();
+        let all_folders = self.library_folder_rows()?;
+        let library_roots: Vec<String> = all_folders.iter().map(|f| f.path.clone()).collect();
+        let mut reach = Reachability::default();
+        let _ = self.validate_anime_folders(&library_roots, &mut reach);
 
-        let folders: Vec<LibraryFolder> = self
-            .list_library_folders()?
+        let folders: Vec<LibraryFolder> = all_folders
             .into_iter()
-            .filter(|f| f.enabled)
+            .filter(|f| f.enabled && only.map_or(true, |ids| ids.contains(&f.id)))
             .collect();
 
         if folders.is_empty() {
@@ -868,25 +963,37 @@ impl Database {
         let mut total_files_indexed = 0usize;
         let mut unchanged_matched = 0usize;
 
-        // Folders that could be read: an unplugged drive must not drop its files from the index
+        // Folders that could be read: an unplugged drive or an offline share must not drop its files from
+        // the index
         let mut scanned_folder_ids: HashSet<i64> = HashSet::new();
+        // Directories (or files) the walk couldn't read: their stored files are kept, not taken as gone
+        let mut error_keys: Vec<String> = Vec::new();
         for folder in &folders {
             let root_path = PathBuf::from(&folder.path);
-            if !root_path.exists() {
+            if !reach.is_reachable(&folder.path) {
                 continue;
             }
-            scanned_folder_ids.insert(folder.id);
 
             let mut f_count = 0u32;
             let mut f_bytes = 0u64;
+            let mut walk_errors = 0usize;
 
             for entry in WalkDir::new(&root_path)
                 .follow_links(true)
                 .max_depth(6)
                 .into_iter()
                 .filter_entry(|e| !is_hidden_or_system(e))
-                .filter_map(|e| e.ok())
             {
+                let entry = match entry {
+                    Ok(entry) => entry,
+                    Err(err) => {
+                        walk_errors += 1;
+                        if let Some(p) = err.path() {
+                            error_keys.push(normalize_dir_key(&p.to_string_lossy()));
+                        }
+                        continue;
+                    }
+                };
                 let path = entry.path();
                 if entry.file_type().is_dir() {
                     continue;
@@ -897,6 +1004,8 @@ impl Database {
                 }
 
                 let Ok(meta) = entry.metadata() else {
+                    walk_errors += 1;
+                    error_keys.push(normalize_dir_key(&path.to_string_lossy()));
                     continue;
                 };
                 let size = meta.len();
@@ -946,15 +1055,30 @@ impl Database {
                 }
             }
 
+            // The connection dropped during the walk: what wasn't seen can't be told apart from what's gone
+            if walk_errors > 0 && !root_path.is_dir() {
+                log::warn!(
+                    target: "library",
+                    "{} stopped being readable during the scan: its files are kept",
+                    folder.path
+                );
+                continue;
+            }
+            if walk_errors > 0 {
+                log::info!(target: "library", "{}: {} paths couldn't be read, their files are kept", folder.path, walk_errors);
+            }
+            scanned_folder_ids.insert(folder.id);
             folder_stats.push((folder.id, f_count, f_bytes));
         }
 
         let stale_ids: Vec<i64> = existing_cache
-            .values()
-            .filter(|&&(row_id, fid, _, _, _)| {
-                scanned_folder_ids.contains(&fid) && !seen_ids.contains(&row_id)
+            .iter()
+            .filter(|(path, &(row_id, fid, _, _, _))| {
+                scanned_folder_ids.contains(&fid)
+                    && !seen_ids.contains(&row_id)
+                    && (error_keys.is_empty() || !kept_by_walk_errors(&normalize_dir_key(path), &error_keys))
             })
-            .map(|&(row_id, _, _, _, _)| row_id)
+            .map(|(_, &(row_id, _, _, _, _))| row_id)
             .collect();
 
         // Fast path: 0 changes on disk (a full scan still rematches every file)
@@ -1551,6 +1675,17 @@ mod win32_monitor {
     const FILE_ACTION_RENAMED_NEW_NAME: u32 = 0x0000_0005;
     const INVALID_HANDLE_VALUE: isize = -1;
     const INFINITE: u32 = 0xFFFF_FFFF;
+    /// The read's buffer overflowed (network handles report it as an error): changes were lost.
+    const ERROR_NOTIFY_ENUM_DIR: u32 = 1022;
+    /// Completion key of the reload signal (folders added / removed).
+    pub(super) const RELOAD_KEY: usize = 0;
+    /// Completion key of the prober's "a folder can be read again".
+    const WAKE_KEY: usize = usize::MAX;
+    /// Completion key of "check every folder now" (Retry now, a full scan).
+    pub(super) const RETRY_KEY: usize = usize::MAX - 1;
+    /// Completion key of the prober's "a watched folder can't be read anymore".
+    const LOST_KEY: usize = usize::MAX - 2;
+    const DRIVE_REMOTE: u32 = 4;
 
     #[repr(C)]
     struct Overlapped {
@@ -1582,6 +1717,12 @@ mod win32_monitor {
         ) -> isize;
 
         fn CloseHandle(hObject: isize) -> i32;
+
+        fn CancelIoEx(hFile: isize, lpOverlapped: *mut Overlapped) -> i32;
+
+        fn GetLastError() -> u32;
+
+        fn GetDriveTypeW(lpRootPathName: *const u16) -> u32;
 
         fn CreateIoCompletionPort(
             FileHandle: isize,
@@ -1782,10 +1923,321 @@ mod win32_monitor {
         }
     }
 
-    pub fn run_iocp_monitor_loop(
+    enum ProbeMsg {
+        /// Probe this folder until it can be read.
+        Watch(LibraryFolder),
+        /// This folder is watched now: if it is on a network drive, check that it can still be read. A
+        /// network drive can stay mounted while its server is gone (rclone), and its pending read then never
+        /// fails.
+        Watched(LibraryFolder),
+        /// Probe every folder now (Settings → Library "Retry now", a full scan).
+        Now,
+        /// Folders were reloaded: forget every folder.
+        Clear,
+    }
+
+    /// Whether a watched folder is checked too: only on network drives (a local disk reports its errors,
+    /// and checking it could wake a sleeping drive).
+    pub(super) fn is_network_folder(path: &str) -> bool {
+        let root = extract_drive_root(path);
+        if root.starts_with("\\\\") {
+            return !root.starts_with("\\\\?\\") && !root.starts_with("\\\\.\\");
+        }
+        if root.len() != 3 {
+            return false;
+        }
+        let wide: Vec<u16> = root.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe { GetDriveTypeW(wide.as_ptr()) == DRIVE_REMOTE }
+    }
+
+    /// Checks folders every `interval`, off the monitor thread, since an unreachable share blocks each check
+    /// for ~20 s. A folder that can't be watched (offline share, unplugged drive) that can be read again goes
+    /// to `ready` ([`WAKE_KEY`]); a watched folder that `check_watched` selects and that can't be read anymore
+    /// goes to `lost` ([`LOST_KEY`]).
+    fn run_prober(
+        rx: mpsc::Receiver<ProbeMsg>,
+        ready: Arc<Mutex<Vec<LibraryFolder>>>,
+        lost: Arc<Mutex<Vec<i64>>>,
+        port: isize,
+        interval: std::time::Duration,
+        check_watched: fn(&str) -> bool,
+    ) {
+        use std::time::Instant;
+        // (folder, next probe)
+        let mut waiting: Vec<(LibraryFolder, Instant)> = Vec::new();
+        let mut watched: Vec<(LibraryFolder, Instant)> = Vec::new();
+        loop {
+            let next = waiting.iter().chain(watched.iter()).map(|w| w.1).min();
+            let msg = match next {
+                None => match rx.recv() {
+                    Ok(msg) => Some(msg),
+                    Err(_) => return,
+                },
+                Some(at) => match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                    Ok(msg) => Some(msg),
+                    Err(mpsc::RecvTimeoutError::Timeout) => None,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                },
+            };
+            match msg {
+                Some(ProbeMsg::Watch(folder)) => {
+                    waiting.retain(|w| w.0.id != folder.id);
+                    watched.retain(|w| w.0.id != folder.id);
+                    waiting.push((folder, Instant::now() + interval));
+                }
+                Some(ProbeMsg::Watched(folder)) => {
+                    waiting.retain(|w| w.0.id != folder.id);
+                    watched.retain(|w| w.0.id != folder.id);
+                    if check_watched(&folder.path) {
+                        watched.push((folder, Instant::now() + interval));
+                    }
+                }
+                Some(ProbeMsg::Now) => {
+                    let now = Instant::now();
+                    for w in waiting.iter_mut().chain(watched.iter_mut()) {
+                        w.1 = now;
+                    }
+                }
+                Some(ProbeMsg::Clear) => {
+                    waiting.clear();
+                    watched.clear();
+                }
+                None => {}
+            }
+
+            let mut found: Vec<LibraryFolder> = Vec::new();
+            let mut i = 0;
+            while i < waiting.len() {
+                if waiting[i].1 > Instant::now() {
+                    i += 1;
+                    continue;
+                }
+                if Path::new(&waiting[i].0.path).is_dir() {
+                    found.push(waiting.swap_remove(i).0);
+                } else {
+                    waiting[i].1 = Instant::now() + interval;
+                    i += 1;
+                }
+            }
+            if !found.is_empty() {
+                if let Ok(mut list) = ready.lock() {
+                    list.extend(found);
+                }
+                unsafe {
+                    PostQueuedCompletionStatus(port, 0, WAKE_KEY, std::ptr::null_mut());
+                }
+            }
+
+            let mut gone: Vec<i64> = Vec::new();
+            let mut i = 0;
+            while i < watched.len() {
+                if watched[i].1 > Instant::now() {
+                    i += 1;
+                    continue;
+                }
+                if Path::new(&watched[i].0.path).is_dir() {
+                    watched[i].1 = Instant::now() + interval;
+                    i += 1;
+                } else {
+                    // The monitor sends it back as `Watch`
+                    gone.push(watched.swap_remove(i).0.id);
+                }
+            }
+            if !gone.is_empty() {
+                if let Ok(mut list) = lost.lock() {
+                    list.extend(gone);
+                }
+                unsafe {
+                    PostQueuedCompletionStatus(port, 0, LOST_KEY, std::ptr::null_mut());
+                }
+            }
+        }
+    }
+
+    /// The monitor thread's state. Every entry in `entries` has exactly one read pending, so exactly one
+    /// completion arrives for it; keys are never reused, so a late completion can't be taken for another
+    /// folder's. It also owns [`Database::offline_folders`]: a folder it can't watch is offline.
+    struct Monitor {
         db: Arc<Database>,
-        event_tx: Sender<Vec<DirectoryChangeEvent>>,
+        port: isize,
+        /// Enabled library folders of the last load, by id.
+        folders: HashMap<i64, LibraryFolder>,
+        entries: HashMap<usize, WatchedFolderEntry>,
+        /// Entries whose read was cancelled: their buffer stays allocated until the abort completion
+        /// arrives (the kernel writes into the `OVERLAPPED` until then).
+        retired: HashMap<usize, WatchedFolderEntry>,
+        next_key: usize,
+        probe_tx: Sender<ProbeMsg>,
+        event_tx: Sender<MonitorMsg>,
+    }
+
+    impl Monitor {
+        fn load(&mut self) {
+            let keys: Vec<usize> = self.entries.keys().copied().collect();
+            for key in keys {
+                if let Some(entry) = self.entries.remove(&key) {
+                    self.retire(key, entry);
+                }
+            }
+            let _ = self.probe_tx.send(ProbeMsg::Clear);
+            self.folders = self
+                .db
+                .library_folder_rows()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|f| f.enabled)
+                .map(|f| (f.id, f))
+                .collect();
+            let ids: HashSet<i64> = self.folders.keys().copied().collect();
+            for dropped in self.db.retain_offline_folders(&ids) {
+                let _ = self.event_tx.send(MonitorMsg::Status(dropped));
+            }
+            let folders: Vec<LibraryFolder> = self.folders.values().cloned().collect();
+            for folder in folders {
+                if self.watch(&folder) {
+                    self.mark(folder.id, false);
+                    let _ = self.probe_tx.send(ProbeMsg::Watched(folder));
+                } else {
+                    log::info!(target: "library", "can't watch {} yet: retrying until it can be read", folder.path);
+                    self.mark(folder.id, true);
+                    self.retry_later(folder.id);
+                }
+            }
+        }
+
+        fn watch(&mut self, folder: &LibraryFolder) -> bool {
+            let key = self.next_key;
+            self.next_key += 1;
+            match WatchedFolderEntry::open(folder, self.port, key) {
+                Some(entry) => {
+                    self.entries.insert(key, entry);
+                    true
+                }
+                None => false,
+            }
+        }
+
+        /// Records whether a folder can be read; a change goes to the worker (`library-status-changed`).
+        fn mark(&self, folder_id: i64, offline: bool) {
+            if self.db.set_folder_offline(folder_id, offline) {
+                let _ = self.event_tx.send(MonitorMsg::Status(folder_id));
+            }
+        }
+
+        fn retry_later(&mut self, folder_id: i64) {
+            if let Some(folder) = self.folders.get(&folder_id).cloned() {
+                let _ = self.probe_tx.send(ProbeMsg::Watch(folder));
+            }
+        }
+
+        /// Cancels the entry's pending read and keeps its buffer until the abort completion arrives.
+        fn retire(&mut self, key: usize, mut entry: WatchedFolderEntry) {
+            unsafe {
+                CancelIoEx(entry.handle, std::ptr::null_mut());
+                CloseHandle(entry.handle);
+            }
+            entry.handle = INVALID_HANDLE_VALUE;
+            self.retired.insert(key, entry);
+        }
+
+        /// The entry's read failed (or couldn't be armed again): nothing is pending, so it is closed now.
+        fn lose(&mut self, key: usize, error: u32) {
+            let Some(entry) = self.entries.remove(&key) else { return };
+            log::warn!(
+                target: "library",
+                "stopped watching {} (error {}): retrying until it can be read",
+                entry.root_path.display(),
+                error
+            );
+            let folder_id = entry.folder_id;
+            drop(entry);
+            self.mark(folder_id, true);
+            self.retry_later(folder_id);
+        }
+
+        /// Folders the prober found readable again: watch them and scan what changed meanwhile.
+        fn open_ready(&mut self, ready: &Mutex<Vec<LibraryFolder>>) {
+            let found: Vec<LibraryFolder> = match ready.lock() {
+                Ok(mut list) => std::mem::take(&mut *list),
+                Err(_) => return,
+            };
+            for folder in found {
+                // Removed or reloaded meanwhile
+                let Some(current) = self.folders.get(&folder.id).cloned() else { continue };
+                if current.path != folder.path || self.entries.values().any(|e| e.folder_id == folder.id) {
+                    continue;
+                }
+                if self.watch(&current) {
+                    log::info!(target: "library", "watching {} again", current.path);
+                    self.mark(current.id, false);
+                    let _ = self.event_tx.send(MonitorMsg::Rescan(current.id));
+                    let _ = self.probe_tx.send(ProbeMsg::Watched(current));
+                } else {
+                    self.retry_later(current.id);
+                }
+            }
+        }
+
+        /// Watched folders the prober can't read anymore: their read hasn't failed (a network drive that stays
+        /// mounted while its server is gone), so it is cancelled, and they wait like any offline folder.
+        fn drop_unreadable(&mut self, lost: &Mutex<Vec<i64>>) {
+            let ids: Vec<i64> = match lost.lock() {
+                Ok(mut list) => std::mem::take(&mut *list),
+                Err(_) => return,
+            };
+            for folder_id in ids {
+                // Already lost or reloaded meanwhile
+                let Some(key) = self.entries.iter().find(|(_, e)| e.folder_id == folder_id).map(|(k, _)| *k) else {
+                    continue;
+                };
+                let Some(entry) = self.entries.remove(&key) else { continue };
+                log::warn!(
+                    target: "library",
+                    "{} can't be read anymore: retrying until it can be read",
+                    entry.root_path.display()
+                );
+                self.retire(key, entry);
+                self.mark(folder_id, true);
+                self.retry_later(folder_id);
+            }
+        }
+
+        fn on_completion(&mut self, key: usize, ok: bool, error: u32, bytes: u32) {
+            if self.retired.remove(&key).is_some() {
+                return;
+            }
+            let Some(entry) = self.entries.get_mut(&key) else { return };
+            let folder_id = entry.folder_id;
+            if ok && bytes > 0 {
+                let notifications = entry.parse_notifications();
+                let armed = entry.arm_read();
+                if !notifications.is_empty() {
+                    let _ = self.event_tx.send(MonitorMsg::Changes(notifications));
+                }
+                if !armed {
+                    self.lose(key, unsafe { GetLastError() });
+                }
+            } else if ok || error == ERROR_NOTIFY_ENUM_DIR {
+                // Too many changes at once: the kernel dropped them, so scan the folder instead
+                log::info!(target: "library", "{}: too many changes at once, rescanning it", entry.root_path.display());
+                let armed = entry.arm_read();
+                let _ = self.event_tx.send(MonitorMsg::Rescan(folder_id));
+                if !armed {
+                    self.lose(key, unsafe { GetLastError() });
+                }
+            } else {
+                // The share disconnected, the folder was deleted…
+                self.lose(key, error);
+            }
+        }
+    }
+
+    pub(super) fn run_iocp_monitor_loop(
+        db: Arc<Database>,
+        event_tx: Sender<MonitorMsg>,
         port_slot: Arc<Mutex<isize>>,
+        retry_interval: std::time::Duration,
+        check_watched: fn(&str) -> bool,
     ) {
         let completion_port = unsafe { CreateIoCompletionPort(INVALID_HANDLE_VALUE, 0, 0, 1) };
         if completion_port == 0 {
@@ -1795,16 +2247,28 @@ mod win32_monitor {
             *guard = completion_port;
         }
 
-        let load_entries = |db: &Database, port: isize| -> Vec<Option<WatchedFolderEntry>> {
-            let folders = db.list_library_folders().unwrap_or_default();
-            let mut entries = Vec::with_capacity(folders.len());
-            for (idx, f) in folders.into_iter().filter(|f| f.enabled).enumerate() {
-                entries.push(WatchedFolderEntry::open(&f, port, idx + 1));
-            }
-            entries
-        };
+        let ready: Arc<Mutex<Vec<LibraryFolder>>> = Arc::new(Mutex::new(Vec::new()));
+        let (probe_tx, probe_rx) = mpsc::channel::<ProbeMsg>();
+        let lost: Arc<Mutex<Vec<i64>>> = Arc::new(Mutex::new(Vec::new()));
+        let ready_prober = ready.clone();
+        let lost_prober = lost.clone();
+        let _ = std::thread::Builder::new()
+            .name("tora-library-probe".into())
+            .spawn(move || {
+                run_prober(probe_rx, ready_prober, lost_prober, completion_port, retry_interval, check_watched)
+            });
 
-        let mut entries = load_entries(&db, completion_port);
+        let mut monitor = Monitor {
+            db,
+            port: completion_port,
+            folders: HashMap::new(),
+            entries: HashMap::new(),
+            retired: HashMap::new(),
+            next_key: 1,
+            probe_tx,
+            event_tx,
+        };
+        monitor.load();
 
         loop {
             let mut bytes_transferred: u32 = 0;
@@ -1821,38 +2285,77 @@ mod win32_monitor {
                     INFINITE,
                 )
             };
+            let error = if ok == 0 { unsafe { GetLastError() } } else { 0 };
 
-            // Key 0 is our explicit reload signal when folders are added/removed
-            if completion_key == 0 {
-                entries.clear();
-                entries = load_entries(&db, completion_port);
+            // Nothing was dequeued (the port itself failed)
+            if ok == 0 && overlapped_ptr.is_null() {
                 continue;
             }
-
-            if ok == 0 || bytes_transferred == 0 {
-                continue;
-            }
-
-            if let Some(Some(entry)) = entries.get_mut(completion_key - 1) {
-                let notifications = entry.parse_notifications();
-                let _ = entry.arm_read();
-                if !notifications.is_empty() {
-                    let _ = event_tx.send(notifications);
+            match completion_key {
+                RELOAD_KEY => monitor.load(),
+                WAKE_KEY => monitor.open_ready(&ready),
+                LOST_KEY => monitor.drop_unreadable(&lost),
+                RETRY_KEY => {
+                    let _ = monitor.probe_tx.send(ProbeMsg::Now);
                 }
+                key => monitor.on_completion(key, ok != 0, error, bytes_transferred),
             }
         }
     }
 
-    pub fn signal_reload(port_slot: &Arc<Mutex<isize>>) {
+    /// Posts a signal key (reload, retry now) to the monitor thread.
+    pub fn signal(port_slot: &Arc<Mutex<isize>>, key: usize) {
         if let Ok(guard) = port_slot.lock() {
             if *guard != 0 {
                 unsafe {
-                    PostQueuedCompletionStatus(*guard, 0, 0, std::ptr::null_mut());
+                    PostQueuedCompletionStatus(*guard, 0, key, std::ptr::null_mut());
                 }
             }
         }
     }
 }
+
+/// What the watcher hands to its worker thread.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) enum MonitorMsg {
+    Changes(Vec<DirectoryChangeEvent>),
+    /// Changes in this library folder were lost (too many at once, or it was offline): scan it.
+    Rescan(i64),
+    /// This library folder went offline or came back ([`Database::offline_folders`]).
+    Status(i64),
+}
+
+/// A library folder that can't be read right now.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OfflineFolder {
+    pub folder_id: i64,
+    /// Unix second it went offline.
+    pub since: i64,
+}
+
+/// Which library folders are offline (`get_library_status`, `library-status-changed`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LibraryStatus {
+    pub offline: Vec<OfflineFolder>,
+    /// Entries with files in the folders that changed: their `offline_episodes` changed (event only).
+    #[serde(default)]
+    pub changed_anime_ids: Vec<i64>,
+}
+
+impl Database {
+    pub fn library_status(&self) -> LibraryStatus {
+        let mut offline: Vec<OfflineFolder> = self
+            .offline_folders()
+            .into_iter()
+            .map(|(folder_id, since)| OfflineFolder { folder_id, since })
+            .collect();
+        offline.sort_by_key(|f| f.folder_id);
+        LibraryStatus { offline, changed_anime_ids: vec![] }
+    }
+}
+
+/// How often a library folder that can't be read is checked again.
+const RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Handle to the `DirectoryMonitor` allowing instant reload when library folders change.
 #[derive(Clone, Default)]
@@ -1862,48 +2365,118 @@ pub struct LibraryMonitorHandle {
 }
 
 impl LibraryMonitorHandle {
-    pub fn start<F>(db: Arc<Database>, on_change: F) -> Self
+    /// `on_change`: files changed (watcher batches, rescans). `on_status`: folders went offline or came back.
+    pub fn start<F, S>(db: Arc<Database>, on_change: F, on_status: S) -> Self
     where
         F: Fn(ScanSummary) + Send + Sync + 'static,
+        S: Fn(LibraryStatus) + Send + Sync + 'static,
+    {
+        #[cfg(windows)]
+        let check_watched: fn(&str) -> bool = win32_monitor::is_network_folder;
+        #[cfg(not(windows))]
+        let check_watched: fn(&str) -> bool = |_| false;
+        Self::start_with_interval(db, RETRY_INTERVAL, check_watched, on_change, on_status)
+    }
+
+    /// `check_watched`: which watched folders the prober also checks every `retry_interval` (network drives).
+    pub(crate) fn start_with_interval<F, S>(
+        db: Arc<Database>,
+        retry_interval: std::time::Duration,
+        check_watched: fn(&str) -> bool,
+        on_change: F,
+        on_status: S,
+    ) -> Self
+    where
+        F: Fn(ScanSummary) + Send + Sync + 'static,
+        S: Fn(LibraryStatus) + Send + Sync + 'static,
     {
         #[cfg(windows)]
         {
             let port_slot = Arc::new(Mutex::new(0isize));
             let port_clone = port_slot.clone();
-            let (tx, rx) = mpsc::channel::<Vec<DirectoryChangeEvent>>();
+            let (tx, rx) = mpsc::channel::<MonitorMsg>();
 
             let db_iocp = db.clone();
             let _ = std::thread::Builder::new()
                 .name("tora-iocp-dir-monitor".into())
                 .spawn(move || {
-                    win32_monitor::run_iocp_monitor_loop(db_iocp, tx, port_clone);
+                    win32_monitor::run_iocp_monitor_loop(db_iocp, tx, port_clone, retry_interval, check_watched);
                 });
 
             let _ = std::thread::Builder::new()
                 .name("tora-dir-event-worker".into())
                 .spawn(move || {
-                    while let Ok(first_batch) = rx.recv() {
-                        let mut batch = first_batch;
+                    while let Ok(first) = rx.recv() {
+                        let mut messages = vec![first];
                         // Coalesce burst notifications (e.g. torrent client moving/renaming files)
                         std::thread::sleep(std::time::Duration::from_millis(250));
                         while let Ok(more) = rx.try_recv() {
-                            batch.extend(more);
+                            messages.push(more);
                         }
-                        match db.handle_directory_change_events(&batch) {
-                            Ok(Some(summary)) => {
-                                log::debug!(
-                                    target: "library",
-                                    "watcher: {} events, {} parsed, {} removed, {} entries changed in {}ms",
-                                    batch.len(),
-                                    summary.newly_parsed,
-                                    summary.removed_files,
-                                    summary.changed_anime_ids.len(),
-                                    summary.elapsed_ms
-                                );
-                                on_change(summary);
+                        let mut batch: Vec<DirectoryChangeEvent> = Vec::new();
+                        let mut rescan: HashSet<i64> = HashSet::new();
+                        let mut status: Vec<i64> = Vec::new();
+                        for message in messages {
+                            match message {
+                                MonitorMsg::Changes(events) => batch.extend(events),
+                                MonitorMsg::Rescan(folder_id) => {
+                                    rescan.insert(folder_id);
+                                }
+                                MonitorMsg::Status(folder_id) => status.push(folder_id),
                             }
-                            Ok(None) => {}
-                            Err(e) => log::warn!(target: "library", "watcher batch of {} events failed: {}", batch.len(), e),
+                        }
+                        if !status.is_empty() {
+                            status.sort_unstable();
+                            status.dedup();
+                            let mut summary = db.library_status();
+                            summary.changed_anime_ids = db.anime_ids_in_folders(&status).unwrap_or_default();
+                            log::info!(
+                                target: "library",
+                                "{} library folders offline ({} anime affected)",
+                                summary.offline.len(),
+                                summary.changed_anime_ids.len()
+                            );
+                            on_status(summary);
+                        }
+                        if !batch.is_empty() {
+                            match db.handle_directory_change_events(&batch) {
+                                Ok(Some(summary)) => {
+                                    log::debug!(
+                                        target: "library",
+                                        "watcher: {} events, {} parsed, {} removed, {} entries changed in {}ms",
+                                        batch.len(),
+                                        summary.newly_parsed,
+                                        summary.removed_files,
+                                        summary.changed_anime_ids.len(),
+                                        summary.elapsed_ms
+                                    );
+                                    on_change(summary);
+                                }
+                                Ok(None) => {}
+                                Err(e) => log::warn!(target: "library", "watcher batch of {} events failed: {}", batch.len(), e),
+                            }
+                        }
+                        if !rescan.is_empty() {
+                            match db.quick_scan_folders(&rescan) {
+                                Ok(summary) => {
+                                    log::info!(
+                                        target: "library",
+                                        "watcher rescan: {} folders, {} files ({} parsed, {} removed) in {}ms",
+                                        rescan.len(),
+                                        summary.total_files_indexed,
+                                        summary.newly_parsed,
+                                        summary.removed_files,
+                                        summary.elapsed_ms
+                                    );
+                                    if summary.newly_parsed > 0
+                                        || summary.removed_files > 0
+                                        || !summary.changed_anime_ids.is_empty()
+                                    {
+                                        on_change(summary);
+                                    }
+                                }
+                                Err(e) => log::warn!(target: "library", "watcher rescan failed: {}", e),
+                            }
                         }
                     }
                 });
@@ -1912,7 +2485,7 @@ impl LibraryMonitorHandle {
         }
         #[cfg(not(windows))]
         {
-            let _ = (db, on_change);
+            let _ = (db, retry_interval, check_watched, on_change, on_status);
             Self {}
         }
     }
@@ -1920,7 +2493,14 @@ impl LibraryMonitorHandle {
     /// Reloads watched directory handles when folders are added or removed.
     pub fn reload(&self) {
         #[cfg(windows)]
-        win32_monitor::signal_reload(&self.port_slot);
+        win32_monitor::signal(&self.port_slot, win32_monitor::RELOAD_KEY);
+    }
+
+    /// Checks every offline library folder, and every watched one on a network drive, now instead of at its
+    /// next check.
+    pub fn retry_now(&self) {
+        #[cfg(windows)]
+        win32_monitor::signal(&self.port_slot, win32_monitor::RETRY_KEY);
     }
 }
 
@@ -2558,5 +3138,330 @@ mod tests {
 
         drop(db);
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn anchor_is_the_deepest_library_folder_else_the_drive() {
+        let roots = vec![
+            "D:\\Anime".to_string(),
+            "D:\\Anime\\Airing".to_string(),
+            "\\\\nas\\media\\anime".to_string(),
+        ];
+        assert_eq!(anchor_of("D:\\Anime\\Airing\\Frieren", &roots), "D:\\Anime\\Airing");
+        assert_eq!(anchor_of("d:\\anime\\Kusuriya", &roots), "D:\\Anime");
+        // A library folder is checked against its drive, not against itself
+        assert_eq!(anchor_of("D:\\Anime", &roots), "D:\\");
+        // Whole path segments only
+        assert_eq!(anchor_of("D:\\AnimeOld\\Show", &roots), "D:\\");
+        assert_eq!(anchor_of("\\\\nas\\media\\anime\\Show", &roots), "\\\\nas\\media\\anime");
+        assert_eq!(anchor_of("\\\\nas\\other\\Show", &roots), "\\\\nas\\other\\");
+        // A root that can't be worked out never counts as readable, so nothing under it is cleared
+        let mut reach = Reachability::default();
+        assert!(!reach.is_reachable(&anchor_of("relative\\path", &roots)));
+        assert!(!reach.is_reachable(&anchor_of("\\\\server", &roots)));
+    }
+
+    #[test]
+    fn walk_errors_keep_the_files_under_them() {
+        let errors = vec![
+            normalize_dir_key("\\\\nas\\anime\\Frieren"),
+            normalize_dir_key("D:\\lib\\a.mkv"),
+        ];
+        assert!(kept_by_walk_errors(&normalize_dir_key("\\\\NAS\\anime\\Frieren\\01.mkv"), &errors));
+        assert!(kept_by_walk_errors(&normalize_dir_key("D:\\lib\\a.mkv"), &errors));
+        assert!(!kept_by_walk_errors(&normalize_dir_key("\\\\nas\\anime\\Frieren 2\\01.mkv"), &errors));
+        assert!(!kept_by_walk_errors(&normalize_dir_key("D:\\lib\\b.mkv"), &errors));
+    }
+
+    #[test]
+    fn offline_library_folder_keeps_its_links_and_files() {
+        let tmp_dir = std::env::temp_dir().join("tora_test_offline_folder");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let media_dir = tmp_dir.join("media");
+        let frieren_dir = media_dir.join("Sousou no Frieren");
+        std::fs::create_dir_all(&frieren_dir).unwrap();
+        let db = Database::open(&tmp_dir.join("test.db")).unwrap();
+        db.upsert_anime_entries_batch(&crate::db::test_fixture_entries()).unwrap();
+        db.add_library_folder(&media_dir.to_string_lossy(), None).unwrap();
+        std::fs::write(frieren_dir.join("[SubsPlease] Sousou no Frieren - 01 (1080p).mkv"), b"x").unwrap();
+        db.quick_scan_library_folders().unwrap();
+        let frieren = frieren_dir.to_string_lossy().to_string();
+        assert_eq!(folder_of(&db, 154587).as_deref(), Some(frieren.as_str()));
+
+        // The library folder can't be read (share offline, drive unplugged): links and files stay
+        let parked = tmp_dir.join("parked");
+        std::fs::rename(&media_dir, &parked).unwrap();
+        let s = db.quick_scan_library_folders().unwrap();
+        assert_eq!(s.removed_files, 0);
+        assert_eq!(folder_of(&db, 154587).as_deref(), Some(frieren.as_str()));
+        assert_eq!(db.list_local_episodes(None).unwrap().len(), 1);
+
+        // Back without the anime's folder: now it is known to be gone
+        std::fs::rename(&parked, &media_dir).unwrap();
+        std::fs::remove_dir_all(&frieren_dir).unwrap();
+        let s = db.quick_scan_library_folders().unwrap();
+        assert_eq!(s.removed_files, 1);
+        assert_eq!(folder_of(&db, 154587), None);
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn folder_rescan_only_touches_that_folder() {
+        let tmp_dir = std::env::temp_dir().join("tora_test_folder_rescan");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let (a_dir, b_dir) = (tmp_dir.join("a"), tmp_dir.join("b"));
+        std::fs::create_dir_all(&a_dir).unwrap();
+        std::fs::create_dir_all(&b_dir).unwrap();
+        let db = Database::open(&tmp_dir.join("test.db")).unwrap();
+        db.upsert_anime_entries_batch(&crate::db::test_fixture_entries()).unwrap();
+        let a = db.add_library_folder(&a_dir.to_string_lossy(), None).unwrap();
+        db.add_library_folder(&b_dir.to_string_lossy(), None).unwrap();
+        let a_file = a_dir.join("[SubsPlease] Dandadan - 05 (1080p).mkv");
+        let b_file = b_dir.join("[Judas] Kusuriya - S03E03.mkv");
+        std::fs::write(&a_file, b"x").unwrap();
+        std::fs::write(&b_file, b"y").unwrap();
+        db.quick_scan_library_folders().unwrap();
+        assert_eq!(db.list_local_episodes(None).unwrap().len(), 2);
+
+        std::fs::remove_file(&a_file).unwrap();
+        std::fs::remove_file(&b_file).unwrap();
+        let s = db.quick_scan_folders(&HashSet::from([a.id])).unwrap();
+        assert_eq!(s.removed_files, 1);
+        let left = db.list_local_episodes(None).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].file_path, b_file.to_string_lossy());
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    /// Starts the watcher on `db`, checking offline folders (and the watched ones `check_watched` selects)
+    /// every `retry`; what it reports arrives on the returned receivers (file changes, offline status).
+    #[cfg(windows)]
+    fn start_test_monitor(
+        db: Arc<Database>,
+        retry: std::time::Duration,
+        check_watched: fn(&str) -> bool,
+    ) -> (LibraryMonitorHandle, mpsc::Receiver<ScanSummary>, mpsc::Receiver<LibraryStatus>) {
+        let (tx, rx) = mpsc::channel::<ScanSummary>();
+        let (status_tx, status_rx) = mpsc::channel::<LibraryStatus>();
+        let tx = Mutex::new(tx);
+        let status_tx = Mutex::new(status_tx);
+        let monitor = LibraryMonitorHandle::start_with_interval(
+            db,
+            retry,
+            check_watched,
+            move |summary| {
+                let _ = tx.lock().unwrap().send(summary);
+            },
+            move |status| {
+                let _ = status_tx.lock().unwrap().send(status);
+            },
+        );
+        (monitor, rx, status_rx)
+    }
+
+    const TEST_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+    const TEST_RETRY: std::time::Duration = std::time::Duration::from_millis(50);
+
+    #[cfg(windows)]
+    #[test]
+    fn watcher_picks_up_a_folder_that_comes_back() {
+        let tmp_dir = std::env::temp_dir().join("tora_test_watcher_back");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let media_dir = tmp_dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        let db = Arc::new(Database::open(&tmp_dir.join("test.db")).unwrap());
+        db.upsert_anime_entries_batch(&crate::db::test_fixture_entries()).unwrap();
+        let folder = db.add_library_folder(&media_dir.to_string_lossy(), None).unwrap();
+        db.quick_scan_library_folders().unwrap();
+
+        // Offline when the watcher starts
+        let parked = tmp_dir.join("parked");
+        std::fs::rename(&media_dir, &parked).unwrap();
+        let (_monitor, rx, status_rx) = start_test_monitor(db.clone(), TEST_RETRY, |_| false);
+        let status = status_rx.recv_timeout(TEST_WAIT).expect("offline status");
+        assert_eq!(status.offline.len(), 1);
+        assert_eq!(status.offline[0].folder_id, folder.id);
+        assert!(db.offline_folders().contains_key(&folder.id));
+
+        // Back with a file added meanwhile: online again, and the folder is scanned
+        std::fs::write(parked.join("[SubsPlease] Dandadan - 05 (1080p).mkv"), b"x").unwrap();
+        std::fs::rename(&parked, &media_dir).unwrap();
+        let status = status_rx.recv_timeout(TEST_WAIT).expect("online status");
+        assert!(status.offline.is_empty());
+        assert!(db.offline_folders().is_empty());
+        let s = rx.recv_timeout(TEST_WAIT).expect("a rescan once the folder is back");
+        assert_eq!(s.newly_parsed, 1);
+
+        // ... and watched again
+        std::fs::write(media_dir.join("[Judas] Kusuriya - S03E03.mkv"), b"y").unwrap();
+        let s = rx.recv_timeout(TEST_WAIT).expect("a change event once the folder is watched again");
+        assert_eq!(s.newly_parsed, 1);
+        assert_eq!(db.list_local_episodes(None).unwrap().len(), 2);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn retry_now_checks_offline_folders_at_once() {
+        let tmp_dir = std::env::temp_dir().join("tora_test_watcher_retry_now");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let media_dir = tmp_dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        let db = Arc::new(Database::open(&tmp_dir.join("test.db")).unwrap());
+        db.add_library_folder(&media_dir.to_string_lossy(), None).unwrap();
+
+        let parked = tmp_dir.join("parked");
+        std::fs::rename(&media_dir, &parked).unwrap();
+        // Retries far apart: only Retry now can bring the folder back during the test
+        let (monitor, _rx, status_rx) = start_test_monitor(db.clone(), std::time::Duration::from_secs(3600), |_| false);
+        assert_eq!(status_rx.recv_timeout(TEST_WAIT).expect("offline status").offline.len(), 1);
+
+        std::fs::rename(&parked, &media_dir).unwrap();
+        assert!(status_rx.recv_timeout(std::time::Duration::from_millis(500)).is_err());
+        monitor.retry_now();
+        let status = status_rx.recv_timeout(TEST_WAIT).expect("online after Retry now");
+        assert!(status.offline.is_empty());
+    }
+
+    /// A network drive can stay mounted while its server is gone: the folder's read never fails. Renaming
+    /// the watched folder does the same locally (the handle follows the folder, the path is gone).
+    #[cfg(windows)]
+    #[test]
+    fn checked_folders_that_cant_be_read_go_offline() {
+        let tmp_dir = std::env::temp_dir().join("tora_test_watcher_checked");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let media_dir = tmp_dir.join("media");
+        let parked = tmp_dir.join("parked");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        let db = Arc::new(Database::open(&tmp_dir.join("test.db")).unwrap());
+        let folder = db.add_library_folder(&media_dir.to_string_lossy(), None).unwrap();
+
+        // Retries far apart: only Retry now checks during the test
+        let (monitor, rx, status_rx) =
+            start_test_monitor(db.clone(), std::time::Duration::from_secs(3600), |_| true);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::fs::rename(&media_dir, &parked).unwrap();
+        monitor.retry_now();
+        let status = status_rx.recv_timeout(TEST_WAIT).expect("offline once it can't be read");
+        assert_eq!(status.offline.len(), 1);
+        assert_eq!(status.offline[0].folder_id, folder.id);
+
+        // Back: online, scanned and watched again
+        std::fs::write(parked.join("[SubsPlease] Dandadan - 05 (1080p).mkv"), b"x").unwrap();
+        std::fs::rename(&parked, &media_dir).unwrap();
+        monitor.retry_now();
+        let status = status_rx.recv_timeout(TEST_WAIT).expect("online status");
+        assert!(status.offline.is_empty());
+        assert_eq!(rx.recv_timeout(TEST_WAIT).expect("a rescan").newly_parsed, 1);
+        std::fs::write(media_dir.join("[Judas] Kusuriya - S03E03.mkv"), b"y").unwrap();
+        assert_eq!(rx.recv_timeout(TEST_WAIT).expect("a change event").newly_parsed, 1);
+    }
+
+    /// Without the check (a local disk) the watcher never notices: what makes the check needed.
+    #[cfg(windows)]
+    #[test]
+    fn unchecked_folders_that_cant_be_read_stay_watched() {
+        let tmp_dir = std::env::temp_dir().join("tora_test_watcher_unchecked");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let media_dir = tmp_dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        let db = Arc::new(Database::open(&tmp_dir.join("test.db")).unwrap());
+        db.add_library_folder(&media_dir.to_string_lossy(), None).unwrap();
+        let (monitor, _rx, status_rx) = start_test_monitor(db.clone(), TEST_RETRY, |_| false);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::fs::rename(&media_dir, tmp_dir.join("parked")).unwrap();
+        monitor.retry_now();
+        assert!(status_rx.recv_timeout(std::time::Duration::from_millis(500)).is_err());
+        assert!(db.offline_folders().is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_network_folders_are_checked_while_watched() {
+        let local = std::env::temp_dir();
+        assert!(!win32_monitor::is_network_folder(&local.to_string_lossy()));
+        assert!(win32_monitor::is_network_folder(r"\\server\share\Anime"));
+        assert!(!win32_monitor::is_network_folder(r"\\?\C:\Anime"));
+    }
+
+    #[test]
+    fn files_of_offline_folders_are_offline_episodes() {
+        let tmp_dir = std::env::temp_dir().join("tora_test_offline_episodes");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let (a_dir, b_dir) = (tmp_dir.join("a"), tmp_dir.join("b"));
+        std::fs::create_dir_all(&a_dir).unwrap();
+        std::fs::create_dir_all(&b_dir).unwrap();
+        let db = Database::open(&tmp_dir.join("test.db")).unwrap();
+        db.upsert_anime_entries_batch(&crate::db::test_fixture_entries()).unwrap();
+        let a = db.add_library_folder(&a_dir.to_string_lossy(), None).unwrap();
+        db.add_library_folder(&b_dir.to_string_lossy(), None).unwrap();
+        let ep1 = a_dir.join("[SubsPlease] Sousou no Frieren - 01 (1080p).mkv");
+        std::fs::write(&ep1, b"x").unwrap();
+        std::fs::write(a_dir.join("[SubsPlease] Sousou no Frieren - 02 (1080p).mkv"), b"x").unwrap();
+        // Episode 2 also has a copy on another folder
+        std::fs::write(b_dir.join("[Erai-raws] Sousou no Frieren - 02 [1080p].mkv"), b"y").unwrap();
+        db.quick_scan_library_folders().unwrap();
+        let frieren = 154587;
+        assert_eq!(db.get_anime_entry_by_id(frieren).unwrap().available_episodes, vec![1, 2]);
+        assert!(db.get_anime_entry_by_id(frieren).unwrap().offline_episodes.is_empty());
+
+        assert!(db.set_folder_offline(a.id, true));
+        assert!(!db.set_folder_offline(a.id, true));
+        let by_id = db.get_anime_entry_by_id(frieren).unwrap();
+        assert_eq!(by_id.available_episodes, vec![1, 2]);
+        assert_eq!(by_id.offline_episodes, vec![1]);
+        assert_eq!(db.get_anime_entries_by_ids(&[frieren]).unwrap()[0].offline_episodes, vec![1]);
+        let listed = db.list_anime_entries().unwrap();
+        assert_eq!(listed.iter().find(|e| e.id == frieren).unwrap().offline_episodes, vec![1]);
+        assert_eq!(db.anime_ids_in_folders(&[a.id]).unwrap(), vec![frieren]);
+        assert_eq!(db.folder_of_file(&ep1.to_string_lossy()).map(|f| f.0), Some(a.id));
+
+        assert!(db.set_folder_offline(a.id, false));
+        assert!(db.get_anime_entry_by_id(frieren).unwrap().offline_episodes.is_empty());
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn check_readable_reads_or_explains() {
+        let tmp_dir = std::env::temp_dir().join("tora_test_check_readable");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let file = tmp_dir.join("ep.mkv");
+        std::fs::write(&file, b"x").unwrap();
+        let wait = std::time::Duration::from_secs(5);
+        assert!(check_readable(&file, wait).is_ok());
+        let err = check_readable(&tmp_dir.join("missing.mkv"), wait).unwrap_err();
+        assert!(err.starts_with("Couldn't open missing.mkv"), "{}", err);
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn watcher_keeps_watching_after_reloads() {
+        let tmp_dir = std::env::temp_dir().join("tora_test_watcher_reload");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let media_dir = tmp_dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        let db = Arc::new(Database::open(&tmp_dir.join("test.db")).unwrap());
+        db.upsert_anime_entries_batch(&crate::db::test_fixture_entries()).unwrap();
+        db.add_library_folder(&media_dir.to_string_lossy(), None).unwrap();
+        db.quick_scan_library_folders().unwrap();
+
+        let (monitor, rx, _status) = start_test_monitor(db.clone(), TEST_RETRY, |_| false);
+        // Each reload cancels the pending reads; their late completions must not disturb the new ones
+        monitor.reload();
+        monitor.reload();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+
+        std::fs::write(media_dir.join("[SubsPlease] Dandadan - 05 (1080p).mkv"), b"x").unwrap();
+        let s = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("a change event after the reloads");
+        assert_eq!(s.newly_parsed, 1);
     }
 }

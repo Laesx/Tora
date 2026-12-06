@@ -23,7 +23,7 @@ use crate::detection::anisthesia::{
 };
 use crate::detection::anitomy::{parse_filename, AnitomyElements};
 use crate::discord::{DiscordPresence, PresenceAnime, PresenceInfo};
-use crate::library::scanner::{DriveStorageSummary, LibraryMonitorHandle, ScanSummary};
+use crate::library::scanner::{DriveStorageSummary, LibraryMonitorHandle, LibraryStatus, ScanSummary};
 use crate::trackers::{
     AccessTokens, AuthMethod, SeasonalAnime, TrackerDescriptor, TrackerFeature, TrackerRegistry, TrackerUserProfile,
 };
@@ -389,6 +389,20 @@ async fn get_library_folders(state: State<'_, AppState>) -> Result<Vec<LibraryFo
         .map_err(|e| e.to_string())?
 }
 
+/// Which library folders can't be read right now.
+#[tauri::command]
+async fn get_library_status(state: State<'_, AppState>) -> Result<LibraryStatus, String> {
+    Ok(state.db.library_status())
+}
+
+/// Checks the offline library folders (and the watched ones on network drives) now; a change arrives as
+/// `library-status-changed`.
+#[tauri::command]
+async fn retry_offline_folders(state: State<'_, AppState>) -> Result<(), String> {
+    state.monitor.retry_now();
+    Ok(())
+}
+
 #[tauri::command]
 async fn add_library_folder(
     state: State<'_, AppState>,
@@ -433,6 +447,8 @@ async fn get_drive_summaries(state: State<'_, AppState>) -> Result<Vec<DriveStor
 
 #[tauri::command]
 async fn scan_library(state: State<'_, AppState>) -> Result<ScanSummary, String> {
+    // A rescan also checks now which library folders can be read (offline ones, watched network ones)
+    state.monitor.retry_now();
     let db = state.db.clone();
     let summary = tokio::task::spawn_blocking(move || db.scan_all_library_folders())
         .await
@@ -492,6 +508,15 @@ async fn bind_title_alias(
 async fn play_episode_file(state: State<'_, AppState>, file_path: String) -> Result<String, String> {
     let db = state.db.clone();
     tokio::task::spawn_blocking(move || {
+        // A file in an offline library folder, or one that can't be read (a network drive answering from a
+        // cached listing): say so instead of handing the player a file it can't open
+        if let Some((folder_id, folder_path)) = db.folder_of_file(&file_path) {
+            if db.offline_folders().contains_key(&folder_id) {
+                return Err(format!("{} can't be reached right now", folder_path));
+            }
+        }
+        crate::library::scanner::check_readable(std::path::Path::new(&file_path), std::time::Duration::from_secs(5))?;
+
         let settings = db.get_settings()?;
         let custom_player = settings.custom_media_player_path.trim();
 
@@ -1685,7 +1710,7 @@ async fn save_app_settings(
 fn ensure_library_folder(db: &Database, monitor: &LibraryMonitorHandle, folder: &str) {
     let norm = |p: &str| p.trim().trim_end_matches(['\\', '/']).replace('/', "\\").to_lowercase();
     let target = norm(folder);
-    let covered = db.list_library_folders().unwrap_or_default().iter().any(|f| {
+    let covered = db.library_folder_rows().unwrap_or_default().iter().any(|f| {
         let root = norm(&f.path);
         f.enabled && (target == root || target.starts_with(&format!("{}\\", root)))
     });
@@ -2180,9 +2205,16 @@ fn start_library_monitor(
     db: Arc<Database>,
 ) -> LibraryMonitorHandle {
     // Start zero-polling Win32 IOCP ReadDirectoryChangesW monitor (0.00% idle CPU)
-    LibraryMonitorHandle::start(db, move |summary| {
-        let _ = app_handle.emit("library-changed", &summary);
-    })
+    let status_handle = app_handle.clone();
+    LibraryMonitorHandle::start(
+        db,
+        move |summary| {
+            let _ = app_handle.emit("library-changed", &summary);
+        },
+        move |status| {
+            let _ = status_handle.emit("library-status-changed", &status);
+        },
+    )
 }
 
 /// Release builds: WebView2 stops handling browser shortcuts (Ctrl+J downloads, Ctrl+F find, Ctrl+P
@@ -2435,6 +2467,8 @@ pub fn run() {
             get_drive_summaries,
             scan_library,
             quick_scan_library,
+            get_library_status,
+            retry_offline_folders,
             get_local_episodes,
             bind_title_alias,
             play_episode_file,

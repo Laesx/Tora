@@ -13,6 +13,7 @@ import {
   Sparkles,
   Database,
   Film,
+  CloudOff,
 } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
@@ -23,6 +24,8 @@ import {
 } from "@/lib/types";
 import { formatBytes } from "@/lib/format";
 import { toraApi } from "@/lib/api";
+import { formatDateTime, formatTime } from "@/lib/dates";
+import { useOfflineFolders } from "@/contexts/library";
 import { useAnimeTitle } from "@/contexts/titles";
 import { useToast } from "@/contexts/toast";
 import { useAnimeActions } from "@/contexts/animeActions";
@@ -62,6 +65,7 @@ export const LibraryManagerView: React.FC<LibraryManagerViewProps> = ({
   const { openQuickEdit: openAnime } = useAnimeActions();
   const showToast = useToast();
   const titleOf = useAnimeTitle();
+  const offlineFolders = useOfflineFolders();
   const [folders, setFolders] = useState<LibraryFolder[]>([]);
   const [drives, setDrives] = useState<DriveStorageSummary[]>([]);
   const [episodes, setEpisodes] = useState<LocalEpisodeFile[]>([]);
@@ -102,9 +106,27 @@ export const LibraryManagerView: React.FC<LibraryManagerViewProps> = ({
     }
   };
 
+  // A folder going offline or coming back changes its drive's space too
   useEffect(() => {
     loadLibraryState();
-  }, [animeList.length, refreshTick]);
+  }, [animeList.length, refreshTick, offlineFolders]);
+
+  /** "since 14:02", or with the date when it wasn't today */
+  const offlineSince = (since: number) => {
+    const date = new Date(since * 1000);
+    return date.toDateString() === new Date().toDateString()
+      ? formatTime(date, { hour: "2-digit", minute: "2-digit" })
+      : formatDateTime(date, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  };
+
+  const retryOffline = async () => {
+    try {
+      await toraApi.retryOfflineFolders();
+      showToast("Checking offline folders…", "info");
+    } catch (e) {
+      showToast(String(e), "error");
+    }
+  };
 
   const handleBrowseFolder = async () => {
     try {
@@ -223,6 +245,8 @@ export const LibraryManagerView: React.FC<LibraryManagerViewProps> = ({
               d.drive_total_bytes > 0
                 ? Math.min(100, Math.round((usedBytes / d.drive_total_bytes) * 100))
                 : 0;
+            const onDrive = folders.filter((f) => f.drive_root === d.drive_root);
+            const driveOffline = onDrive.length > 0 && onDrive.every((f) => offlineFolders.has(f.id));
             return (
               <div
                 key={d.drive_root}
@@ -249,7 +273,13 @@ export const LibraryManagerView: React.FC<LibraryManagerViewProps> = ({
                   </span>
                 </div>
 
-                {d.drive_total_bytes > 0 && (
+                {driveOffline && (
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-400">
+                    <CloudOff className="w-3.5 h-3.5 shrink-0" />
+                    Offline: can't be read right now
+                  </div>
+                )}
+                {!driveOffline && d.drive_total_bytes > 0 && (
                   <div className="space-y-1">
                     <div className="w-full h-2 rounded-full bg-bg-tertiary overflow-hidden">
                       <div
@@ -354,6 +384,15 @@ export const LibraryManagerView: React.FC<LibraryManagerViewProps> = ({
                       <span className="text-[11px] font-mono text-text-muted">
                         ({folder.file_count} files • {formatBytes(folder.total_bytes)})
                       </span>
+                      {offlineFolders.has(folder.id) && (
+                        <span
+                          className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px] font-semibold"
+                          title="This folder can't be read right now. Its files stay in the library; Tora checks it again every 30 seconds."
+                        >
+                          <CloudOff className="w-3 h-3 shrink-0" />
+                          Offline since {offlineSince(offlineFolders.get(folder.id)!)}
+                        </span>
+                      )}
                     </div>
                     <div className="font-mono text-[11px] text-text-muted truncate">
                       {folder.path}
@@ -362,6 +401,16 @@ export const LibraryManagerView: React.FC<LibraryManagerViewProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2">
+                  {offlineFolders.has(folder.id) && (
+                    <button
+                      onClick={retryOffline}
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-bg-tertiary hover:bg-bg-elevated text-text-secondary hover:text-text-primary transition text-[11px] font-semibold"
+                      title="Check the offline folders now"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Retry now
+                    </button>
+                  )}
                   <button
                     onClick={() => toraApi.revealInExplorer(folder.path)}
                     className="p-1.5 rounded-lg bg-bg-tertiary hover:bg-bg-elevated text-text-secondary hover:text-text-primary transition"
@@ -596,7 +645,9 @@ export const LibraryManagerView: React.FC<LibraryManagerViewProps> = ({
                             <div className="flex items-center justify-end gap-1">
                               <button
                                 onClick={() =>
-                                  toraApi.playEpisodeFile(ep.file_path)
+                                  toraApi
+                                    .playEpisodeFile(ep.file_path)
+                                    .catch((e) => showToast(String(e), "error"))
                                 }
                                 className="p-1.5 rounded bg-accent/15 hover:bg-accent text-accent hover:text-white transition"
                                 title="Play Episode"

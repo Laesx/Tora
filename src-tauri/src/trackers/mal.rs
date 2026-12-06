@@ -501,6 +501,7 @@ fn parse_anime(node: &Value) -> Option<AnimeEntry> {
         updated_at: chrono::Utc::now().timestamp(),
         local_episode_count: 0,
         available_episodes: vec![],
+        offline_episodes: vec![],
         sync_pending: false,
         remote_entry_id: None,
     })

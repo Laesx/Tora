@@ -15,6 +15,7 @@ import {
   DriveStorageSummary,
   FilenameTestResult,
   LibraryFolder,
+  LibraryStatus,
   ListStats,
   LocalEpisodeFile,
   RelationsInfo,
@@ -207,6 +208,11 @@ export const toraApi = {
   scanLibrary: () => invoke<ScanSummary>("scan_library"),
 
   quickScanLibrary: () => invoke<ScanSummary>("quick_scan_library"),
+
+  getLibraryStatus: () => invoke<LibraryStatus>("get_library_status"),
+
+  /** Checks the offline library folders now; one that is back arrives as `library-status-changed` */
+  retryOfflineFolders: () => invoke<void>("retry_offline_folders"),
 
   getLocalEpisodes: (animeId?: number | null) =>
     invoke<LocalEpisodeFile[]>("get_local_episodes", {
