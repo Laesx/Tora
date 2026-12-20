@@ -11,6 +11,7 @@ pub mod sync;
 pub mod torrents;
 pub mod tray;
 pub mod updates;
+pub mod webview_failures;
 
 use crate::db::{
     AccountInfo, AniListHistoryStatus, AnimeEntry, AppSettings, BatchAnimeUpdatePatch, CachedSeason,
@@ -2346,6 +2347,9 @@ pub fn run() {
                 log::warn!(target: "app", "tray icon failed: {}", e);
             }
             if let Some(window) = app.get_webview_window("main") {
+                // A crashed WebView2 leaves a black window: log it, reload or restart
+                #[cfg(windows)]
+                webview_failures::watch(&window);
                 if tray::starts_hidden(&startup_settings) {
                     log::info!(target: "app", "started in the tray");
                     #[cfg(windows)]

@@ -147,12 +147,15 @@ pub fn sync_autostart(app: &AppHandle, enabled: bool) {
     }
 }
 
-/// Launched by the Windows startup entry with "Start in the tray" on: the window stays hidden.
+/// Launched by the Windows startup entry with "Start in the tray" on, or restarted after a WebView2
+/// crash while hidden in the tray: the window stays hidden.
 pub fn starts_hidden(settings: &AppSettings) -> bool {
-    settings.tray_icon_enabled
-        && settings.start_with_windows
+    // Read (and cleared) whatever the settings say, so a later restart shows the window
+    let restarted_hidden = crate::webview_failures::take_restart_hidden();
+    let autostart_hidden = settings.start_with_windows
         && settings.start_hidden
-        && std::env::args().any(|a| a == AUTOSTART_ARG)
+        && std::env::args().any(|a| a == AUTOSTART_ARG);
+    settings.tray_icon_enabled && (restarted_hidden || autostart_hidden)
 }
 
 pub fn close_to_tray(app: &AppHandle) -> bool {
