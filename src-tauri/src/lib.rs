@@ -38,6 +38,7 @@ use crate::torrents::config::{
     BoardOptions, FansubOverride, PriorityConfig, SearchFeed, TorrentFeed, TorrentFilter,
 };
 use crate::torrents::query::{ParsedQuery, Query};
+use crate::torrents::remote::{RemoteClient, RemoteClientInfo, RemoteClientInput, TORRENT_REMOTE_KEY};
 use crate::torrents::{BoardSource, DownloadRequest, DownloadSummary, TorrentCache};
 use crate::updates::{RelationsInfo, ReleaseNote};
 use serde::{Deserialize, Serialize};
@@ -1011,6 +1012,15 @@ async fn poll_session(
         // New playback session detected; the previous one may still owe its held update
         end_session(app, state, replaced).await;
 
+        // A file on a share comes as `\\server\share\…`: the library has it under its drive letter
+        let exe_path = if exe_path.starts_with(r"\\") {
+            let db = state.db.clone();
+            tokio::task::spawn_blocking(move || db.library_path_form(&exe_path))
+                .await
+                .map_err(|e| e.to_string())?
+        } else {
+            exe_path
+        };
         let media_path = media_file_path(&exe_path);
         if settings.recognition_library_only
             && !is_library_media_cached(state, &player_name, &cleaned_title, media_path.clone(), now)
@@ -1640,6 +1650,47 @@ async fn detect_torrent_app(custom_path: Option<String>) -> Result<DetectedApp, 
         .map_err(|e| e.to_string())
 }
 
+/// The remote qBittorrent's connection, as the frontend may see it (no secrets, the URL's path hidden).
+#[tauri::command]
+async fn get_torrent_remote(state: State<'_, AppState>) -> Result<RemoteClientInfo, String> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let client: RemoteClient = db.get_config_json(TORRENT_REMOTE_KEY)?.unwrap_or_default();
+        Ok(client.info())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Saves the remote qBittorrent's connection; a URL or secret left out keeps the stored one.
+#[tauri::command]
+async fn save_torrent_remote(state: State<'_, AppState>, input: RemoteClientInput) -> Result<RemoteClientInfo, String> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut client: RemoteClient = db.get_config_json(TORRENT_REMOTE_KEY)?.unwrap_or_default();
+        client.apply(input);
+        db.set_config_json(TORRENT_REMOTE_KEY, &client)?;
+        torrents::remote::forget_session();
+        Ok(client.info())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Connects to the saved remote qBittorrent: its version, or why it can't be reached.
+#[tauri::command]
+async fn test_torrent_remote(state: State<'_, AppState>) -> Result<String, String> {
+    let db = state.db.clone();
+    let client: RemoteClient = tokio::task::spawn_blocking(move || db.get_config_json(TORRENT_REMOTE_KEY))
+        .await
+        .map_err(|e| e.to_string())??
+        .unwrap_or_default();
+    let remote = torrents::remote::Remote::new(&client)?;
+    let version = remote.version().await?;
+    log::info!(target: "torrents", "{}: qBittorrent {}", remote.label(), version);
+    Ok(version)
+}
+
 #[tauri::command]
 async fn list_settings_backups(state: State<'_, AppState>) -> Result<Vec<SettingsBackupInfo>, String> {
     let db = state.db.clone();
@@ -2218,6 +2269,39 @@ fn start_library_monitor(
     )
 }
 
+/// Every minute: once `library_network_rescan_minutes` have passed since the last rescan (the startup scan
+/// counts as one), quick-scans the library folders on network drives that can be read, through the
+/// watcher's worker. A mount such as rclone reports no change made on its server.
+fn spawn_network_rescan_loop(db: Arc<Database>, monitor: LibraryMonitorHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+        tick.tick().await;
+        let mut last = std::time::Instant::now();
+        loop {
+            tick.tick().await;
+            let db_c = db.clone();
+            let Ok(Ok(minutes)) =
+                tokio::task::spawn_blocking(move || db_c.get_settings().map(|s| s.library_network_rescan_minutes))
+                    .await
+            else {
+                continue;
+            };
+            if minutes == 0 || last.elapsed() < std::time::Duration::from_secs(minutes as u64 * 60) {
+                continue;
+            }
+            last = std::time::Instant::now();
+            let db_c = db.clone();
+            let Ok(Ok(ids)) = tokio::task::spawn_blocking(move || db_c.network_folder_ids()).await else {
+                continue;
+            };
+            if !ids.is_empty() {
+                log::debug!(target: "library", "periodic rescan of {} network folders", ids.len());
+                monitor.rescan_folders(&ids);
+            }
+        }
+    });
+}
+
 /// Release builds: WebView2 stops handling browser shortcuts (Ctrl+J downloads, Ctrl+F find, Ctrl+P
 /// print, Ctrl+R reload, zoom, DevTools…). Keys still reach the page, so the app's own shortcuts work;
 /// clipboard and undo keys are unaffected. Debug builds keep them for DevTools.
@@ -2385,6 +2469,17 @@ pub fn run() {
                     let _ = torrent_emit_handle.emit(name, payload);
                 }),
             );
+            // A mount such as rclone reports no change made on its server: finished remote downloads and a
+            // periodic rescan of the network folders find those files instead
+            let finished_db = app.state::<AppState>().db.clone();
+            let finished_monitor = app.state::<AppState>().monitor.clone();
+            torrents::spawn_finished_watch(
+                finished_db.clone(),
+                Arc::new(move |paths: Vec<std::path::PathBuf>| {
+                    finished_monitor.paths_appeared(&finished_db, &paths).unwrap_or(0)
+                }),
+            );
+            spawn_network_rescan_loop(app.state::<AppState>().db.clone(), app.state::<AppState>().monitor.clone());
 
             // Startup two-way sync. Without a token `pull` returns early (before emitting any event),
             // so a signed-out user sees no failure toast.
@@ -2519,6 +2614,9 @@ pub fn run() {
             save_torrent_board_options,
             parse_torrent_query,
             detect_torrent_app,
+            get_torrent_remote,
+            save_torrent_remote,
+            test_torrent_remote,
             list_settings_backups,
             backup_settings_now,
             restore_settings_backup,

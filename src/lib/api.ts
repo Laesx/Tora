@@ -29,6 +29,8 @@ import {
   BoardOptions,
   BoardSource,
   DetectedTorrentApp,
+  RemoteClientInfo,
+  RemoteClientInput,
   DownloadRequest,
   DownloadSummary,
   FansubOverride,
@@ -346,6 +348,13 @@ export const toraApi = {
 
   detectTorrentApp: (customPath?: string) =>
     invoke<DetectedTorrentApp>("detect_torrent_app", { customPath: customPath ?? null }),
+
+  getTorrentRemote: () => invoke<RemoteClientInfo>("get_torrent_remote"),
+
+  saveTorrentRemote: (input: RemoteClientInput) => invoke<RemoteClientInfo>("save_torrent_remote", { input }),
+
+  /** qBittorrent's version, or the reason it can't be reached */
+  testTorrentRemote: () => invoke<string>("test_torrent_remote"),
 
   listSettingsBackups: () => invoke<SettingsBackupInfo[]>("list_settings_backups"),
 

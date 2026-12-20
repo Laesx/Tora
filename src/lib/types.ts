@@ -635,7 +635,34 @@ export interface DetectedTorrentApp {
   path: string;
   kind: TorrentClientKind;
   label: string;
-  source: "custom" | "association" | "registry" | "program_files" | "none";
+  /** `remote`: a qBittorrent reached through its Web API */
+  source: "custom" | "association" | "registry" | "program_files" | "none" | "remote";
+}
+
+/** How Tora signs in to a remote qBittorrent: none (a qui proxy URL), an API key (5.2+), or a username + password */
+export type RemoteAuth = "none" | "api_key" | "login";
+
+/** The remote qBittorrent's connection as the frontend sees it: no secrets, the URL's path hidden */
+export interface RemoteClientInfo {
+  url: string;
+  auth: RemoteAuth;
+  username: string;
+  has_url: boolean;
+  has_secret: boolean;
+}
+
+/** A connection change; `url` / `secret` left out keep the stored ones */
+export interface RemoteClientInput {
+  url?: string;
+  auth: RemoteAuth;
+  username: string;
+  secret?: string;
+}
+
+/** A folder on this PC and the same folder as the remote qBittorrent sees it */
+export interface PathMapping {
+  local: string;
+  remote: string;
 }
 
 export interface DownloadSummary {
@@ -936,6 +963,8 @@ export interface AppSettings {
   recognition_enabled: boolean;
   /** Only files in the library start a playback session (anything else counts as nothing playing) */
   recognition_library_only: boolean;
+  /** Library folders on network drives are scanned this often, in minutes (0 = never): a mount such as rclone doesn't announce files its server wrote */
+  library_network_rescan_minutes: number;
   /** A new session matched to an anime switches to Now Playing */
   now_playing_focus_matched: boolean;
   /** A new session that matched nothing switches to Now Playing */
@@ -963,6 +992,10 @@ export interface AppSettings {
   torrent_refresh_minutes: number;
   /** Send auto-selected releases after a background refresh */
   torrent_auto_download: boolean;
+  /** Where downloads go: the torrent app on this PC, or a qBittorrent's Web API */
+  torrent_send_to: "app" | "remote";
+  /** Folders on this PC → the same folders on the remote qBittorrent */
+  torrent_path_mappings: PathMapping[];
   players: PlayerDefinition[];
   /** Which title the UI shows; missing English / Native titles fall back to Romaji */
   title_language: TitleLanguage;

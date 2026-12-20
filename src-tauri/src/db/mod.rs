@@ -322,6 +322,10 @@ pub struct AppSettings {
     /// player gives no path) start a playback session; anything else counts as nothing playing.
     #[serde(default)]
     pub recognition_library_only: bool,
+    /// Library folders on network drives are scanned every this many minutes (0 = never): a mount such as
+    /// rclone reports no change made on its server, so new files there wait for a scan.
+    #[serde(default = "default_library_network_rescan_minutes")]
+    pub library_network_rescan_minutes: u32,
     /// A new session whose file matched an anime switches to the Now Playing tab.
     #[serde(default = "default_true")]
     pub now_playing_focus_matched: bool,
@@ -364,6 +368,13 @@ pub struct AppSettings {
     /// Download auto-selected releases after a background refresh.
     #[serde(default)]
     pub torrent_auto_download: bool,
+    /// Where downloads go: `app` (the torrent application on this PC) | `remote` (qBittorrent's Web API; its
+    /// address and sign-in are the `torrent_remote` key, never in these settings).
+    #[serde(default = "default_torrent_send_to")]
+    pub torrent_send_to: String,
+    /// Folders on this PC → the same folders as the remote qBittorrent sees them.
+    #[serde(default)]
+    pub torrent_path_mappings: Vec<PathMapping>,
     pub players: Vec<PlayerDefinition>,
     /// Which title the UI shows: "romaji" | "english" | "native" (missing titles fall back to Romaji).
     /// Has a serde default so settings saved before it existed still deserialize.
@@ -430,8 +441,25 @@ fn default_torrent_category() -> String {
     "anime".into()
 }
 
+fn default_library_network_rescan_minutes() -> u32 {
+    30
+}
+
 fn default_torrent_refresh_minutes() -> u32 {
     30
+}
+
+fn default_torrent_send_to() -> String {
+    "app".into()
+}
+
+/// A folder on this PC and the same folder as a remote torrent client sees it (`/mnt/pool/Anime`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PathMapping {
+    #[serde(default)]
+    pub local: String,
+    #[serde(default)]
+    pub remote: String,
 }
 
 impl Default for AppSettings {
@@ -442,6 +470,7 @@ impl Default for AppSettings {
             view_mode: "grid".into(),
             recognition_enabled: true,
             recognition_library_only: false,
+            library_network_rescan_minutes: default_library_network_rescan_minutes(),
             now_playing_focus_matched: true,
             now_playing_focus_unmatched: true,
             recognition_delay_seconds: 120,
@@ -457,6 +486,8 @@ impl Default for AppSettings {
             torrent_create_subfolder: true,
             torrent_refresh_minutes: default_torrent_refresh_minutes(),
             torrent_auto_download: false,
+            torrent_send_to: default_torrent_send_to(),
+            torrent_path_mappings: Vec::new(),
             players: default_players(),
             title_language: default_title_language(),
             open_anime_with: default_open_anime_with(),
@@ -4406,50 +4437,77 @@ impl Database {
         self.match_episode_to_anime(parsed, media_path)
     }
 
-    /// Whether what a player is playing belongs to the library (`recognition_library_only`). With a path:
-    /// an indexed file, or a file under an enabled library folder (not indexed yet). With only a title: an
-    /// indexed file's name, with or without its extension.
+    /// Whether `path` is an indexed file or inside an enabled library folder.
+    fn path_in_library(conn: &Connection, path: &str) -> bool {
+        let indexed = conn
+            .query_row(
+                "SELECT 1 FROM local_episodes WHERE file_path = ?1 COLLATE NOCASE LIMIT 1",
+                params![path],
+                |_| Ok(()),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .is_some();
+        if indexed {
+            return true;
+        }
+        let file_key = normalize_dir_key(path);
+        conn.prepare("SELECT path FROM library_folders WHERE enabled = 1")
+            .and_then(|mut stmt| stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>())
+            .unwrap_or_default()
+            .iter()
+            .any(|folder| key_within(&file_key, &normalize_dir_key(folder)))
+    }
+
+    /// A played file's path as the library knows it. Windows reports a player's open file on a share by its
+    /// network address (`\\server\share\…`), while the library has it under the drive letter mapped to that
+    /// share (`Z:\…`): the first drive form that is indexed or inside a library folder, else `path`.
+    pub fn library_path_form(&self, path: &str) -> String {
+        self.pick_library_form(path, crate::library::scanner::mapped_drive_forms(path))
+    }
+
+    fn pick_library_form(&self, path: &str, forms: Vec<String>) -> String {
+        if forms.is_empty() {
+            return path.to_string();
+        }
+        let Ok(conn) = self.reader() else {
+            return path.to_string();
+        };
+        if Self::path_in_library(&conn, path) {
+            return path.to_string();
+        }
+        forms
+            .into_iter()
+            .find(|form| Self::path_in_library(&conn, form))
+            .unwrap_or_else(|| path.to_string())
+    }
+
+    /// Whether what a player is playing belongs to the library (`recognition_library_only`). With a path
+    /// (in its [`Self::library_path_form`]): an indexed file, or a file under an enabled library folder (not
+    /// indexed yet). With only a title: an indexed file's name, with or without its extension.
     pub fn is_library_media(&self, media_path: Option<&str>, file_name: &str) -> bool {
         let Ok(conn) = self.reader() else {
             return false;
         };
-        let indexed = |sql: &str, value: &str| {
-            conn.query_row(sql, params![value], |_| Ok(()))
-                .optional()
-                .ok()
-                .flatten()
-                .is_some()
-        };
         match media_path {
-            Some(path) => {
-                if indexed(
-                    "SELECT 1 FROM local_episodes WHERE file_path = ?1 COLLATE NOCASE LIMIT 1",
-                    path,
-                ) {
-                    return true;
-                }
-                let file_key = normalize_dir_key(path);
-                let folders: Vec<String> = conn
-                    .prepare("SELECT path FROM library_folders WHERE enabled = 1")
-                    .and_then(|mut stmt| {
-                        stmt.query_map([], |r| r.get::<_, String>(0))?
-                            .collect::<Result<Vec<_>, _>>()
-                    })
-                    .unwrap_or_default();
-                folders
-                    .iter()
-                    .any(|folder| key_within(&file_key, &normalize_dir_key(folder)))
-            }
+            Some(path) => Self::path_in_library(&conn, path),
             None => {
                 let name = file_name.trim();
                 !name.is_empty()
-                    && indexed(
-                        "SELECT 1 FROM local_episodes
-                         WHERE file_name = ?1 COLLATE NOCASE
-                            OR substr(file_name, 1, length(?1) + 1) = ?1 || '.' COLLATE NOCASE
-                         LIMIT 1",
-                        name,
-                    )
+                    && conn
+                        .query_row(
+                            "SELECT 1 FROM local_episodes
+                             WHERE file_name = ?1 COLLATE NOCASE
+                                OR substr(file_name, 1, length(?1) + 1) = ?1 || '.' COLLATE NOCASE
+                             LIMIT 1",
+                            params![name],
+                            |_| Ok(()),
+                        )
+                        .optional()
+                        .ok()
+                        .flatten()
+                        .is_some()
             }
         }
     }
@@ -5108,6 +5166,29 @@ pub(crate) fn test_fixture_entries() -> Vec<AnimeEntry> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_share_path_takes_the_drive_letter_the_library_uses() {
+        let tmp_dir = std::env::temp_dir().join("tora_test_library_path_form");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let media_dir = tmp_dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        let db = Database::open(&tmp_dir.join("test.db")).unwrap();
+        db.add_library_folder(&media_dir.to_string_lossy(), None).unwrap();
+
+        let share = r"\\server\share\Show\Show - 01.mkv";
+        let inside = media_dir.join("Show").join("Show - 01.mkv").to_string_lossy().to_string();
+        let elsewhere = r"Q:\Show\Show - 01.mkv".to_string();
+        assert!(!db.is_library_media(Some(share), "Show - 01.mkv"));
+        // The form inside a library folder wins, whatever its order
+        let form = db.pick_library_form(share, vec![elsewhere.clone(), inside.clone()]);
+        assert_eq!(form, inside);
+        assert!(db.is_library_media(Some(&form), "Show - 01.mkv"));
+        // No form in the library: the path as it came
+        assert_eq!(db.pick_library_form(share, vec![elsewhere]), share);
+        assert_eq!(db.pick_library_form(share, vec![]), share);
+    }
+
     use super::*;
 
     #[test]

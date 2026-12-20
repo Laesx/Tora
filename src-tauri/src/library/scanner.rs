@@ -2352,6 +2352,142 @@ impl Database {
         offline.sort_by_key(|f| f.folder_id);
         LibraryStatus { offline, changed_anime_ids: vec![] }
     }
+
+    /// Enabled library folders on a network drive that can be read: what the periodic rescan lists, since
+    /// a mount (rclone) often reports no change made on its server.
+    pub fn network_folder_ids(&self) -> Result<Vec<i64>, String> {
+        let offline = self.offline_folders();
+        Ok(self
+            .library_folder_rows()?
+            .into_iter()
+            .filter(|f| f.enabled && !offline.contains_key(&f.id) && is_network_folder(&f.path))
+            .map(|f| f.id)
+            .collect())
+    }
+
+    /// `paths` (files or folders) as the watcher's "added" events, each under the deepest enabled library
+    /// folder that holds it or is it and can be read; paths in no library folder are left out.
+    pub fn appeared_events(&self, paths: &[PathBuf]) -> Result<Vec<DirectoryChangeEvent>, String> {
+        let offline = self.offline_folders();
+        let folders: Vec<(String, LibraryFolder)> = self
+            .library_folder_rows()?
+            .into_iter()
+            .filter(|f| f.enabled && !offline.contains_key(&f.id))
+            .map(|f| (normalize_dir_key(f.path.trim()), f))
+            .collect();
+        Ok(paths
+            .iter()
+            .filter_map(|path| {
+                let key = normalize_dir_key(&path.to_string_lossy());
+                let (_, folder) = folders
+                    .iter()
+                    .filter(|(k, _)| !k.is_empty() && (*k == key || key_within(&key, k)))
+                    .max_by_key(|(k, _)| k.len())?;
+                Some(DirectoryChangeEvent {
+                    folder_id: folder.id,
+                    root_path: PathBuf::from(&folder.path),
+                    drive_root: folder.drive_root.clone(),
+                    action: DirectoryChangeAction::Added(path.clone()),
+                })
+            })
+            .collect())
+    }
+}
+
+/// `path` (`\\server\share\…`) under each drive letter mapped to the share it is on: Windows reports a
+/// player's open file by its network address, while the library has it under the drive letter. `drives`:
+/// drive letter → the network address it is mapped to. Empty for any other path.
+pub fn drive_forms_for(path: &str, drives: &[(char, String)]) -> Vec<String> {
+    let path = path.trim();
+    if !path.starts_with(r"\\") || path.starts_with(r"\\?\") || path.starts_with(r"\\.\") {
+        return Vec::new();
+    }
+    let key = normalize_dir_key(path);
+    let parts: Vec<&str> = path.split(['\\', '/']).filter(|s| !s.is_empty()).collect();
+    drives
+        .iter()
+        .filter_map(|(letter, remote)| {
+            let remote_key = normalize_dir_key(remote.trim());
+            if remote_key.len() < 3 || !(key == remote_key || key_within(&key, &remote_key)) {
+                return None;
+            }
+            // Segments rather than bytes: lowercasing can change a name's length
+            let skip = remote_key.split('\\').filter(|s| !s.is_empty()).count();
+            let mut out = format!("{}:", letter);
+            for part in parts.iter().skip(skip) {
+                out.push('\\');
+                out.push_str(part);
+            }
+            if out.len() == 2 {
+                out.push('\\');
+            }
+            Some(out)
+        })
+        .collect()
+}
+
+/// [`drive_forms_for`] with this session's mapped network drives (read at most once a minute; Windows
+/// answers from its own table, without reaching the server).
+pub fn mapped_drive_forms(path: &str) -> Vec<String> {
+    if !path.trim().starts_with(r"\\") {
+        return Vec::new();
+    }
+    #[cfg(windows)]
+    {
+        static DRIVES: Mutex<Option<(std::time::Instant, Vec<(char, String)>)>> = Mutex::new(None);
+        let Ok(mut cached) = DRIVES.lock() else { return Vec::new() };
+        if cached.as_ref().map_or(true, |(at, _)| at.elapsed() > std::time::Duration::from_secs(60)) {
+            *cached = Some((std::time::Instant::now(), mapped_network_drives()));
+        }
+        cached.as_ref().map(|(_, drives)| drive_forms_for(path, drives)).unwrap_or_default()
+    }
+    #[cfg(not(windows))]
+    Vec::new()
+}
+
+/// Drive letters mapped to a network address (`Z:` → `\\server\share`): SMB shares, and network mounts
+/// such as rclone's (WinFsp has a network provider).
+#[cfg(windows)]
+fn mapped_network_drives() -> Vec<(char, String)> {
+    use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
+    #[link(name = "mpr")]
+    extern "system" {
+        fn WNetGetConnectionW(local_name: *const u16, remote_name: *mut u16, length: *mut u32) -> u32;
+    }
+    const DRIVE_REMOTE: u32 = 4;
+    let mask = unsafe { GetLogicalDrives() };
+    (0..26u8)
+        .filter(|i| mask & (1 << i) != 0)
+        .filter_map(|i| {
+            let letter = (b'A' + i) as char;
+            let root: Vec<u16> = format!("{}:\\", letter).encode_utf16().chain(std::iter::once(0)).collect();
+            if unsafe { GetDriveTypeW(root.as_ptr()) } != DRIVE_REMOTE {
+                return None;
+            }
+            let local: Vec<u16> = format!("{}:", letter).encode_utf16().chain(std::iter::once(0)).collect();
+            let mut buffer = vec![0u16; 1024];
+            let mut length = buffer.len() as u32;
+            if unsafe { WNetGetConnectionW(local.as_ptr(), buffer.as_mut_ptr(), &mut length) } != 0 {
+                return None;
+            }
+            let end = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+            let remote = String::from_utf16_lossy(&buffer[..end]);
+            remote.starts_with(r"\\").then_some((letter, remote))
+        })
+        .collect()
+}
+
+/// A UNC path or a folder on a network drive (an rclone / WinFsp mount counts), never a local disk.
+pub fn is_network_folder(path: &str) -> bool {
+    #[cfg(windows)]
+    {
+        win32_monitor::is_network_folder(path)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        false
+    }
 }
 
 /// How often a library folder that can't be read is checked again.
@@ -2362,6 +2498,10 @@ const RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 pub struct LibraryMonitorHandle {
     #[cfg(windows)]
     port_slot: Arc<Mutex<isize>>,
+    /// The worker's queue: rescans and files found outside the watcher go through it, so they never run
+    /// alongside a watcher batch.
+    #[cfg(windows)]
+    events: Arc<Mutex<Option<mpsc::Sender<MonitorMsg>>>>,
 }
 
 impl LibraryMonitorHandle {
@@ -2395,6 +2535,7 @@ impl LibraryMonitorHandle {
             let port_slot = Arc::new(Mutex::new(0isize));
             let port_clone = port_slot.clone();
             let (tx, rx) = mpsc::channel::<MonitorMsg>();
+            let events = Arc::new(Mutex::new(Some(tx.clone())));
 
             let db_iocp = db.clone();
             let _ = std::thread::Builder::new()
@@ -2481,7 +2622,7 @@ impl LibraryMonitorHandle {
                     }
                 });
 
-            Self { port_slot }
+            Self { port_slot, events }
         }
         #[cfg(not(windows))]
         {
@@ -2501,6 +2642,33 @@ impl LibraryMonitorHandle {
     pub fn retry_now(&self) {
         #[cfg(windows)]
         win32_monitor::signal(&self.port_slot, win32_monitor::RETRY_KEY);
+    }
+
+    /// Quick-scans these library folders on the watcher's worker (the periodic rescan of network folders).
+    pub fn rescan_folders(&self, folder_ids: &[i64]) {
+        for &id in folder_ids {
+            self.send(MonitorMsg::Rescan(id));
+        }
+    }
+
+    /// Adds files or folders that appeared without a change notification (a download that finished on a
+    /// server) as if the watcher had seen them. Returns how many are in a library folder.
+    pub fn paths_appeared(&self, db: &Database, paths: &[PathBuf]) -> Result<usize, String> {
+        let events = db.appeared_events(paths)?;
+        let count = events.len();
+        if count > 0 {
+            self.send(MonitorMsg::Changes(events));
+        }
+        Ok(count)
+    }
+
+    fn send(&self, message: MonitorMsg) {
+        #[cfg(windows)]
+        if let Some(tx) = self.events.lock().ok().and_then(|t| t.clone()) {
+            let _ = tx.send(message);
+        }
+        #[cfg(not(windows))]
+        let _ = message;
     }
 }
 
@@ -3324,6 +3492,76 @@ mod tests {
         monitor.retry_now();
         let status = status_rx.recv_timeout(TEST_WAIT).expect("online after Retry now");
         assert!(status.offline.is_empty());
+    }
+
+    /// Files no change notification announced (a mount's server wrote them) come in through a rescan or as
+    /// appeared paths, both on the watcher's worker.
+    #[cfg(windows)]
+    #[test]
+    fn rescans_and_appeared_paths_add_unannounced_files() {
+        let tmp_dir = std::env::temp_dir().join("tora_test_watcher_unannounced");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let media_dir = tmp_dir.join("media");
+        let show_dir = media_dir.join("Dandadan");
+        std::fs::create_dir_all(&show_dir).unwrap();
+        let db = Arc::new(Database::open(&tmp_dir.join("test.db")).unwrap());
+        let folder = db.add_library_folder(&media_dir.to_string_lossy(), None).unwrap();
+        // Written before the watcher starts: nothing announces them
+        std::fs::write(media_dir.join("[SubsPlease] Frieren - 05 (1080p).mkv"), b"x").unwrap();
+        std::fs::write(show_dir.join("[SubsPlease] Dandadan - 05 (1080p).mkv"), b"x").unwrap();
+        std::fs::write(show_dir.join("[SubsPlease] Dandadan - 06 (1080p).mkv"), b"x").unwrap();
+
+        let (monitor, rx, _status_rx) = start_test_monitor(db.clone(), std::time::Duration::from_secs(3600), |_| false);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let outside = tmp_dir.join("elsewhere.mkv");
+        assert_eq!(monitor.paths_appeared(&db, &[show_dir.clone(), outside]).unwrap(), 1);
+        assert_eq!(rx.recv_timeout(TEST_WAIT).expect("the folder's files").newly_parsed, 2);
+
+        monitor.rescan_folders(&[folder.id]);
+        let summary = rx.recv_timeout(TEST_WAIT).expect("a rescan");
+        assert_eq!(summary.newly_parsed, 1);
+        assert_eq!(summary.total_files_indexed, 3);
+    }
+
+    #[test]
+    fn share_paths_map_to_the_drive_letters_of_that_share() {
+        let drives = vec![
+            ('Y', r"\\server\TrueNAS-Main".to_string()),
+            ('Z', r"\\server\TrueNAS-Main\Anime".to_string()),
+            ('W', r"\\other\Media".to_string()),
+        ];
+        let path = r"\\SERVER\truenas-main\Anime\Airing Anime\[G] Show - 01.mkv";
+        assert_eq!(
+            drive_forms_for(path, &drives),
+            vec![r"Y:\Anime\Airing Anime\[G] Show - 01.mkv".to_string(), r"Z:\Airing Anime\[G] Show - 01.mkv".to_string()]
+        );
+        assert_eq!(drive_forms_for(r"\\server\TrueNAS-Main", &drives), vec![r"Y:\".to_string()]);
+        // Whole names only, and paths that aren't on a share stay as they are
+        assert!(drive_forms_for(r"\\server\TrueNAS-MainX\a.mkv", &drives).is_empty());
+        assert!(drive_forms_for(r"G:\Anime\a.mkv", &drives).is_empty());
+        assert!(drive_forms_for(r"\\?\C:\a.mkv", &drives).is_empty());
+    }
+
+    #[test]
+    fn appeared_paths_go_to_the_deepest_library_folder_that_can_be_read() {
+        let tmp_dir = std::env::temp_dir().join("tora_test_appeared_events");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let outer = tmp_dir.join("media");
+        let inner = outer.join("Airing");
+        std::fs::create_dir_all(&inner).unwrap();
+        let db = Database::open(&tmp_dir.join("test.db")).unwrap();
+        let outer_folder = db.add_library_folder(&outer.to_string_lossy(), None).unwrap();
+        let inner_folder = db.add_library_folder(&inner.to_string_lossy(), None).unwrap();
+
+        let file = inner.join("Show").join("Show - 01.mkv");
+        let folders = |paths: &[PathBuf]| -> Vec<i64> {
+            db.appeared_events(paths).unwrap().iter().map(|e| e.folder_id).collect()
+        };
+        assert_eq!(folders(&[file.clone(), outer.join("Other"), inner.clone()]), vec![inner_folder.id, outer_folder.id, inner_folder.id]);
+        assert!(folders(&[tmp_dir.join("mediaX").join("a.mkv")]).is_empty());
+
+        db.set_folder_offline(inner_folder.id, true);
+        assert_eq!(folders(&[file]), vec![outer_folder.id]);
     }
 
     /// A network drive can stay mounted while its server is gone: the folder's read never fails. Renaming
