@@ -1,0 +1,38 @@
+[package]
+name = "tora-native-gpui"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Throwaway GPUI prototype of two Tora screens (watchlist grid, anime drawer), read-only"
+publish = false
+
+# Its own workspace and lockfile, like limusic's native/: GPUI's dependency tree would move packages the
+# Tauri app builds. The lockfile started as a copy of src-tauri's, so the engine builds on the same
+# versions where GPUI allows.
+[workspace]
+
+[dependencies]
+# Pinned exactly: GPUI moves fast and breaks between releases; the online docs describe newer versions.
+# gpui-component 1.0.0's default feature (`gpui-pre`) is Zed's crates.io gpui =0.3.0.
+gpui = "=0.3.0"
+gpui_platform = "=0.3.0"
+gpui-component = "=1.0.0"
+# The kit's icons (Lucide SVGs embedded in the binary)
+gpui-kit-assets = "=1.0.0"
+# Cover downloads: GPUI's HTTP client trait over reqwest (same version and TLS as the engine)
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+futures = "0.3"
+bytes = "1"
+# The engine: database types and `Database::list_anime_entries`, nothing else (no tracker, no sync).
+tora_lib = { path = "../src-tauri", package = "tora" }
+rusqlite = { version = "0.32", features = ["bundled"] }
+anyhow = "1"
+log = "0.4"
+
+[profile.release]
+# Same as a plain cargo release: no LTO, so the cold build time is comparable to an ordinary build.
+debug = false
+
+[dev-dependencies]
+chrono = "0.4"
