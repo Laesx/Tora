@@ -6,7 +6,7 @@ use crate::detection::anitomy::{directory_title, extra_kind, normalize_anime_tit
 use rayon::prelude::*;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
@@ -115,6 +115,146 @@ impl Reachability {
         let key = normalize_dir_key(root);
         *self.0.entry(key).or_insert_with(|| Path::new(root).is_dir())
     }
+
+    /// Records what a scan's read of `root` just found, so nothing probes it again.
+    fn record(&mut self, root: &str, reachable: bool) {
+        self.0.insert(normalize_dir_key(root), reachable);
+    }
+}
+
+/// An indexed file as a scan knows it: (row id, folder id, mtime, size, matched anime id).
+type IndexedFile = (i64, i64, i64, u64, Option<i64>);
+
+/// A file on disk that isn't indexed yet, or changed since.
+struct NewFile {
+    path: PathBuf,
+    size: u64,
+    mtime: i64,
+    /// The anime the file was matched to before
+    prev_anime_id: Option<i64>,
+}
+
+/// What reading one library folder found.
+#[derive(Default)]
+struct FolderRead {
+    /// False: the folder can't be read (offline), or stopped being readable on the way. Its rows are kept.
+    readable: bool,
+    files: u32,
+    bytes: u64,
+    /// Rows whose file is still there
+    seen_ids: Vec<i64>,
+    /// Matched anime of the files that didn't change
+    unchanged_anime_ids: Vec<i64>,
+    new_files: Vec<NewFile>,
+    /// Directories (or files) that couldn't be read: their stored files are kept, not taken as gone
+    error_keys: Vec<String>,
+}
+
+/// Walks one library folder and compares it with the index. Only reads the disk: nothing is parsed.
+fn read_library_folder(folder: &LibraryFolder, indexed: &HashMap<String, IndexedFile>) -> FolderRead {
+    let mut read = FolderRead::default();
+    let root = Path::new(&folder.path);
+    if !Reachability::default().is_reachable(&folder.path) {
+        return read;
+    }
+
+    let mut errors = 0usize;
+    for entry in WalkDir::new(root)
+        .follow_links(true)
+        .max_depth(6)
+        .into_iter()
+        .filter_entry(|e| !is_hidden_or_system(e))
+    {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(err) => {
+                errors += 1;
+                read.error_keys.extend(err.path().map(|p| normalize_dir_key(&p.to_string_lossy())));
+                continue;
+            }
+        };
+        let path = entry.path();
+        if !entry.file_type().is_file() || !is_video_file(path) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            errors += 1;
+            read.error_keys.push(normalize_dir_key(&path.to_string_lossy()));
+            continue;
+        };
+        let size = meta.len();
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        read.files += 1;
+        read.bytes += size;
+
+        let mut prev_anime_id = None;
+        if let Some(&(row_id, old_fid, old_mtime, old_size, prev)) = indexed.get(path.to_string_lossy().as_ref()) {
+            read.seen_ids.push(row_id);
+            // An unchanged file is not parsed again: a full scan rematches every row anyway
+            if old_fid == folder.id && old_mtime == mtime && old_size == size {
+                read.unchanged_anime_ids.extend(prev);
+                continue;
+            }
+            prev_anime_id = prev;
+        }
+        read.new_files.push(NewFile {
+            path: path.to_path_buf(),
+            size,
+            mtime,
+            prev_anime_id,
+        });
+    }
+
+    // The connection dropped during the walk: what wasn't seen can't be told apart from what's gone
+    read.readable = errors == 0 || root.is_dir();
+    if !read.readable {
+        log::warn!(
+            target: "library",
+            "{} stopped being readable during the scan: its files are kept",
+            folder.path
+        );
+    } else if errors > 0 {
+        log::info!(target: "library", "{}: {} paths couldn't be read, their files are kept", folder.path, errors);
+    }
+    read
+}
+
+/// Reads the library folders, one thread per drive: drives don't slow each other down (an offline share
+/// takes ~20 s to say so), while two folders of one hard disk read at once would. Results are in the order of
+/// `folders`.
+fn read_library_folders(
+    folders: &[LibraryFolder],
+    indexed: &HashMap<String, IndexedFile>,
+) -> Result<Vec<FolderRead>, String> {
+    let mut drives: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (i, folder) in folders.iter().enumerate() {
+        drives.entry(normalize_dir_key(&folder.drive_root)).or_default().push(i);
+    }
+    let mut reads: Vec<(usize, FolderRead)> = std::thread::scope(|scope| {
+        let threads: Vec<_> = drives
+            .into_values()
+            .map(|drive| {
+                scope.spawn(move || {
+                    drive
+                        .into_iter()
+                        .map(|i| (i, read_library_folder(&folders[i], indexed)))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let mut all = Vec::with_capacity(folders.len());
+        for thread in threads {
+            all.extend(thread.join().map_err(|_| "Reading a library folder failed".to_string())?);
+        }
+        Ok::<_, String>(all)
+    })?;
+    reads.sort_by_key(|(i, _)| *i);
+    Ok(reads.into_iter().map(|(_, read)| read).collect())
 }
 
 /// The root whose reachability says whether `path` can be checked: the deepest library folder containing it,
@@ -919,7 +1059,6 @@ impl Database {
         let all_folders = self.library_folder_rows()?;
         let library_roots: Vec<String> = all_folders.iter().map(|f| f.path.clone()).collect();
         let mut reach = Reachability::default();
-        let _ = self.validate_anime_folders(&library_roots, &mut reach);
 
         let folders: Vec<LibraryFolder> = all_folders
             .into_iter()
@@ -927,11 +1066,12 @@ impl Database {
             .collect();
 
         if folders.is_empty() {
+            let _ = self.validate_anime_folders(&library_roots, &mut reach);
             return Ok(ScanSummary::default());
         }
 
-        // Load existing indexed episodes cache: file_path -> (id, folder_id, mtime, size, matched_anime_id)
-        let existing_cache: HashMap<String, (i64, i64, i64, u64, Option<i64>)> = {
+        // The files indexed so far, by path
+        let existing_cache: HashMap<String, IndexedFile> = {
             let conn = self.conn.lock().map_err(|e| e.to_string())?;
             let mut stmt = conn
                 .prepare(
@@ -956,119 +1096,39 @@ impl Database {
             rows.flatten().collect()
         };
 
+        let reads = read_library_folders(&folders, &existing_cache)?;
+
+        // The folder links are checked once the folders were read, on what that found: before, each offline
+        // folder would be probed one after another
+        for (folder, read) in folders.iter().zip(&reads) {
+            reach.record(&folder.path, read.readable);
+        }
+        let _ = self.validate_anime_folders(&library_roots, &mut reach);
+
         let matcher = self.matcher_index()?;
+        let known = |id: &i64| matcher.by_id.contains_key(id);
         let mut seen_ids: HashSet<i64> = HashSet::with_capacity(existing_cache.len());
-        let mut to_parse: Vec<(i64, String, PathBuf, PathBuf, u64, i64, Option<i64>)> = Vec::new();
+        let mut to_parse: Vec<(&LibraryFolder, NewFile)> = Vec::new();
         let mut folder_stats: Vec<(i64, u32, u64)> = Vec::with_capacity(folders.len());
         let mut total_files_indexed = 0usize;
         let mut unchanged_matched = 0usize;
-
         // Folders that could be read: an unplugged drive or an offline share must not drop its files from
         // the index
         let mut scanned_folder_ids: HashSet<i64> = HashSet::new();
-        // Directories (or files) the walk couldn't read: their stored files are kept, not taken as gone
         let mut error_keys: Vec<String> = Vec::new();
-        for folder in &folders {
-            let root_path = PathBuf::from(&folder.path);
-            if !reach.is_reachable(&folder.path) {
-                continue;
+        for (folder, read) in folders.iter().zip(reads) {
+            total_files_indexed += read.files as usize;
+            unchanged_matched += read.unchanged_anime_ids.iter().filter(|id| known(id)).count();
+            seen_ids.extend(read.seen_ids);
+            error_keys.extend(read.error_keys);
+            to_parse.extend(read.new_files.into_iter().map(|mut file| {
+                file.prev_anime_id = file.prev_anime_id.filter(known);
+                (folder, file)
+            }));
+            if read.readable {
+                scanned_folder_ids.insert(folder.id);
+                folder_stats.push((folder.id, read.files, read.bytes));
             }
-
-            let mut f_count = 0u32;
-            let mut f_bytes = 0u64;
-            let mut walk_errors = 0usize;
-
-            for entry in WalkDir::new(&root_path)
-                .follow_links(true)
-                .max_depth(6)
-                .into_iter()
-                .filter_entry(|e| !is_hidden_or_system(e))
-            {
-                let entry = match entry {
-                    Ok(entry) => entry,
-                    Err(err) => {
-                        walk_errors += 1;
-                        if let Some(p) = err.path() {
-                            error_keys.push(normalize_dir_key(&p.to_string_lossy()));
-                        }
-                        continue;
-                    }
-                };
-                let path = entry.path();
-                if entry.file_type().is_dir() {
-                    continue;
-                }
-
-                if !entry.file_type().is_file() || !is_video_file(path) {
-                    continue;
-                }
-
-                let Ok(meta) = entry.metadata() else {
-                    walk_errors += 1;
-                    error_keys.push(normalize_dir_key(&path.to_string_lossy()));
-                    continue;
-                };
-                let size = meta.len();
-                let mtime = meta
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                    .map(|d| d.as_secs() as i64)
-                    .unwrap_or(0);
-
-                f_count += 1;
-                f_bytes += size;
-                total_files_indexed += 1;
-
-                let full_str = path.to_string_lossy();
-                if let Some(&(row_id, old_fid, old_mtime, old_size, prev_aid)) =
-                    existing_cache.get(full_str.as_ref())
-                {
-                    seen_ids.insert(row_id);
-                    let valid_prev = prev_aid.filter(|id| matcher.by_id.contains_key(id));
-                    // An unchanged file is not parsed again here: a full scan rematches every row below
-                    if old_fid == folder.id && old_mtime == mtime && old_size == size {
-                        if valid_prev.is_some() {
-                            unchanged_matched += 1;
-                        }
-                        continue;
-                    }
-                    to_parse.push((
-                        folder.id,
-                        folder.drive_root.clone(),
-                        root_path.clone(),
-                        path.to_path_buf(),
-                        size,
-                        mtime,
-                        valid_prev,
-                    ));
-                } else {
-                    to_parse.push((
-                        folder.id,
-                        folder.drive_root.clone(),
-                        root_path.clone(),
-                        path.to_path_buf(),
-                        size,
-                        mtime,
-                        None,
-                    ));
-                }
-            }
-
-            // The connection dropped during the walk: what wasn't seen can't be told apart from what's gone
-            if walk_errors > 0 && !root_path.is_dir() {
-                log::warn!(
-                    target: "library",
-                    "{} stopped being readable during the scan: its files are kept",
-                    folder.path
-                );
-                continue;
-            }
-            if walk_errors > 0 {
-                log::info!(target: "library", "{}: {} paths couldn't be read, their files are kept", folder.path, walk_errors);
-            }
-            scanned_folder_ids.insert(folder.id);
-            folder_stats.push((folder.id, f_count, f_bytes));
         }
 
         let stale_ids: Vec<i64> = existing_cache
@@ -1094,8 +1154,16 @@ impl Database {
 
         let parsed_rows: Vec<ParsedEpisodeRow> = to_parse
             .par_iter()
-            .map(|(fid, droot, rpath, fpath, size, mtime, _prev_aid)| {
-                parse_and_match_video_file(*fid, droot, rpath, fpath, *size, *mtime, &matcher)
+            .map(|(folder, file)| {
+                parse_and_match_video_file(
+                    folder.id,
+                    &folder.drive_root,
+                    Path::new(&folder.path),
+                    &file.path,
+                    file.size,
+                    file.mtime,
+                    &matcher,
+                )
             })
             .collect();
 
@@ -1116,7 +1184,7 @@ impl Database {
             .filter(|(row_id, ..)| stale_set.contains(row_id))
             .filter_map(|&(.., aid)| aid)
             .collect();
-        changed_ids.extend(to_parse.iter().filter_map(|t| t.6));
+        changed_ids.extend(to_parse.iter().filter_map(|(_, file)| file.prev_anime_id));
         changed_ids.extend(parsed_rows.iter().filter_map(|r| r.matched_anime_id));
 
         {
@@ -3372,6 +3440,36 @@ mod tests {
         assert_eq!(folder_of(&db, 154587), None);
 
         drop(db);
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn folders_of_several_drives_are_read_in_order() {
+        let tmp_dir = std::env::temp_dir().join("tora_test_drive_reads");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let folder = |id: i64, name: &str, drive: &str| LibraryFolder {
+            id,
+            path: tmp_dir.join(name).to_string_lossy().to_string(),
+            label: name.into(),
+            drive_root: drive.into(),
+            enabled: true,
+            file_count: 0,
+            total_bytes: 0,
+            last_scanned_at: None,
+            drive_total_bytes: 0,
+            drive_free_bytes: 0,
+        };
+        // Two folders share a drive, one is offline (missing)
+        let folders = [folder(1, "a", "Z:\\"), folder(2, "gone", "Y:\\"), folder(3, "b", "X:\\"), folder(4, "c", "z:\\")];
+        for (name, files) in [("a", 1), ("b", 2), ("c", 3)] {
+            std::fs::create_dir_all(tmp_dir.join(name)).unwrap();
+            for n in 0..files {
+                std::fs::write(tmp_dir.join(name).join(format!("Show - {n:02}.mkv")), b"x").unwrap();
+            }
+        }
+        let reads = read_library_folders(&folders, &HashMap::new()).unwrap();
+        let found: Vec<(bool, u32)> = reads.iter().map(|r| (r.readable, r.files)).collect();
+        assert_eq!(found, vec![(true, 1), (false, 0), (true, 2), (true, 3)]);
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
