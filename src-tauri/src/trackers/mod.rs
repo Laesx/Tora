@@ -652,6 +652,9 @@ pub trait TrackerAuth: Send + Sync {
     }
 }
 
+/// Called while a list is fetched page by page, with the number of entries received so far.
+pub type OnListPage<'a> = &'a (dyn Fn(usize) + Send + Sync);
+
 /// The signed-in user's list.
 pub trait ListSync: Send + Sync {
     /// The list already carries each anime's full metadata, so new entries need no
@@ -663,8 +666,13 @@ pub trait ListSync: Send + Sync {
     /// Fetch the authenticated viewer's full anime list. Media carry only the "light" fields
     /// (titles, synonyms, format, status, episodes, season, score, cover, next airing); heavy metadata
     /// (synopsis, genres, studios, banner, trailer, source, duration, site url, MAL id) may be left at its
-    /// defaults, to be fetched with [`Catalog::fetch_media_details`].
-    fn fetch_user_list<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<RemoteListSnapshot, TrackerError>>;
+    /// defaults, to be fetched with [`Catalog::fetch_media_details`]. `on_page` is only called by trackers
+    /// that send the list in pages.
+    fn fetch_user_list<'a>(
+        &'a self,
+        token: &'a str,
+        on_page: OnListPage<'a>,
+    ) -> BoxFuture<'a, Result<RemoteListSnapshot, TrackerError>>;
 
     /// Create or update the viewer's list entry for `update.media_id`.
     fn save_list_entry<'a>(

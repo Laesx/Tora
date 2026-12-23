@@ -16,6 +16,7 @@ import {
   FilenameTestResult,
   LibraryFolder,
   LibraryStatus,
+  ScanProgress,
   ListStats,
   LocalEpisodeFile,
   RelationsInfo,
@@ -210,6 +211,9 @@ export const toraApi = {
   scanLibrary: () => invoke<ScanSummary>("scan_library"),
 
   quickScanLibrary: () => invoke<ScanSummary>("quick_scan_library"),
+
+  /** The library scan running right now, if any (`library-scan-progress` sends the rest) */
+  getScanProgress: () => invoke<ScanProgress | null>("get_scan_progress"),
 
   getLibraryStatus: () => invoke<LibraryStatus>("get_library_status"),
 

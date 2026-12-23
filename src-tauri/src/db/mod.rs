@@ -1,6 +1,7 @@
 use crate::detection::anisthesia::{default_players, PlayerDefinition};
 use crate::detection::anitomy::{extract_effective_season, normalize_anime_title, AnitomyElements};
 use crate::detection::relations::{relations_db, EpisodeRedirection};
+use crate::library::progress::ScanProgressHub;
 use crate::trackers::{AiringScheduleItem, MediaDetails, RemoteListMembership, SeasonalAnime};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -1591,6 +1592,10 @@ pub struct Database {
     /// Library folders the watcher can't read right now (folder id → unix second it went offline). A view
     /// state, never stored: nothing of an offline folder is deleted.
     offline_folders: RwLock<HashMap<i64, i64>>,
+    /// One library scan at a time (`Database::run_scan`).
+    pub(crate) scan_lock: Mutex<()>,
+    /// What the running library scan is doing, for the frontend.
+    pub scan_progress: Arc<ScanProgressHub>,
 }
 
 /// AniList ids of the demo entries the removed seed used to insert.
@@ -2617,6 +2622,8 @@ impl Database {
             accounts_dir,
             account_epoch: RwLock::new(0),
             offline_folders: RwLock::new(HashMap::new()),
+            scan_lock: Mutex::new(()),
+            scan_progress: Arc::default(),
         };
         db.init_schema()?;
         db.migrate_legacy_torrent_rules()?;

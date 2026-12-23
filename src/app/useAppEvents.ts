@@ -7,7 +7,9 @@ import {
   DetectedMediaSession,
   LibraryStatus,
   RelationsUpdatedEvent,
+  ScanProgress,
   ScanSummary,
+  SyncProgress,
   SyncSummary,
   TorrentAutoDownloadedEvent,
   TrackerAccountSwitchedEvent,
@@ -21,6 +23,8 @@ import { log } from "@/lib/log";
 /** Handlers for every backend event; always called with the latest render's closures */
 export interface AppEventHandlers {
   libraryChanged: (summary: ScanSummary) => void;
+  /** A library scan's step, counters and folders (~10 a second while one runs) */
+  scanProgress: (progress: ScanProgress) => void;
   /** A library folder went offline or came back */
   libraryStatusChanged: (status: LibraryStatus) => void;
   torrentAutoDownloaded: (event: TorrentAutoDownloadedEvent) => void;
@@ -29,6 +33,8 @@ export interface AppEventHandlers {
   /** The backend changed settings (tray detection toggle) */
   settingsChanged: (settings: AppSettings) => void;
   syncStarted: (event: TrackerSyncStartedEvent) => void;
+  /** The running pull's step */
+  syncProgress: (progress: SyncProgress) => void;
   listSynced: (summary: SyncSummary) => void;
   syncFailed: (event: TrackerSyncFailedEvent) => void;
   syncError: (event: TrackerSyncErrorEvent) => void;
@@ -48,11 +54,13 @@ export interface AppEventHandlers {
 
 const EVENTS: [string, Exclude<keyof AppEventHandlers, "ready">][] = [
   ["library-changed", "libraryChanged"],
+  ["library-scan-progress", "scanProgress"],
   ["library-status-changed", "libraryStatusChanged"],
   ["torrent-auto-downloaded", "torrentAutoDownloaded"],
   ["tracker-auth-updated", "authUpdated"],
   ["settings-changed", "settingsChanged"],
   ["tracker-sync-started", "syncStarted"],
+  ["tracker-sync-progress", "syncProgress"],
   ["tracker-list-synced", "listSynced"],
   ["tracker-sync-failed", "syncFailed"],
   ["tracker-sync-error", "syncError"],

@@ -29,9 +29,10 @@ const TOAST_CLASS: Record<ToastType, string> = {
   info: "bg-bg-elevated border-accent text-text-primary",
 };
 
+/** Placed by App, above the activity toast */
 export const Toast: React.FC<{ toast: ToastMessage }> = ({ toast }) => (
   <div
-    className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-2xl border text-xs font-semibold flex items-center gap-2.5 transition-all ${TOAST_CLASS[toast.type]}`}
+    className={`pointer-events-auto px-4 py-3 rounded-xl shadow-2xl border text-xs font-semibold flex items-center gap-2.5 transition-all ${TOAST_CLASS[toast.type]}`}
   >
     <Sparkles className="w-4 h-4 text-accent shrink-0" />
     <span>{toast.msg}</span>

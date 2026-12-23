@@ -27,6 +27,8 @@ import { ChangelogModal } from "@/app/ChangelogModal";
 import { UpdatePromptModal } from "@/app/UpdatePromptModal";
 import { useAppUpdater } from "@/app/useAppUpdater";
 import { Toast, useToastState } from "@/app/Toast";
+import { ActivityToast, scanResultText } from "@/app/ActivityToast";
+import { onScanProgress, onSyncProgress, revealScan, seedScan } from "@/app/activityStore";
 import { playRewatchStart } from "@/lib/anime";
 import { useAnimeList } from "@/app/useAnimeList";
 import { useEpisodeStepper } from "@/app/useEpisodeStepper";
@@ -368,6 +370,7 @@ export const App: React.FC = () => {
         .then((f) => setScoreFormat(parseScoreFormat(f)))
         .catch(() => { });
       sync.loadStatus();
+      toraApi.getScanProgress().then(seedScan).catch(() => { });
       toraApi
         .getLibraryStatus()
         .then((status) => setOfflineFolders(offlineFolderMap(status)))
@@ -413,6 +416,14 @@ export const App: React.FC = () => {
         showToast(`Detected ${plural(summary.newly_parsed, "new episode")} in library folders`, "success");
       }
     },
+    scanProgress: (progress) => {
+      const end = onScanProgress(progress);
+      if (!progress.result || end === "held") return;
+      // A rescan always says how it went; the startup scan only when it was seen running, or failed
+      const { error } = progress.result;
+      if (error) showToast(`Library scan failed: ${error}`, "error");
+      else if (end === "shown") showToast(scanResultText(progress), "success");
+    },
     // A library folder went offline or came back: its anime's `offline_episodes` changed
     libraryStatusChanged: async (status) => {
       setOfflineFolders(offlineFolderMap(status));
@@ -432,6 +443,7 @@ export const App: React.FC = () => {
     },
     settingsChanged: setSettings,
     syncStarted: sync.onStarted,
+    syncProgress: onSyncProgress,
     listSynced: sync.onSynced,
     syncFailed: sync.onFailed,
     // A background push/delete failed; the entry stays queued and retries on next sync
@@ -534,13 +546,12 @@ export const App: React.FC = () => {
   const handleRescanLibrary = async () => {
     if (rescanInFlightRef.current) return;
     rescanInFlightRef.current = true;
-    showToast("Rescanning library folders…", "info");
+    // The startup scan may still be running (the rescan waits for it): show that one meanwhile
+    revealScan();
     try {
-      const sum = await toraApi.scanLibrary();
-      await applyScan(sum);
-      showToast(`Scanned ${sum.total_files_indexed} files in ${sum.elapsed_ms}ms`, "success");
-    } catch (err) {
-      showToast(String(err), "error");
+      await applyScan(await toraApi.scanLibrary());
+    } catch {
+      // The scan's last progress event reports how it ended
     } finally {
       rescanInFlightRef.current = false;
     }
@@ -1134,7 +1145,10 @@ export const App: React.FC = () => {
                       />
                     )}
 
-                    {toast && <Toast toast={toast} />}
+                    <div className="fixed bottom-5 right-5 z-50 flex flex-col items-end gap-2 pointer-events-none">
+                      {toast && <Toast toast={toast} />}
+                      <ActivityToast />
+                    </div>
                   </div>
                 </TrackerContext.Provider>
                 </OfflineFoldersContext.Provider>

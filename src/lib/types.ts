@@ -398,6 +398,48 @@ export interface ScanSummary {
   changed_anime_ids: number[];
 }
 
+/** What a scan is doing with one library folder (`library/progress.rs`) */
+export type ScanFolderState = "waiting" | "checking" | "reading" | "done" | "offline" | "lost";
+
+export interface ScanFolderProgress {
+  folder_id: number;
+  label: string;
+  path: string;
+  drive_root: string;
+  state: ScanFolderState;
+  /** Video files found so far */
+  files: number;
+  /** Video files it had after its previous scan (0: never scanned) */
+  last_files: number;
+  /** Files and directories in it that couldn't be read */
+  unreadable: number;
+  /** Unix ms its check started */
+  started_at_ms: number | null;
+  /** How long it took, once done */
+  elapsed_ms: number | null;
+}
+
+/** `library-scan-progress`, `get_scan_progress` */
+export interface ScanProgress {
+  id: number;
+  /** `folders`: the watcher rescans some folders on its own */
+  kind: "full" | "quick" | "repair" | "folders";
+  step: "reading" | "parsing" | "saving" | "matching";
+  started_at_ms: number;
+  /** Files parsed / matched so far, of `total` (only while that is known) */
+  done: number;
+  total: number | null;
+  folders: ScanFolderProgress[];
+  /** Set on a scan's last event */
+  result: {
+    files: number;
+    new_files: number;
+    removed_files: number;
+    elapsed_ms: number;
+    error: string | null;
+  } | null;
+}
+
 export interface LocalEpisodeFile {
   id: number;
   folder_id: number;
@@ -1071,6 +1113,20 @@ export interface SyncStatus {
   last_synced_at: number | null;
   pending_count: number;
   pending_deletions: number;
+  /** What the running pull is doing */
+  progress: SyncProgress | null;
+}
+
+/** `tracker-sync-progress`; ends with `tracker-list-synced` / `tracker-sync-failed` */
+export interface SyncProgress {
+  reason: string;
+  step: "connecting" | "sending" | "fetching" | "merging" | "details";
+  started_at_ms: number;
+  /** Changes sent, list entries received or details fetched so far */
+  done: number;
+  total: number | null;
+  /** The tracker asked to wait (rate limit): unix ms the next try goes out */
+  waiting_until_ms: number | null;
 }
 
 export interface TrackerSyncStartedEvent {

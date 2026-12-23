@@ -3,6 +3,7 @@ use crate::db::{
     TitleCandidates,
 };
 use crate::detection::anitomy::{directory_title, extra_kind, normalize_anime_title, parse_filename, AnitomyElements};
+use crate::library::progress::{FolderState, ScanJob, ScanKind, ScanStep};
 use rayon::prelude::*;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -150,13 +151,22 @@ struct FolderRead {
     error_keys: Vec<String>,
 }
 
-/// Walks one library folder and compares it with the index. Only reads the disk: nothing is parsed.
-fn read_library_folder(folder: &LibraryFolder, indexed: &HashMap<String, IndexedFile>) -> FolderRead {
+/// Walks one library folder (`index`: its place in the scan) and compares it with the index. Only reads the
+/// disk: nothing is parsed.
+fn read_library_folder(
+    index: usize,
+    folder: &LibraryFolder,
+    indexed: &HashMap<String, IndexedFile>,
+    job: &ScanJob,
+) -> FolderRead {
     let mut read = FolderRead::default();
     let root = Path::new(&folder.path);
+    job.folder(index, FolderState::Checking, 0);
     if !Reachability::default().is_reachable(&folder.path) {
+        job.folder(index, FolderState::Offline, 0);
         return read;
     }
+    job.folder(index, FolderState::Reading, 0);
 
     let mut errors = 0usize;
     for entry in WalkDir::new(root)
@@ -191,6 +201,7 @@ fn read_library_folder(folder: &LibraryFolder, indexed: &HashMap<String, Indexed
             .unwrap_or(0);
         read.files += 1;
         read.bytes += size;
+        job.file_found(index);
 
         let mut prev_anime_id = None;
         if let Some(&(row_id, old_fid, old_mtime, old_size, prev)) = indexed.get(path.to_string_lossy().as_ref()) {
@@ -221,6 +232,8 @@ fn read_library_folder(folder: &LibraryFolder, indexed: &HashMap<String, Indexed
     } else if errors > 0 {
         log::info!(target: "library", "{}: {} paths couldn't be read, their files are kept", folder.path, errors);
     }
+    let state = if read.readable { FolderState::Done } else { FolderState::Lost };
+    job.folder(index, state, errors);
     read
 }
 
@@ -230,6 +243,7 @@ fn read_library_folder(folder: &LibraryFolder, indexed: &HashMap<String, Indexed
 fn read_library_folders(
     folders: &[LibraryFolder],
     indexed: &HashMap<String, IndexedFile>,
+    job: &ScanJob,
 ) -> Result<Vec<FolderRead>, String> {
     let mut drives: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (i, folder) in folders.iter().enumerate() {
@@ -242,7 +256,7 @@ fn read_library_folders(
                 scope.spawn(move || {
                     drive
                         .into_iter()
-                        .map(|i| (i, read_library_folder(&folders[i], indexed)))
+                        .map(|i| (i, read_library_folder(i, &folders[i], indexed, job)))
                         .collect::<Vec<_>>()
                 })
             })
@@ -573,11 +587,22 @@ fn compute_rematch_outcomes(
     matcher: &AnimeMatcherIndex,
     episodes: &[RematchRow],
     targets: Option<&HashSet<i64>>,
+    job: Option<&ScanJob>,
 ) -> Vec<RematchOutcome> {
     let parsed: Vec<AnitomyElements> = episodes
         .par_iter()
-        .map(|row| parse_library_file(Path::new(&row.root_path), Path::new(&row.file_path)))
+        .map(|row| {
+            let elements = parse_library_file(Path::new(&row.root_path), Path::new(&row.file_path));
+            if let Some(job) = job {
+                job.tick();
+            }
+            elements
+        })
         .collect();
+    // What follows goes by title, not by file: no count
+    if let Some(job) = job {
+        job.step(ScanStep::Matching, None);
+    }
 
     let distinct_titles: HashSet<&str> = parsed.iter().map(|e| e.normalized_title.as_str()).collect();
     let title_memo: HashMap<&str, TitleCandidates> = distinct_titles
@@ -884,7 +909,21 @@ impl Database {
 
     /// Full library scan across all enabled library root folders.
     pub fn scan_all_library_folders(&self) -> Result<ScanSummary, String> {
-        self.scan_library_internal(false, None)
+        self.run_scan(ScanKind::Full, |job| self.scan_library_internal(false, None, job))
+    }
+
+    /// Runs a scan and reports its progress (`library-scan-progress`). A scan started while another runs
+    /// waits for it: two at once would read the same folders and write over each other's results.
+    fn run_scan(
+        &self,
+        kind: ScanKind,
+        scan: impl FnOnce(&mut ScanJob) -> Result<ScanSummary, String>,
+    ) -> Result<ScanSummary, String> {
+        let _one = self.scan_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut job = self.scan_progress.start(kind);
+        let result = scan(&mut job);
+        job.finish(&result);
+        result
     }
 
     /// Startup quick scan:
@@ -893,12 +932,12 @@ impl Database {
         if self.library_match_version() < LIBRARY_MATCH_VERSION {
             return self.repair_library_matches();
         }
-        self.scan_library_internal(true, None)
+        self.run_scan(ScanKind::Quick, |job| self.scan_library_internal(true, None, job))
     }
 
     /// Quick scan of some library folders only (the watcher, after it lost changes or got a folder back).
     pub fn quick_scan_folders(&self, folder_ids: &HashSet<i64>) -> Result<ScanSummary, String> {
-        self.scan_library_internal(true, Some(folder_ids))
+        self.run_scan(ScanKind::Folders, |job| self.scan_library_internal(true, Some(folder_ids), job))
     }
 
     /// Version of the matching rules the stored matches were made with (0 before versions existed).
@@ -925,8 +964,11 @@ impl Database {
         );
         self.renormalize_titles()?;
         // A full scan ends with a rematch of every indexed file
-        let mut summary = self.scan_library_internal(false, None)?;
-        self.clear_links_and_rematch(&mut summary)?;
+        let summary = self.run_scan(ScanKind::Repair, |job| {
+            let mut summary = self.scan_library_internal(false, None, job)?;
+            self.clear_links_and_rematch(&mut summary, Some(&*job))?;
+            Ok(summary)
+        })?;
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute(
             "INSERT OR REPLACE INTO app_settings (key, value_json) VALUES (?1, ?2)",
@@ -942,14 +984,14 @@ impl Database {
     pub fn rematch_from_index(&self) -> Result<ScanSummary, String> {
         let start = std::time::Instant::now();
         self.renormalize_titles()?;
-        let rematch = self.rematch_episodes_internal(None)?;
+        let rematch = self.rematch_episodes_internal(None, None)?;
         let mut summary = ScanSummary {
             total_files_indexed: rematch.files,
             matched_files: rematch.matched,
             changed_anime_ids: rematch.changed_anime_ids,
             ..Default::default()
         };
-        self.clear_links_and_rematch(&mut summary)?;
+        self.clear_links_and_rematch(&mut summary, None)?;
         summary.elapsed_ms = start.elapsed().as_millis();
         Ok(summary)
     }
@@ -964,12 +1006,12 @@ impl Database {
 
     /// Last step of a repair, after every file was matched: clear the folder links the files contradict,
     /// then match again without them.
-    fn clear_links_and_rematch(&self, summary: &mut ScanSummary) -> Result<(), String> {
+    fn clear_links_and_rematch(&self, summary: &mut ScanSummary, job: Option<&ScanJob>) -> Result<(), String> {
         let cleared = self.clear_contradicted_folder_links()?;
         if cleared.is_empty() {
             return Ok(());
         }
-        let rematch = self.rematch_episodes_internal(None)?;
+        let rematch = self.rematch_episodes_internal(None, job)?;
         summary.matched_files = rematch.matched;
         let mut changed: HashSet<i64> = summary.changed_anime_ids.iter().copied().collect();
         changed.extend(cleared);
@@ -1054,7 +1096,12 @@ impl Database {
 
     /// Unified scanner implementation.
     /// `only`: scan these library folders, leave the rows of the others as they are.
-    fn scan_library_internal(&self, quick_mode: bool, only: Option<&HashSet<i64>>) -> Result<ScanSummary, String> {
+    fn scan_library_internal(
+        &self,
+        quick_mode: bool,
+        only: Option<&HashSet<i64>>,
+        job: &mut ScanJob,
+    ) -> Result<ScanSummary, String> {
         let start = std::time::Instant::now();
         let all_folders = self.library_folder_rows()?;
         let library_roots: Vec<String> = all_folders.iter().map(|f| f.path.clone()).collect();
@@ -1069,6 +1116,8 @@ impl Database {
             let _ = self.validate_anime_folders(&library_roots, &mut reach);
             return Ok(ScanSummary::default());
         }
+
+        job.set_folders(&folders);
 
         // The files indexed so far, by path
         let existing_cache: HashMap<String, IndexedFile> = {
@@ -1096,7 +1145,8 @@ impl Database {
             rows.flatten().collect()
         };
 
-        let reads = read_library_folders(&folders, &existing_cache)?;
+        let reads = read_library_folders(&folders, &existing_cache, job)?;
+        job.step(ScanStep::Parsing, None);
 
         // The folder links are checked once the folders were read, on what that found: before, each offline
         // folder would be probed one after another
@@ -1152,10 +1202,12 @@ impl Database {
             });
         }
 
+        job.step(ScanStep::Parsing, Some(to_parse.len()));
+        let progress: &ScanJob = job;
         let parsed_rows: Vec<ParsedEpisodeRow> = to_parse
             .par_iter()
             .map(|(folder, file)| {
-                parse_and_match_video_file(
+                let row = parse_and_match_video_file(
                     folder.id,
                     &folder.drive_root,
                     Path::new(&folder.path),
@@ -1163,7 +1215,9 @@ impl Database {
                     file.size,
                     file.mtime,
                     &matcher,
-                )
+                );
+                progress.tick();
+                row
             })
             .collect();
 
@@ -1187,6 +1241,7 @@ impl Database {
         changed_ids.extend(to_parse.iter().filter_map(|(_, file)| file.prev_anime_id));
         changed_ids.extend(parsed_rows.iter().filter_map(|r| r.matched_anime_id));
 
+        job.step(ScanStep::Saving, None);
         {
             let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
             let tx = conn.transaction().map_err(|e| e.to_string())?;
@@ -1227,13 +1282,13 @@ impl Database {
         let mut matched_files = unchanged_matched + newly_matched;
         if !quick_mode {
             // A full scan matches every indexed file again, so "Rescan" repairs wrong matches
-            let rematch = self.rematch_episodes_internal(None)?;
+            let rematch = self.rematch_episodes_internal(None, Some(&*job))?;
             matched_files = rematch.matched;
             changed_ids.extend(rematch.changed_anime_ids);
         } else if !linked.is_empty() {
             // Other files in a folder that was just linked may now belong to its anime
             let targets: HashSet<i64> = linked.iter().copied().collect();
-            let rematch = self.rematch_episodes_internal(Some(&targets))?;
+            let rematch = self.rematch_episodes_internal(Some(&targets), Some(&*job))?;
             changed_ids.extend(rematch.changed_anime_ids);
         }
 
@@ -1409,7 +1464,7 @@ impl Database {
         // Other files in a folder that was just linked may now belong to its anime
         if !linked.is_empty() {
             let targets: HashSet<i64> = linked.iter().copied().collect();
-            let rematch = self.rematch_episodes_internal(Some(&targets))?;
+            let rematch = self.rematch_episodes_internal(Some(&targets), None)?;
             changed_ids.extend(rematch.changed_anime_ids);
         }
 
@@ -1489,7 +1544,7 @@ impl Database {
     /// Parse and match every indexed file again with the cached `AnimeMatcherIndex`. A file's match depends
     /// only on its path and the index, so this also repairs matches that an earlier version got wrong.
     pub fn rematch_all_local_episodes(&self) -> Result<usize, String> {
-        self.rematch_episodes_internal(None).map(|r| r.matched)
+        self.rematch_episodes_internal(None, None).map(|r| r.matched)
     }
 
     /// Targeted matching for a single newly added anime entry.
@@ -1505,10 +1560,15 @@ impl Database {
             return Ok(0);
         }
         let targets: HashSet<i64> = ids.iter().copied().collect();
-        self.rematch_episodes_internal(Some(&targets)).map(|r| r.updated)
+        self.rematch_episodes_internal(Some(&targets), None).map(|r| r.updated)
     }
 
-    fn rematch_episodes_internal(&self, targets: Option<&HashSet<i64>>) -> Result<RematchSummary, String> {
+    /// `job`: the scan this is part of, for its progress.
+    fn rematch_episodes_internal(
+        &self,
+        targets: Option<&HashSet<i64>>,
+        job: Option<&ScanJob>,
+    ) -> Result<RematchSummary, String> {
         let start = std::time::Instant::now();
         let mut summary = RematchSummary::default();
         let mut changed_ids: HashSet<i64> = HashSet::new();
@@ -1551,8 +1611,11 @@ impl Database {
                 rows.flatten().collect()
             };
             files = episodes.len();
+            if let Some(job) = job {
+                job.step(ScanStep::Matching, Some(files));
+            }
 
-            let outcomes = compute_rematch_outcomes(&matcher, &episodes, targets);
+            let outcomes = compute_rematch_outcomes(&matcher, &episodes, targets, job);
             summary.matched = outcomes.iter().filter(|o| o.matched).count();
             let updates: Vec<(&RematchRow, &RematchUpdate)> = episodes
                 .iter()
@@ -3002,10 +3065,10 @@ mod tests {
         let rows = load_rematch_rows(&db);
         let matcher = db.matcher_index().unwrap();
         let expected = reference_rematch_outcomes(&matcher, &rows, None);
-        assert_eq!(compute_rematch_outcomes(&matcher, &rows, None), expected);
+        assert_eq!(compute_rematch_outcomes(&matcher, &rows, None, None), expected);
         let targets: HashSet<i64> = [176301, 171018, 4224].into_iter().collect();
         assert_eq!(
-            compute_rematch_outcomes(&matcher, &rows, Some(&targets)),
+            compute_rematch_outcomes(&matcher, &rows, Some(&targets), None),
             reference_rematch_outcomes(&matcher, &rows, Some(&targets))
         );
 
@@ -3042,7 +3105,7 @@ mod tests {
         // A second run is a no-op: a match depends only on the path and the index
         let rows = load_rematch_rows(&db);
         let matcher = db.matcher_index().unwrap();
-        assert!(compute_rematch_outcomes(&matcher, &rows, None)
+        assert!(compute_rematch_outcomes(&matcher, &rows, None, None)
             .iter()
             .all(|o| o.update.is_none()));
 
@@ -3467,9 +3530,54 @@ mod tests {
                 std::fs::write(tmp_dir.join(name).join(format!("Show - {n:02}.mkv")), b"x").unwrap();
             }
         }
-        let reads = read_library_folders(&folders, &HashMap::new()).unwrap();
+        let hub: Arc<crate::library::progress::ScanProgressHub> = Arc::default();
+        let mut job = hub.start(ScanKind::Full);
+        job.set_folders(&folders);
+        let reads = read_library_folders(&folders, &HashMap::new(), &job).unwrap();
         let found: Vec<(bool, u32)> = reads.iter().map(|r| (r.readable, r.files)).collect();
         assert_eq!(found, vec![(true, 1), (false, 0), (true, 2), (true, 3)]);
+        let shown: Vec<(FolderState, u32)> =
+            hub.running().unwrap().folders.iter().map(|f| (f.state, f.files)).collect();
+        assert_eq!(
+            shown,
+            vec![(FolderState::Done, 1), (FolderState::Offline, 0), (FolderState::Done, 2), (FolderState::Done, 3)]
+        );
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn a_scan_reports_its_steps_in_order_and_its_result() {
+        let tmp_dir = std::env::temp_dir().join("tora_test_scan_progress");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let media_dir = tmp_dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        std::fs::write(media_dir.join("[SubsPlease] Dandadan - 05 (1080p).mkv"), b"x").unwrap();
+        let db = Database::open(&tmp_dir.join("test.db")).unwrap();
+        db.upsert_anime_entries_batch(&crate::db::test_fixture_entries()).unwrap();
+        db.add_library_folder(&media_dir.to_string_lossy(), None).unwrap();
+
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let sink = sent.clone();
+        db.scan_progress.set_emitter(Box::new(move |p| sink.lock().unwrap().push(p.clone())));
+        db.scan_all_library_folders().unwrap();
+        let first = std::mem::take(&mut *sent.lock().unwrap());
+        let mut steps: Vec<ScanStep> = first.iter().map(|p| p.step).collect();
+        steps.dedup();
+        assert_eq!(steps, vec![ScanStep::Reading, ScanStep::Parsing, ScanStep::Saving, ScanStep::Matching]);
+        // Only the last event has the result, and nothing runs after it
+        assert!(first[..first.len() - 1].iter().all(|p| p.result.is_none()));
+        let result = first.last().unwrap().result.clone().unwrap();
+        assert_eq!((result.files, result.new_files, result.error), (1, 1, None));
+        assert!(db.scan_progress.running().is_none());
+
+        // Nothing new: a quick scan ends after comparing, and knows how many files there were
+        db.quick_scan_library_folders().unwrap();
+        let second = sent.lock().unwrap();
+        assert!(second.iter().all(|p| p.id != first[0].id && p.folders.iter().all(|f| f.last_files == 1)));
+        assert!(second.last().unwrap().result.is_some());
+
+        drop(second);
+        drop(db);
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 

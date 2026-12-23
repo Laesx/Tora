@@ -24,6 +24,7 @@ use crate::detection::anisthesia::{
 };
 use crate::detection::anitomy::{parse_filename, AnitomyElements};
 use crate::discord::{DiscordPresence, PresenceAnime, PresenceInfo};
+use crate::library::progress::{ScanProgress, EVENT_SCAN_PROGRESS};
 use crate::library::scanner::{DriveStorageSummary, LibraryMonitorHandle, LibraryStatus, ScanSummary};
 use crate::trackers::{
     AccessTokens, AuthMethod, SeasonalAnime, TrackerDescriptor, TrackerFeature, TrackerRegistry, TrackerUserProfile,
@@ -481,6 +482,12 @@ async fn quick_scan_library(state: State<'_, AppState>) -> Result<ScanSummary, S
         .map_err(|e| e.to_string())??;
     log_scan("quick scan", &summary);
     Ok(summary)
+}
+
+/// The library scan running right now (`library-scan-progress` sends the rest), if any.
+#[tauri::command]
+async fn get_scan_progress(state: State<'_, AppState>) -> Result<Option<ScanProgress>, String> {
+    Ok(state.db.scan_progress.running())
 }
 
 #[tauri::command]
@@ -2400,6 +2407,10 @@ pub fn run() {
             let torrent_cache = Arc::new(TorrentCache::new(app_data.join("torrents")));
             let trackers = Arc::new(TrackerRegistry::new());
 
+            let scan_handle = app.handle().clone();
+            db.scan_progress.set_emitter(Box::new(move |progress| {
+                let _ = scan_handle.emit(EVENT_SCAN_PROGRESS, progress);
+            }));
             let monitor = start_library_monitor(app.handle().clone(), db.clone());
             let oauth_listener_active = Arc::new(AtomicBool::new(false));
             let active_session: Arc<Mutex<Option<DetectedMediaSession>>> =
@@ -2566,6 +2577,7 @@ pub fn run() {
             get_drive_summaries,
             scan_library,
             quick_scan_library,
+            get_scan_progress,
             get_library_status,
             retry_offline_folders,
             get_local_episodes,

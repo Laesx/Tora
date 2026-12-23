@@ -26,6 +26,8 @@ import { formatBytes } from "@/lib/format";
 import { toraApi } from "@/lib/api";
 import { formatDateTime, formatTime } from "@/lib/dates";
 import { useOfflineFolders } from "@/contexts/library";
+import { useActivity } from "@/app/activityStore";
+import { FolderScanBadge } from "@/app/ActivityToast";
 import { useAnimeTitle } from "@/contexts/titles";
 import { useToast } from "@/contexts/toast";
 import { useAnimeActions } from "@/contexts/animeActions";
@@ -71,7 +73,12 @@ export const LibraryManagerView: React.FC<LibraryManagerViewProps> = ({
   const [episodes, setEpisodes] = useState<LocalEpisodeFile[]>([]);
   const [newPath, setNewPath] = useState("");
   const [newLabel, setNewLabel] = useState("");
-  const [scanning, setScanning] = useState(false);
+  const [busy, setScanning] = useState(false);
+  // Also a scan started elsewhere (F5, startup); the watcher's own rescans don't block the button
+  const scanRunning = useActivity(
+    ({ scan }) => scan !== null && !scan.progress.result && scan.progress.kind !== "folders"
+  );
+  const scanning = busy || scanRunning;
 
   // Filters for local episode browser
   const [searchQuery, setSearchQuery] = useState("");
@@ -176,14 +183,10 @@ export const LibraryManagerView: React.FC<LibraryManagerViewProps> = ({
   const handleScanAll = async () => {
     setScanning(true);
     try {
-      const summary = await toraApi.scanLibrary();
+      await toraApi.scanLibrary();
       await Promise.all([loadLibraryState(), onRefreshAnimeList()]);
-      showToast(
-        `Scanned ${summary.folders_scanned} folders (${summary.total_files_indexed} files) in ${summary.elapsed_ms}ms`,
-        "success"
-      );
-    } catch (err: any) {
-      showToast(String(err), "error");
+    } catch {
+      // The scan's last progress event reports how it ended
     } finally {
       setScanning(false);
     }
@@ -393,6 +396,7 @@ export const LibraryManagerView: React.FC<LibraryManagerViewProps> = ({
                           Offline since {offlineSince(offlineFolders.get(folder.id)!)}
                         </span>
                       )}
+                      <FolderScanBadge folderId={folder.id} />
                     </div>
                     <div className="font-mono text-[11px] text-text-muted truncate">
                       {folder.path}

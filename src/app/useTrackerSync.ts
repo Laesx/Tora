@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { SyncSummary, TrackerSyncFailedEvent, TrackerSyncStartedEvent } from "@/lib/types";
 import { toraApi } from "@/lib/api";
 import type { ShowToast } from "@/contexts/toast";
+import { endSync, startSync } from "./activityStore";
 
 // Short human-readable sync summary for the toast (null when nothing changed)
 function describeSyncSummary(summary: SyncSummary, trackerName: string): string | null {
@@ -45,6 +46,7 @@ export function useTrackerSync(
         if (eventSeqRef.current !== seq) return;
         setIsSyncing(status.in_progress);
         setLastSyncedAt(status.last_synced_at);
+        if (status.progress) startSync(status.progress);
       })
       .catch(() => {});
   };
@@ -60,17 +62,19 @@ export function useTrackerSync(
     setIsSyncing(false);
     setLastSyncedAt(now());
     applySummary(summary);
-    // Stay quiet at startup when nothing changed; manual / post-auth syncs always confirm
+    const seen = endSync() !== "unseen";
+    // Stay quiet at startup when nothing changed, unless it was seen running; manual / post-auth syncs always confirm
     const msg = describeSyncSummary(summary, trackerName);
     if (msg) showToast(msg, summary.push_failed > 0 ? "error" : "success");
-    else if (reasonRef.current !== "startup") showToast(`${trackerName} sync: up to date (${listSize} entries)`, "info");
+    else if (seen || reasonRef.current !== "startup") showToast(`${trackerName} sync: up to date (${listSize} entries)`, "info");
   };
 
   const onFailed = (event: TrackerSyncFailedEvent) => {
     eventSeqRef.current += 1;
     failureSeqRef.current += 1;
     setIsSyncing(false);
-    showToast(`${trackerName} sync failed: ${event.message}`, "error");
+    // The activity toast keeps a failure it was showing until it is dismissed
+    if (endSync(event.message) !== "held") showToast(`${trackerName} sync failed: ${event.message}`, "error");
   };
 
   /** Manual pull; the tracker-list-synced event owns the summary toast */
