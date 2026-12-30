@@ -9,8 +9,9 @@ GPUI can draw these screens well, the hardest one included (the saga board, whic
 nothing met here rules it out. Two things have to be true
 before a port starts:
 
-1. **The memory numbers below show a clear gain.** They are still empty, and RAM is half the reason to
-   do this. limusic, a similar app, measured about 2.5x less than its Tauri version (its D1); that was
+1. **The memory numbers below show a clear gain.** The Windows table is still empty, and RAM is
+   half the reason to do this. On the Mac there is no clear gain ("The Tauri build on the Mac").
+   limusic, a similar app, measured about 2.5x less than its Tauri version (its D1); that was
    WebKitGTK on Linux, not WebView2.
 2. **The engine is split from the Tauri app.** `tora_lib` depends on `tauri`, so this prototype's
    lockfile carries `tauri`, `wry` and, for Linux, `webkit2gtk`. Six of its files use Tauri (`lib.rs`,
@@ -276,7 +277,7 @@ milliseconds as above. The window was in front throughout.
 ### Memory on the Mac
 
 `footprint`, which reports the number Activity Monitor shows as Memory. It includes graphics memory (shared with the
-RAM here), so it can't be compared with the Windows figures above. The Tauri build was not measured on the Mac.
+RAM here), so it can't be compared with the Windows figures above. This table is the prototype alone.
 
 | Point | MB |
 |---|---|
@@ -294,6 +295,32 @@ RAM here), so it can't be compared with the Windows figures above. The Tauri bui
 - In the tour's window at 286 MB, 100 MB was live heap (the grid's cache of 96 covers and up to 48 MB of downloads are
   the big bounded ones), 76 MB was free memory the allocator had not given back, and 59 MB was the window's own
   surfaces, there from the start.
+
+### The Tauri build on the Mac
+
+Tora 0.9.0, release build from this branch with the `ToraBench` identifier, on a signed-out copy of the same snapshot,
+in the same 1400x900 window. `footprint` of the core plus the three WebKit processes macOS attributes to it
+(WebContent, GPU, Networking), in MB. One run.
+
+| Point | Core | WebKit | Total | Prototype |
+|---|---|---|---|---|
+| Start, settled (after 36 s) | 73 | 139 | 212 | 130 to 150 |
+| All Anime scrolled to the end, right after | 78 | 577 | 656 | 259 |
+| The same, 8 s later | 78 | 241 | 319 | not read |
+| 5 anime opened in the drawer, then a minute untouched | 80 | 244 | 324 | no like-for-like reading |
+
+- **No clear gain once settled.** By the rule above (compare with the total minus the core), the prototype's 130 to 150
+  and 259 MB stand against WebKit's 139 and 241 MB. The totals are lower by 60 to 80 MB, about the size of the core,
+  whose work (matcher index, library watcher, sync, player detection) the prototype does not do.
+- **Adding the core back overstates a full native app** by an unknown amount: both processes carry a window, the list
+  and the system frameworks.
+- **WebKit's peak is much higher**: 656 MB just after a fast scroll, back to 319 within 8 s. The prototype read 259 MB
+  within seconds of the same scroll, but its own peak during the scroll was not sampled.
+- Not measured: the saga in Tora (the screen locked first), and a second run of either.
+- WebKit is not WebView2, so this does not settle the Windows question.
+- To build it here: `tauri build --no-bundle --ignore-version-mismatches`, because the npm-installed `@tauri-apps`
+  packages are a minor version ahead of the Rust crates.
+
 ### Trackpad
 
 Tried by hand by the project's owner: **"all felt amazing"**, scrolling the grid and zooming and panning the saga board
