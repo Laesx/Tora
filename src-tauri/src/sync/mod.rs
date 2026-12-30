@@ -408,7 +408,12 @@ pub fn normalize_change(
     }
 
     let custom_folder = match &change.custom_folder {
-        Some(v) => clean_opt(v.as_deref()),
+        Some(v) => {
+            let new = clean_opt(v.as_deref());
+            // Every save sends the folder back: one whose name ends in a space keeps it
+            let unchanged = new.as_deref() == current.custom_folder.as_deref().map(str::trim);
+            if unchanged { current.custom_folder.clone() } else { new }
+        }
         None => current.custom_folder.clone(),
     };
 
@@ -2318,6 +2323,19 @@ mod tests {
         assert_eq!(st.user_progress, 1);
         assert_eq!(st.user_started_at.as_deref(), Some(TODAY));
         assert_eq!(st.user_completed_at, None);
+    }
+
+    #[test]
+    fn a_linked_folder_ending_in_a_space_is_kept_on_save() {
+        let mut cur = entry("CURRENT", 1, Some(12));
+        cur.custom_folder = Some("G:\\Anime\\Yome ".into());
+        let save = |folder: Option<&str>| {
+            let change = UserStateChange { custom_folder: Some(folder.map(Into::into)), ..step(2) };
+            normalize_change(&cur, &change, TODAY).unwrap().custom_folder
+        };
+        assert_eq!(save(Some("G:\\Anime\\Yome")), cur.custom_folder);
+        assert_eq!(save(Some(" G:\\Anime\\Other ")).as_deref(), Some("G:\\Anime\\Other"));
+        assert_eq!(save(None), None);
     }
 
     #[test]

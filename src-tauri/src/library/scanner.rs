@@ -102,6 +102,61 @@ pub fn query_drive_space(_path: &str) -> (u64, u64) {
     (0, 0)
 }
 
+/// The form of an absolute path that Windows takes literally (`\\?\`). A normal path loses the spaces and dots
+/// at its end, so a folder named "Oshi no Ko " can be listed but not looked up. Only for our own disk access:
+/// stored and shown paths stay normal.
+#[cfg(windows)]
+pub(crate) fn exact_path(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy().replace('/', "\\");
+    let (prefix, rest) = match text.strip_prefix(r"\\") {
+        Some(rest) if !rest.starts_with(['?', '.']) => (r"\\?\UNC\", rest),
+        None if path.is_absolute() => (r"\\?\", text.as_str()),
+        _ => return path.to_path_buf(),
+    };
+    let parts: Vec<&str> = rest.split('\\').filter(|part| !part.is_empty()).collect();
+    // Windows would no longer resolve these
+    if parts.iter().any(|part| matches!(*part, "." | "..")) {
+        return path.to_path_buf();
+    }
+    // A drive's own root needs its backslash
+    let end = if parts.len() == 1 { "\\" } else { "" };
+    PathBuf::from(format!("{prefix}{}{end}", parts.join("\\")))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn exact_path(path: &Path) -> PathBuf {
+    path.to_path_buf()
+}
+
+/// Walks a folder by its [`exact_path`], skipping hidden and system entries.
+struct LibraryWalk {
+    root: PathBuf,
+    exact_root: PathBuf,
+}
+
+impl LibraryWalk {
+    fn new(root: &Path) -> Self {
+        LibraryWalk { root: root.to_path_buf(), exact_root: exact_path(root) }
+    }
+
+    fn entries(&self, max_depth: usize) -> impl Iterator<Item = walkdir::Result<DirEntry>> {
+        WalkDir::new(&self.exact_root)
+            .follow_links(true)
+            .max_depth(max_depth)
+            .into_iter()
+            .filter_entry(|e| !is_hidden_or_system(e))
+    }
+
+    /// The normal path of something the walk found: the one to store
+    fn normal_path(&self, found: &Path) -> PathBuf {
+        match found.strip_prefix(&self.exact_root) {
+            Ok(rest) if rest.as_os_str().is_empty() => self.root.clone(),
+            Ok(rest) => self.root.join(rest),
+            Err(_) => found.to_path_buf(),
+        }
+    }
+}
+
 /// Whether folder roots can be read, probed once per root for the duration of one scan or call: an
 /// unreachable network share blocks for ~20 s on every probe.
 #[derive(Default)]
@@ -169,24 +224,21 @@ fn read_library_folder(
     job.folder(index, FolderState::Reading, 0);
 
     let mut errors = 0usize;
-    for entry in WalkDir::new(root)
-        .follow_links(true)
-        .max_depth(6)
-        .into_iter()
-        .filter_entry(|e| !is_hidden_or_system(e))
-    {
+    let walk = LibraryWalk::new(root);
+    for entry in walk.entries(6) {
         let entry = match entry {
             Ok(entry) => entry,
             Err(err) => {
                 errors += 1;
-                read.error_keys.extend(err.path().map(|p| normalize_dir_key(&p.to_string_lossy())));
+                read.error_keys
+                    .extend(err.path().map(|p| normalize_dir_key(&walk.normal_path(p).to_string_lossy())));
                 continue;
             }
         };
-        let path = entry.path();
-        if !entry.file_type().is_file() || !is_video_file(path) {
+        if !entry.file_type().is_file() || !is_video_file(entry.path()) {
             continue;
         }
+        let path = walk.normal_path(entry.path());
         let Ok(meta) = entry.metadata() else {
             errors += 1;
             read.error_keys.push(normalize_dir_key(&path.to_string_lossy()));
@@ -214,7 +266,7 @@ fn read_library_folder(
             prev_anime_id = prev;
         }
         read.new_files.push(NewFile {
-            path: path.to_path_buf(),
+            path,
             size,
             mtime,
             prev_anime_id,
@@ -887,7 +939,7 @@ impl Database {
             let anchor = anchor_of(&path, library_roots);
             if !reach.is_reachable(&anchor) {
                 *kept.entry(anchor).or_default() += 1;
-            } else if !Path::new(&path).is_dir() {
+            } else if !exact_path(Path::new(&path)).is_dir() {
                 stale.push(id);
             }
         }
@@ -1332,7 +1384,7 @@ impl Database {
                 DirectoryChangeAction::Renamed { old_path, new_path } => {
                     let old_str = old_path.to_string_lossy().to_string();
                     removed_paths.push(old_str.clone());
-                    if new_path.is_dir() {
+                    if exact_path(new_path).is_dir() {
                         let new_str = new_path.to_string_lossy().to_string();
                         folder_renames.push((old_str, Some(new_str)));
                         self.collect_files_in_path(
@@ -1357,7 +1409,7 @@ impl Database {
                     }
                 }
                 DirectoryChangeAction::Added(path) => {
-                    if path.is_dir() {
+                    if exact_path(path).is_dir() {
                         self.collect_files_in_path(
                             ev.folder_id,
                             &ev.drive_root,
@@ -1494,7 +1546,7 @@ impl Database {
         out_rows: &mut Vec<ParsedEpisodeRow>,
         folder_evidence: &mut Vec<(i64, String)>,
     ) {
-        let Ok(meta) = std::fs::metadata(file_path) else {
+        let Ok(meta) = std::fs::metadata(exact_path(file_path)) else {
             return;
         };
         let size = meta.len();
@@ -1521,11 +1573,9 @@ impl Database {
         out_rows: &mut Vec<ParsedEpisodeRow>,
         folder_evidence: &mut Vec<(i64, String)>,
     ) {
-        for entry in WalkDir::new(dir_path)
-            .follow_links(true)
-            .max_depth(4)
-            .into_iter()
-            .filter_entry(|e| !is_hidden_or_system(e))
+        let walk = LibraryWalk::new(dir_path);
+        for entry in walk
+            .entries(4)
             .filter_map(|e| e.ok())
             .filter(|e| e.file_type().is_file() && is_video_file(e.path()))
         {
@@ -1533,7 +1583,7 @@ impl Database {
                 folder_id,
                 drive_root,
                 root_path,
-                entry.path(),
+                &walk.normal_path(entry.path()),
                 matcher,
                 out_rows,
                 folder_evidence,
@@ -3543,6 +3593,73 @@ mod tests {
             vec![(FolderState::Done, 1), (FolderState::Offline, 0), (FolderState::Done, 2), (FolderState::Done, 3)]
         );
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn exact_paths_keep_every_name() {
+        let exact = |p: &str| exact_path(Path::new(p)).to_string_lossy().to_string();
+        assert_eq!(exact(r"G:\Anime\Oshi no "), r"\\?\G:\Anime\Oshi no ");
+        assert_eq!(exact(r"G:/Anime\\Frieren\"), r"\\?\G:\Anime\Frieren");
+        assert_eq!(exact(r"G:\"), r"\\?\G:\");
+        assert_eq!(exact(r"\\nas\media\Anime"), r"\\?\UNC\nas\media\Anime");
+        // Left alone: relative, to be resolved by Windows, or exact already
+        for same in ["G:", r"Anime\x", r"G:\Anime\..\x", r"\\?\G:\Anime", r"\\.\pipe\x"] {
+            assert_eq!(exact(same), same);
+        }
+    }
+
+    /// Windows drops the space at the end of a normal path: such folders were skipped as unreadable
+    #[cfg(windows)]
+    #[test]
+    fn folders_ending_in_a_space_are_scanned() {
+        let tmp_dir = std::env::temp_dir().join("tora_test_trailing_space");
+        let _ = std::fs::remove_dir_all(exact_path(&tmp_dir));
+        let media_dir = tmp_dir.join("media");
+        let show_dir = media_dir.join("Sousou no Frieren ");
+        std::fs::create_dir_all(exact_path(&show_dir)).unwrap();
+        let file = |n: u32| show_dir.join(format!("[SubsPlease] Sousou no Frieren - {n:02} (1080p).mkv"));
+        std::fs::write(file(1), b"x").unwrap();
+
+        let db = Database::open(&tmp_dir.join("test.db")).unwrap();
+        db.upsert_anime_entries_batch(&crate::db::test_fixture_entries()).unwrap();
+        let folder = db.add_library_folder(&media_dir.to_string_lossy(), None).unwrap();
+        let stored = |db: &Database| {
+            let conn = db.conn.lock().unwrap();
+            let mut stmt = conn.prepare("SELECT file_path FROM local_episodes ORDER BY file_path").unwrap();
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap();
+            rows.flatten().collect::<Vec<_>>()
+        };
+        let links = |db: &Database| {
+            let entries = db.list_anime_entries().unwrap();
+            entries.into_iter().filter_map(|a| a.custom_folder).collect::<Vec<_>>()
+        };
+        let path_of = |n: u32| file(n).to_string_lossy().to_string();
+        let show = show_dir.to_string_lossy().to_string();
+
+        let first = db.scan_all_library_folders().unwrap();
+        assert_eq!((first.total_files_indexed, first.matched_files), (1, 1));
+        assert_eq!(stored(&db), vec![path_of(1)]);
+        assert_eq!(links(&db), vec![show.clone()]);
+
+        // Nothing is parsed again, and the link to the folder stays
+        let again = db.quick_scan_library_folders().unwrap();
+        assert_eq!((again.newly_parsed, again.removed_files), (0, 0));
+        assert_eq!(links(&db), vec![show]);
+
+        // The watcher sees the folder appear
+        std::fs::write(file(2), b"x").unwrap();
+        db.handle_directory_change_events(&[DirectoryChangeEvent {
+            folder_id: folder.id,
+            root_path: media_dir.clone(),
+            drive_root: folder.drive_root.clone(),
+            action: DirectoryChangeAction::Added(show_dir.clone()),
+        }])
+        .unwrap();
+        assert_eq!(stored(&db), vec![path_of(1), path_of(2)]);
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(exact_path(&tmp_dir));
     }
 
     #[test]
