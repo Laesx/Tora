@@ -24,9 +24,6 @@ export interface SyncResult {
 }
 
 export interface SyncActivity extends Activity<SyncProgress> {
-  /** Steps that only some pulls have */
-  sentChanges: boolean;
-  fetchedDetails: boolean;
   /** Size of the tracker's list, once it was downloaded */
   entries: number | null;
   result: SyncResult | null;
@@ -125,8 +122,6 @@ export function startSync(progress: SyncProgress) {
       error: null,
       result: null,
       entries: listSize(progress),
-      sentChanges: progress.step === "sending",
-      fetchedDetails: progress.step === "details",
     },
   });
   syncTimer = window.setTimeout(() => {
@@ -145,8 +140,6 @@ export function onSyncProgress(progress: SyncProgress) {
     sync: {
       ...current,
       progress,
-      sentChanges: current.sentChanges || progress.step === "sending",
-      fetchedDetails: current.fetchedDetails || progress.step === "details",
       entries: listSize(progress) ?? current.entries,
     },
   });

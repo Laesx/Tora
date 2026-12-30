@@ -112,23 +112,6 @@ function syncStatus(progress: SyncProgress, trackerName: string, now: number): S
   }
 }
 
-/** One segment per step, like a card's progress bar: done, current (dimmer), still to come. Never a percentage */
-const StepStrip: React.FC<{ steps: string[]; current: number; failed: boolean }> = ({ steps, current, failed }) => {
-  const label = current < steps.length ? `Step ${current + 1} of ${steps.length}: ${steps[current]}` : "Done";
-  return (
-    <div role="img" aria-label={label} title={label} className="flex gap-0.5 h-1.5">
-      {steps.map((step, i) => (
-        <span
-          key={step}
-          className={`flex-1 ${
-            i < current ? "bg-accent" : i > current ? "bg-bg-tertiary" : failed ? "bg-red-500" : "bg-accent/40"
-          }`}
-        />
-      ))}
-    </div>
-  );
-};
-
 // Only what needs a look has a color: running work, and files that couldn't be read
 const FolderIcon: React.FC<{ state: ScanFolderState; unreadable: number }> = ({ state, unreadable }) => {
   const cls = "w-3.5 h-3.5 shrink-0";
@@ -213,7 +196,7 @@ const ScanDetails: React.FC<{ progress: ScanProgress; now: number }> = ({ progre
     />
   );
   return (
-    <div className="max-h-64 overflow-y-auto px-3.5 py-2 text-[11px]">
+    <div className="max-h-64 overflow-y-auto border-t border-border-subtle px-3.5 py-2 text-[11px]">
       {drivesOf(progress).map((drive) =>
         drive.folders.length === 1 ? (
           row(drive.folders[0], drive.folders[0].path)
@@ -242,14 +225,12 @@ const SCAN_TITLES: Record<ScanProgress["kind"], string> = {
 
 const ICON_BUTTON = "p-0.5 rounded-md text-text-muted hover:text-text-primary hover:bg-bg-tertiary transition";
 
-/** Looks like an anime card: title, a line with its number in the accent color, the strip along the edge */
+/** Looks like an anime card: title, a line with its number in the accent color */
 const ActivityCard: React.FC<{
   title: string;
   time?: string;
   status: Status;
   error: string | null;
-  steps: string[];
-  current: number;
   /** Ended well: fades out unless something keeps it */
   lingering: boolean;
   onClose: () => void;
@@ -257,13 +238,13 @@ const ActivityCard: React.FC<{
   detailsOpen?: boolean;
   onToggleDetails?: () => void;
   children?: React.ReactNode;
-}> = ({ title, time, status, error, steps, current, lingering, onClose, closeTitle, detailsOpen, onToggleDetails, children }) => (
+}> = ({ title, time, status, error, lingering, onClose, closeTitle, detailsOpen, onToggleDetails, children }) => (
   <div
     className={`pointer-events-auto max-w-[calc(100vw-2.5rem)] rounded-2xl overflow-hidden shadow-2xl border border-border-subtle bg-bg-secondary ${
       detailsOpen ? "w-96" : "w-80"
     } ${lingering ? "animate-toast-linger" : "animate-toast-in"}`}
   >
-    <div className="px-3.5 pt-3 pb-2.5 space-y-1">
+    <div className="px-3.5 py-3 space-y-1">
       <div className="flex items-center gap-1.5">
         {error && <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0" />}
         <span className="flex-1 truncate text-xs font-bold text-text-primary">{title}</span>
@@ -295,26 +276,15 @@ const ActivityCard: React.FC<{
         </p>
       )}
     </div>
-    <StepStrip steps={steps} current={current} failed={!!error} />
     {children}
   </div>
 );
-
-const SCAN_STEP_LABELS: Record<ScanProgress["step"], string> = {
-  reading: "Reading",
-  parsing: "Parsing",
-  saving: "Saving",
-  matching: "Matching",
-};
 
 const ScanCard: React.FC<{ scan: NonNullable<ActivityState["scan"]>; detailsOpen: boolean }> = ({
   scan: { progress, error },
   detailsOpen,
 }) => {
   const now = useNow(1000);
-  // A quick scan only matches again when it linked a folder
-  const matches = progress.kind === "full" || progress.kind === "repair" || progress.step === "matching";
-  const steps: ScanProgress["step"][] = ["reading", "parsing", "saving", ...(matches ? (["matching"] as const) : [])];
   const { result } = progress;
   const done = result !== null && !error;
   const hasDetails = progress.folders.length > 0;
@@ -324,8 +294,6 @@ const ScanCard: React.FC<{ scan: NonNullable<ActivityState["scan"]>; detailsOpen
       time={result ? formatDuration(result.elapsed_ms) : clock(progress.started_at_ms, now)}
       status={scanStatus(progress, now)}
       error={error}
-      steps={steps.map((s) => SCAN_STEP_LABELS[s])}
-      current={done ? steps.length : steps.indexOf(progress.step)}
       lingering={done && !detailsOpen}
       onClose={closeScan}
       closeTitle={result ? "Close" : "Hide (the scan goes on)"}
@@ -341,13 +309,6 @@ const SyncCard: React.FC<{ sync: NonNullable<ActivityState["sync"]> }> = ({ sync
   const tracker = useTracker();
   const now = useNow(1000);
   const { progress, error, result, entries } = sync;
-  // Sending and details only happen when there is something to send, or something new
-  const steps: [SyncProgress["step"], string][] = [
-    ...(sync.sentChanges ? ([["sending", "Sending"]] as [SyncProgress["step"], string][]) : []),
-    ["fetching", "Downloading"],
-    ["merging", "Comparing"],
-    ...(sync.fetchedDetails ? ([["details", "New anime"]] as [SyncProgress["step"], string][]) : []),
-  ];
   return (
     <ActivityCard
       title={error ? `${tracker.name} sync failed` : result ? `Synced with ${tracker.name}` : `Syncing with ${tracker.name}`}
@@ -358,9 +319,6 @@ const SyncCard: React.FC<{ sync: NonNullable<ActivityState["sync"]> }> = ({ sync
           : syncStatus(progress, tracker.name, now)
       }
       error={error}
-      steps={steps.map(([, label]) => label)}
-      // Connecting counts as the start of the first step
-      current={result ? steps.length : Math.max(0, steps.findIndex(([s]) => s === progress.step))}
       lingering={result !== null}
       onClose={closeSync}
       closeTitle={error || result ? "Close" : "Hide (the sync goes on)"}
