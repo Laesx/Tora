@@ -296,14 +296,17 @@ RAM here), so it can't be compared with the Windows figures above. The Tauri bui
   surfaces, there from the start.
 ### Trackpad
 
-From the code; **not tried by hand yet**:
+Tried by hand by the project's owner: **"all felt amazing"**, scrolling the grid and zooming and panning the saga board
+included. How it works, from the code:
 
 - Grid: exact trackpad distances go straight to GPUI's scroll container, without the wheel's glide.
 - Saga board: each event zooms when it is more vertical than horizontal and pans sideways otherwise, so a diagonal
   swipe can switch between the two. macOS keeps sending scroll events after a flick, so the zoom should coast on.
 - Pinch: GPUI already delivers it on macOS (`PinchEvent`, `on_pinch`); only a handler in `saga.rs` is missing.
 - Esc closes the drawer and the saga, Cmd+G opens the saga. Esc did not close the saga after "Fit to window" was
-  pressed through the accessibility API (twice); whether a real click does the same is to be checked.
+  pressed through the accessibility API (twice); no such problem was reported with real clicks.
+- The one flaw seen: the gray on-disk strip of the cards had hairline breaks, one box per episode, each rounded to
+  whole pixels on its own. Fixed by drawing one box per run of episodes.
 
 ## Running it
 

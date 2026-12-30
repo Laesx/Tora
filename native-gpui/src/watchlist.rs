@@ -344,18 +344,22 @@ fn episodes_label(e: &AnimeEntry) -> String {
 }
 
 /// Watched part and on-disk episodes of the progress bar (`episodeBar`, simplified: one strip per
-/// episode on disk past the progress).
+/// run of episodes on disk past the progress. A box per episode would leave hairlines between them, as each
+/// rounds to whole pixels on its own).
 fn progress_bar(e: &AnimeEntry, total_w: f32) -> impl IntoElement {
     let total = e.episodes.unwrap_or(0).max(e.user_progress).max(1) as f32;
     let watched = (e.user_progress as f32 / total).min(1.);
     let mut bar = div().relative().w_full().h(px(10.)).bg(c(BG_TERTIARY)).overflow_hidden();
     if e.episodes.is_some() {
         let ep_w = total_w / total;
-        for &ep in e.available_episodes.iter().filter(|&&ep| ep > e.user_progress && (ep as f32) <= total) {
-            let x = (ep as f32 - 1.) * ep_w;
-            bar = bar.child(
-                div().absolute().top_0().bottom_0().left(px(x)).w(px(ep_w.max(1.))).bg(ca(TEXT_PRIMARY, 0.35)),
-            );
+        let mut on_disk: Vec<u32> = e.available_episodes.clone();
+        on_disk.retain(|&ep| ep > e.user_progress && (ep as f32) <= total);
+        on_disk.sort_unstable();
+        on_disk.dedup();
+        for run in on_disk.chunk_by(|a, b| a + 1 == *b) {
+            let x = (run[0] as f32 - 1.) * ep_w;
+            let w = (run.len() as f32 * ep_w).max(1.);
+            bar = bar.child(div().absolute().top_0().bottom_0().left(px(x)).w(px(w)).bg(ca(TEXT_PRIMARY, 0.35)));
         }
     }
     bar.child(div().absolute().top_0().bottom_0().left_0().w(px(total_w * watched)).bg(c(ACCENT)))
