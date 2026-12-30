@@ -10,7 +10,7 @@
 //! TORA_COVER_CACHE=<n>      decoded covers kept (default 96)
 //! TORA_LOG=<level>          stderr log level of GPUI, the kit and the engine (default warn)
 //! --open <n>                open the drawer on the n-th card at startup (screenshots)
-//! --saga <n>                open a made-up saga of n anime at startup (F2: 120)
+//! --saga <n>                open a made-up saga of n anime at startup (F2 or Ctrl / Cmd+G: 120)
 //! --tour                    scripted hover / scroll / drawer walk with frame times per phase (tour.rs)
 //! ```
 
@@ -227,8 +227,10 @@ fn main() {
             theme::install(cx);
             cx.bind_keys([
                 KeyBinding::new("escape", CloseDrawer, Some("Shell")),
-                KeyBinding::new("ctrl-q", Quit, None),
+                KeyBinding::new(if cfg!(target_os = "macos") { "cmd-q" } else { "ctrl-q" }, Quit, None),
                 KeyBinding::new("f2", MadeUpSaga, Some("Shell")),
+                // F2 needs fn on a Mac keyboard
+                KeyBinding::new(if cfg!(target_os = "macos") { "cmd-g" } else { "ctrl-g" }, MadeUpSaga, Some("Shell")),
             ]);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.on_window_closed(|cx, _| cx.quit()).detach();

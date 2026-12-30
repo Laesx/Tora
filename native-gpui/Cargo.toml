@@ -15,7 +15,9 @@ publish = false
 # Pinned exactly: GPUI moves fast and breaks between releases; the online docs describe newer versions.
 # gpui-component 1.0.0's default feature (`gpui-pre`) is Zed's crates.io gpui =0.3.0.
 gpui = "=0.3.0"
-gpui_platform = "=0.3.0"
+# Only matter on macOS: without `font-kit` no text is drawn at all, and `runtime_shaders` compiles the Metal
+# shaders at startup, so the Command Line Tools are enough (no full Xcode)
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"] }
 gpui-component = "=1.0.0"
 # The kit's icons (Lucide SVGs embedded in the binary)
 gpui-kit-assets = "=1.0.0"

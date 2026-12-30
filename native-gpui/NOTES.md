@@ -203,6 +203,30 @@ Simpler than Tora on purpose: the filter is a plain substring search (Tora's is 
 Romaji, there are three sorts, and no grouping, selection, context menu or drag. The saga has no format
 filter, legend, hover panel or "load more", and never asks the tracker for missing anime.
 
+## On a Mac
+
+Prepared on Windows by reading the code; **not built on a Mac yet**.
+
+```sh
+xcode-select --install        # Command Line Tools, if missing; full Xcode should not be needed
+cd native-gpui                # rust-toolchain.toml picks Rust 1.100.1, rustup downloads it
+cargo build --release
+cargo run --release --example fixture -- /tmp/tora-fixture 600 --distinct   # a made-up list
+./target/release/tora-native-gpui --data /tmp/tora-fixture
+```
+
+- **Data:** a made-up list as above, or a copy of a match lab snapshot (`.match-lab/snapshots/<name>.db`, not
+  in git) passed to `--data`. A snapshot can hold the tracker sign-in token: copy it directly between your own
+  computers, never commit or share it.
+- **No filename parser.** Anitomy uses C++23 views that Apple's C++ library lacks, so `src-tauri/build.rs`
+  leaves it out on macOS (with a warning). `TORA_ANITOMY=1` tries it anyway. The prototype never parses a
+  filename; a real Mac version of Tora needs this solved.
+- **Shortcuts:** Cmd+Q quits, Cmd+G opens the made-up saga of 120 (F2 needs fn).
+- **To look at:** a trackpad sends exact scroll distances, so the grid follows it directly and only a mouse wheel
+  glides; two fingers up / down on the saga board zoom, and pinching does nothing yet.
+- **Memory:** compare with Tauri on the Mac itself (it uses the system WebKit there, not WebView2). Tora's
+  player detection and folder watcher do nothing on macOS.
+
 ## Running it
 
 ```powershell
@@ -214,4 +238,4 @@ There is no default data path. Options are listed at the top of `src/main.rs` (`
 made-up list.
 
 In the window: **Saga** in the drawer opens that anime's board (invented links when none are stored, and it
-says so), **F2** opens a made-up one of 120 anime, Esc closes. On the board: wheel zooms, drag pans.
+says so), **F2** or **Ctrl+G** opens a made-up one of 120 anime, Esc closes. On the board: wheel zooms, drag pans.
