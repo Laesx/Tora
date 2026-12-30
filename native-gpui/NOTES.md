@@ -20,7 +20,7 @@ before a port starts:
 If the gain is small, the answer is **no-go**: the current front-end is about 29,000 lines of TypeScript
 in 143 files, all of it to be rewritten. The first two screens here took about 1,700 lines of Rust.
 
-**Linux is not proven by this prototype.** It was only built and run on Windows. `gpui_platform` has a
+**Linux is not proven by this prototype.** It was only built and run on Windows and macOS. `gpui_platform` has a
 Linux backend (wgpu) and limusic ships on Linux with GPUI, but Tora's player detection and folder watcher
 are Win32 code and need Linux versions whichever UI is chosen.
 
@@ -61,7 +61,7 @@ at 150% scaling, RTX 3080 Ti, 60 Hz screen. A frame lasts 16.7 ms at 60 Hz, 8.3 
   6 over all the saga phases. A gap can also be the pause between two animations, so this is an upper bound.
 - One frame of the whole run took over 8.3 ms: 10.8 ms while the first saga opened.
 - GPU load stayed at or under about 10% (sampled every 2.5 s).
-- **120 Hz is a calculation, not a test**: the CPU cost fits, nobody has seen it on such a screen.
+- 120 Hz was tested on a Mac only (below, "On a Mac").
 - GPUI draws a window that isn't the active one at 30 fps (`inactive_frame_interval`). The tour turns that
   off, or a run in the background looks twice as slow as it is.
 
@@ -195,9 +195,9 @@ Checked: all screens draw on a snapshot of a real library (screenshots, some tak
 and banners load, the scripted tour runs. On made-up lists: loading leaves the source folder byte for byte
 unchanged (a folder, a folder with rows still in its WAL, and a match lab style snapshot).
 
-Not checked: how the new animations feel by hand (wheel, drag, clicking a saga card), a 120 Hz screen, a
-**real saga** (the snapshot has no stored relations, so the boards use real anime with invented links),
-memory over time, screen readers, Linux.
+Not checked: how the new animations feel by hand on Windows (wheel, drag, clicking a saga card), a 120 Hz
+screen on Windows, a **real saga** (the snapshot has no stored relations, so the boards use real anime with
+invented links), memory over time on Windows, screen readers, Linux.
 
 Simpler than Tora on purpose: the filter is a plain substring search (Tora's is fuzzy), titles are always
 Romaji, there are three sorts, and no grouping, selection, context menu or drag. The saga has no format
@@ -205,7 +205,8 @@ filter, legend, hover panel or "load more", and never asks the tracker for missi
 
 ## On a Mac
 
-Prepared on Windows by reading the code; **not built on a Mac yet**.
+Built and run on 30 December 2026: MacBook Pro, M1 Max, 32 GB, macOS 27.3.1, built-in 120 Hz screen, on battery.
+**It compiled and ran with no source changes.**
 
 ```sh
 xcode-select --install        # Command Line Tools, if missing; full Xcode should not be needed
@@ -226,6 +227,83 @@ cargo run --release --example fixture -- /tmp/tora-fixture 600 --distinct   # a 
   glides; two fingers up / down on the saga board zoom, and pinching does nothing yet.
 - **Memory:** compare with Tauri on the Mac itself (it uses the system WebKit there, not WebView2). Tora's
   player detection and folder watcher do nothing on macOS.
+
+### Build on the Mac
+
+- `cargo build --release` from nothing (sources downloaded too): 160 s. The binary is 36.4 MB (36,396,240 bytes).
+- Rust 1.100.1 through rustup's minimal profile and the Command Line Tools were enough. The Metal compiler was
+  not installed, so `runtime_shaders` is doing its job.
+- Warnings only: the expected one about Anitomy, two in Anisthesia, and unused code in the engine whose callers
+  are Windows only (`scanner.rs`, `memory.rs`, `db/mod.rs`).
+- At startup GPUI warns that `gpui-kit-font-that-is-not-installed` has no font. Text draws correctly, Japanese in
+  the drawer included.
+
+### On screen
+
+- Text, covers, icons, the drawer and the saga board all draw, sharp at 2x. Reading the 1,919 entries took 156 to
+  189 ms.
+- **A window started behind others shows an empty grid until it is uncovered.** Cards fade in from nothing, and
+  GPUI stops drawing frames while macOS says the window is covered. It is right again once visible. Keep the tour's
+  window uncovered, or it measures nothing.
+- Started from a terminal the binary has no app identity (no bundle), so macOS may leave it behind other windows.
+
+### Frame times at 120 Hz
+
+`--tour --tour-quit` on the match lab snapshot (1,919 entries, real covers), 1400 x 900 at 2x, one run, CPU
+milliseconds as above. The window was in front throughout.
+
+| Phase | p50 / p95 / max | Over 8.3 ms | Frame to frame p50 / p95 | Late |
+|---|---|---|---|---|
+| Hover sweep over cards | 1.98 / 2.94 / 4.55 | 0 of 372 | 8.34 / 10.32 | 6 |
+| Scroll, 90 wheel notches (smoothed) | 1.84 / 3.49 / 7.41 | 0 of 598 | 8.38 / 10.71 | 6 |
+| Reflow: tab and sort changes | 2.20 / 3.60 / 10.09 | 5 of 755 | 8.32 / 10.15 | 3 |
+| Drawer opened and closed 4 times | 1.48 / 2.80 / 7.66 | 0 of 596 | 8.38 / 10.24 | 10 |
+| Saga of 40: zoom by wheel | 2.06 / 7.05 / 30.48 | 13 of 434 | 8.29 / 12.02 | 21 |
+| Saga of 40: pan | 2.17 / 3.16 / 7.23 | 0 of 160 | 8.33 / 16.91 | 12 |
+| Saga of 40: story / release order | 2.12 / 3.72 / 6.32 | 0 of 303 | 8.31 / 9.93 | 1 |
+| Saga of 120: fit to window | 4.12 / 10.58 / 17.02 | 5 of 52 | 8.27 / 14.60 | 5 |
+| Saga of 120: zoom by wheel | 2.93 / 4.98 / 17.08 | 9 of 464 | 8.32 / 10.38 | 11 |
+| Saga of 120: pan | 3.49 / 4.16 / 10.68 | 1 of 160 | 8.33 / 16.72 | 16 |
+| Saga of 120: story / release order | 3.19 / 3.96 / 4.53 | 0 of 321 | 8.32 / 8.53 | 2 |
+
+- **It runs at 120 Hz**: the median gap was 8.24 to 8.38 ms in every phase, startup included.
+- A median frame costs 1.2 to 2.2 times the CPU time measured on the Windows PC, and nearly 4 times in the drawer.
+- What misses frames is mostly zooming and fitting the saga. The worst, 30 ms, came while zooming the saga of 40 and
+  was there again in a second run; drawing letters at new sizes is the likely cause (see "Zooming text" above), not
+  confirmed.
+- The tour moves the pointer every 8 ms or a little more, so some late frames in the pans may be the script, not GPUI.
+
+### Memory on the Mac
+
+`footprint`, which reports the number Activity Monitor shows as Memory. It includes graphics memory (shared with the
+RAM here), so it can't be compared with the Windows figures above. The Tauri build was not measured on the Mac.
+
+| Point | MB |
+|---|---|
+| After start, Watching tab | 130 to 150 |
+| All Anime scrolled to the end (1,919 entries) | 259 |
+| Then the saga of 120 open, fitted, zoomed | 358 |
+| Tour: saga of 120 open | 352 to 376 (peak) |
+| Tour: one minute after closing it, untouched | 286 |
+| Used by hand for a few minutes, then untouched for a minute | 307 (peak 415) |
+| The same window after three more rounds of opening and closing the saga | 284 |
+
+- **It goes back down, but only part of the way**: the tour's window fell from 342 to 289 MB within seconds of the
+  saga closing, then stayed flat at 286 with no CPU used. It does not return to the start value.
+- **No sign of a leak**: opening the saga again and again did not raise the settled value.
+- In the tour's window at 286 MB, 100 MB was live heap (the grid's cache of 96 covers and up to 48 MB of downloads are
+  the big bounded ones), 76 MB was free memory the allocator had not given back, and 59 MB was the window's own
+  surfaces, there from the start.
+### Trackpad
+
+From the code; **not tried by hand yet**:
+
+- Grid: exact trackpad distances go straight to GPUI's scroll container, without the wheel's glide.
+- Saga board: each event zooms when it is more vertical than horizontal and pans sideways otherwise, so a diagonal
+  swipe can switch between the two. macOS keeps sending scroll events after a flick, so the zoom should coast on.
+- Pinch: GPUI already delivers it on macOS (`PinchEvent`, `on_pinch`); only a handler in `saga.rs` is missing.
+- Esc closes the drawer and the saga, Cmd+G opens the saga. Esc did not close the saga after "Fit to window" was
+  pressed through the accessibility API (twice); whether a real click does the same is to be checked.
 
 ## Running it
 
