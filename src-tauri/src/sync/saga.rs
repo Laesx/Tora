@@ -219,7 +219,7 @@ fn chain_direction(e: &SagaEdge) -> Option<(i64, i64)> {
 }
 
 /// The graph of the walked anime (`rows`) and their anime neighbours. Pure: same rows, same graph.
-pub(crate) fn build_saga(root: i64, rows: &HashMap<i64, SeasonalAnime>) -> SagaGraph {
+pub fn build_saga(root: i64, rows: &HashMap<i64, SeasonalAnime>) -> SagaGraph {
     let mut walked_ids: Vec<i64> = rows.keys().copied().collect();
     // The root's own sources first
     walked_ids.sort_by_key(|id| (*id != root, *id));

@@ -20,6 +20,10 @@ struct Probe {
     window_start: Option<Instant>,
     grid_renders: u32,
     drawer_renders: u32,
+    saga_renders: u32,
+    /// Time between two frames in a row (a longer gap is a pause, not a frame)
+    intervals: Vec<Duration>,
+    last_end: Option<Instant>,
 }
 
 thread_local! {
@@ -58,12 +62,18 @@ pub fn drawer_rendered() {
     PROBE.with(|p| p.borrow_mut().drawer_renders += 1);
 }
 
+pub fn saga_rendered() {
+    PROBE.with(|p| p.borrow_mut().saga_renders += 1);
+}
+
 /// Prints the frames since the last report under `label` and starts over.
 pub fn report(label: &str) {
     PROBE.with(|p| {
         let mut p = p.borrow_mut();
         let mut s = std::mem::take(&mut p.samples);
-        let (grid, drawer) = (p.grid_renders, p.drawer_renders);
+        let mut gaps = std::mem::take(&mut p.intervals);
+        let (grid, drawer, saga) = (p.grid_renders, p.drawer_renders, p.saga_renders);
+        p.saga_renders = 0;
         p.grid_renders = 0;
         p.drawer_renders = 0;
         p.window_start = None;
@@ -72,14 +82,28 @@ pub fn report(label: &str) {
             return;
         }
         s.sort();
-        let at = |q: f64| s[((s.len() as f64 - 1.0) * q).round() as usize].as_secs_f64() * 1e3;
+        gaps.sort();
+        let of = |s: &[Duration], q: f64| s[((s.len() as f64 - 1.0) * q).round() as usize].as_secs_f64() * 1e3;
+        let at = |q: f64| of(&s, q);
+        let over = s.iter().filter(|d| d.as_secs_f64() > 1. / 120.).count();
         eprintln!(
-            "[probe] {label:<10} {:>4} frames  p50 {:>5.2} ms  p95 {:>5.2} ms  max {:>6.2} ms  (grid renders {grid}, drawer renders {drawer})",
+            "[probe] {label:<10} {:>4} frames  p50 {:>5.2} ms  p95 {:>5.2} ms  max {:>6.2} ms  over 8.3 ms: {over}  (renders: grid {grid}, drawer {drawer}, saga {saga})",
             s.len(),
             at(0.5),
             at(0.95),
             s.last().unwrap().as_secs_f64() * 1e3,
         );
+        if gaps.len() > 10 {
+            let median = of(&gaps, 0.5);
+            let late = gaps.iter().filter(|d| d.as_secs_f64() * 1e3 > median * 1.5).count();
+            eprintln!(
+                "[probe] {:<10} frame to frame: p50 {median:>5.2} ms  p95 {:>5.2} ms  max {:>6.2} ms  late {late} of {}",
+                "",
+                of(&gaps, 0.95),
+                of(&gaps, 1.),
+                gaps.len(),
+            );
+        }
     });
 }
 
@@ -89,6 +113,9 @@ fn frame_end() {
         let Some(start) = p.frame_start.take() else { return false };
         let now = Instant::now();
         p.samples.push(now - start);
+        if let Some(last) = p.last_end.replace(now).filter(|last| now - *last < Duration::from_millis(100)) {
+            p.intervals.push(now - last);
+        }
         let window_start = *p.window_start.get_or_insert(now);
         !p.tour && now - window_start >= Duration::from_secs(2)
     });

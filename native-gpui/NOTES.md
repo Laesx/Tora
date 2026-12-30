@@ -1,11 +1,12 @@
 # GPUI prototype: findings
 
-Two Tora screens (watchlist poster grid, read-only anime drawer) in GPUI, to judge it for a native
+Three Tora screens (watchlist poster grid, read-only anime drawer, saga board) in GPUI, to judge it for a native
 front-end: Linux support, and less RAM than WebView2. Throwaway code, not a port. December 2026.
 
 ## Recommendation: conditional go
 
-GPUI can draw these two screens well, and nothing met here rules it out. Two things have to be true
+GPUI can draw these screens well, the hardest one included (the saga board, which pans and zooms), and
+nothing met here rules it out. Two things have to be true
 before a port starts:
 
 1. **The memory numbers below show a clear gain.** They are still empty, and RAM is half the reason to
@@ -17,7 +18,7 @@ before a port starts:
    commands and background loops. Any native front-end needs this split, Rune included.
 
 If the gain is small, the answer is **no-go**: the current front-end is about 29,000 lines of TypeScript
-in 143 files, all of it to be rewritten. The two screens here took about 1,700 lines of Rust.
+in 143 files, all of it to be rewritten. The first two screens here took about 1,700 lines of Rust.
 
 **Linux is not proven by this prototype.** It was only built and run on Windows. `gpui_platform` has a
 Linux backend (wgpu) and limusic ships on Linux with GPUI, but Tora's player detection and folder watcher
@@ -39,20 +40,30 @@ Tora's own exe.
 ### Frame cost
 
 CPU time per frame, from the start of the root's render to the last paint (GPU time not included), in
-milliseconds. One run of `--tour` each: 600 made-up entries, only 4 distinct covers, 150% scaling,
-RTX 3080 Ti. A 60 Hz frame is 16.7 ms.
+milliseconds. One run of `--tour` on a match lab snapshot (1,919 list entries, real covers), 1400 x 900
+at 150% scaling, RTX 3080 Ti, 60 Hz screen. A frame lasts 16.7 ms at 60 Hz, 8.3 ms at 120 Hz.
 
-| Phase | Cached views p50 / p95 / max | Without view caching p50 / p95 / max |
-|---|---|---|
-| Hover sweep over cards | 0.95 / 1.23 / 2.05 | 1.31 / 1.68 / 3.36 |
-| Scroll, 225 cards to the end | 1.20 / 1.89 / 2.02 | 1.00 / 1.75 / 2.10 |
-| Drawer opened and closed 5 times | 0.53 / 0.97 / 2.19 | 1.72 / 2.71 / 11.32 |
+| Phase | p50 / p95 / max |
+|---|---|
+| Hover sweep over cards | 0.92 / 1.38 / 1.98 |
+| Scroll, 90 wheel notches (smoothed) | 0.86 / 1.48 / 2.61 |
+| Reflow: tab and sort changes | 1.31 / 2.86 / 4.98 |
+| Drawer opened and closed 4 times | 0.39 / 0.66 / 2.53 |
+| Saga of 40: zoom by wheel | 0.97 / 1.86 / 8.29 |
+| Saga of 40: pan | 1.02 / 1.34 / 1.71 |
+| Saga of 40: story / release order | 1.12 / 1.55 / 1.98 |
+| Saga of 120: fit to window | 3.34 / 5.20 / 5.84 |
+| Saga of 120: zoom by wheel | 1.46 / 3.08 / 3.86 |
+| Saga of 120: pan | 2.45 / 2.90 / 3.47 |
+| Saga of 120: story / release order | 2.64 / 3.08 / 3.88 |
 
-- **Hover** redraws the whole grid view on every change (311 frames, 311 grid renders), about 1 ms each.
-  The rows on screen are all that is built, so list length does not matter.
-- **The drawer's slide** is where caching pays: 0 grid renders with cached views, 87 without.
-- Scroll gains nothing from caching, as limusic found (D42). An earlier cached run had maxima of 25 ms
-  (scroll) and 37 ms (drawer); the cause was not found, so treat the maxima as unsettled.
+- Frames arrived every 16.7 ms in every phase. Late ones: 5 of 373 in the reflow (one gap of 87 ms) and
+  6 over all the saga phases. A gap can also be the pause between two animations, so this is an upper bound.
+- One frame of the whole run took over 8.3 ms: 10.8 ms while the first saga opened.
+- GPU load stayed at or under about 10% (sampled every 2.5 s).
+- **120 Hz is a calculation, not a test**: the CPU cost fits, nobody has seen it on such a screen.
+- GPUI draws a window that isn't the active one at 30 fps (`inactive_frame_interval`). The tour turns that
+  off, or a run in the background looks twice as slow as it is.
 
 ### Memory
 
@@ -72,6 +83,11 @@ add `core` back to estimate a full native app. Video memory is not in these numb
 
 On the made-up list the prototype sat at about 31 MB private working set, 83 MB working set and 152 MB
 committed a few seconds after start. With 4 distinct covers that says nothing about a real list.
+
+During the tour above (real covers) it went from 39 to 42 MB after start to about 84 MB after scrolling and
+reflows, about 115 MB with the saga of 40 and up to 160 MB with the saga of 120, with 69 to 146 MB of video
+memory. It ended at 145 MB, just after the board closed. **Whether that is given back when idle was not
+checked**, nor how much of it is letters drawn at many zoom sizes.
 
 ## Measuring memory
 
@@ -128,14 +144,16 @@ Use the same window size for both. `native-gpui/mem.csv` is gitignored.
 
 - **Layout.** Flexbox with Tailwind-like method names (`flex_col`, `gap`, `rounded`, `border_1`). Tora's
   classes translate almost line by line, colors included.
-- **Virtualized grid.** `uniform_list` over rows of cards; only the column rules had to be ported.
 - **Text and CJK.** Japanese titles, a studio name and a mixed Latin / Japanese paragraph drew and wrapped
   correctly with the default Windows fonts and no setup. Only Japanese was tried.
 - **DPI.** Sizes are logical pixels and came out sharp at 150%. Other scales, and moving between monitors,
   were not tried.
 - **Standard controls.** The kit's segmented tabs, text input, buttons, icons and scrollbar worked once its
   theme was given Tora's colors.
-- **Reusing the engine.** `Database::list_anime_entries` was called as it is.
+- **Reusing the engine.** `Database::list_anime_entries` was called as it is; `build_saga` only had to be made
+  public.
+- **Spring animations.** `SpringConfig::step` is public, so `motion.rs` is about 100 lines. A spring can
+  change its target at any moment without a jump, which is what makes quick tab changes look right.
 
 ## What fought back
 
@@ -154,23 +172,36 @@ Use the same window size for both. `native-gpui/mem.csv` is gitignored.
 - **Redraws climb.** A hover, animation or blinking text cursor redraws its view and every view above it.
   Toolbar, grid and drawer are separate cached views for that reason, and a cached view needs a definite
   size. This shapes the whole view tree, so it has to be planned from the start.
-- **Gradients take two stops**, and only layout and opacity animate (no transforms). The slide animates the
-  panel's `right`.
+- **Gradients take two stops.**
+- **No transforms.** An element can't be scaled, and a group can't be scaled at all. Cards are moved by
+  position and "scale" on hover by zooming the cover inside its frame.
+- **The grid had to be virtualized by hand.** `uniform_list` can't show a card between two places, so the
+  sliding cards use their own scroll area (`watchlist.rs`).
+- **The saga board is painted by hand** in one `canvas` (`saga.rs`): text placed letter by letter, hit tests,
+  fades drawn as a veil of the background. It works well, but it is about 1,000 lines, and none of the
+  ready-made elements, tooltips or accessibility come with it.
+- **Zooming text.** GPUI keeps a picture of each letter per exact font size, so a smooth zoom drew new ones
+  on every frame (up to 19 ms). Font sizes now go in steps while the zoom moves (at most 3.9 ms with 120
+  anime), and exact ones are drawn when it stops.
+- **A closing panel needs one more frame** after its animation ends, or it stays there invisible and takes
+  every click. This happened here and only the tour showed it.
 - **HTML synopsis.** Tags are stripped by hand here; bold and links are lost.
 - **SQLite "read-only" is not write-free.** Opening a WAL database read-only still creates `-wal` / `-shm`
   files beside it. The loader therefore copies the files and only opens the copy.
 
 ## Checked, and not checked
 
-Checked on made-up lists only: both screens draw (screenshots), CDN covers load, the scripted tour runs, and
-loading leaves the source folder byte for byte unchanged (a folder, a folder with rows still in its WAL, and
-a match lab style snapshot).
+Checked: all screens draw on a snapshot of a real library (screenshots, some taken mid-animation), CDN covers
+and banners load, the scripted tour runs. On made-up lists: loading leaves the source folder byte for byte
+unchanged (a folder, a folder with rows still in its WAL, and a match lab style snapshot).
 
-Not checked: a real library, a banner picture (the made-up list has none), how the slide and hover feel by
-eye, clicking / Esc / tabs / typing in the filter by hand, screen readers, Linux.
+Not checked: how the new animations feel by hand (wheel, drag, clicking a saga card), a 120 Hz screen, a
+**real saga** (the snapshot has no stored relations, so the boards use real anime with invented links),
+memory over time, screen readers, Linux.
 
 Simpler than Tora on purpose: the filter is a plain substring search (Tora's is fuzzy), titles are always
-Romaji, and there is no sorting, grouping, selection, context menu or drag.
+Romaji, there are three sorts, and no grouping, selection, context menu or drag. The saga has no format
+filter, legend, hover panel or "load more", and never asks the tracker for missing anime.
 
 ## Running it
 
@@ -178,6 +209,9 @@ Romaji, and there is no sorting, grouping, selection, context menu or drag.
 native-gpui/target/release/tora-native-gpui.exe --data "<folder with tora_library.db, or a snapshot .db>"
 ```
 
-There is no default data path. Options are listed at the top of `src/main.rs` (`--tour`, `--open <n>`,
+There is no default data path. Options are listed at the top of `src/main.rs` (`--tour`, `--open <n>`, `--saga <n>`,
 `TORA_FRAME_PROBE=1`, `TORA_COVER_CACHE=<n>`). `cargo run --example fixture -- <empty folder> 600` writes a
 made-up list.
+
+In the window: **Saga** in the drawer opens that anime's board (invented links when none are stored, and it
+says so), **F2** opens a made-up one of 120 anime, Esc closes. On the board: wheel zooms, drag pans.

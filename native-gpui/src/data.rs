@@ -80,11 +80,19 @@ pub struct Loaded {
 
 pub fn load(path: &Path) -> Result<Loaded> {
     let started = std::time::Instant::now();
+    let entries = with_copy(path, |db| db.list_anime_entries())?;
+    Ok(Loaded { entries, millis: started.elapsed().as_millis() })
+}
+
+/// Copies the data, reads something from the copy, deletes the copy.
+pub fn with_copy<T>(path: &Path, read: impl FnOnce(&Database) -> Result<T, String>) -> Result<T> {
+    static COPIES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let (db_file, accounts) = locate(path)?;
-    let work = std::env::temp_dir().join(format!("tora-native-gpui-{}", std::process::id()));
+    let n = COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let work = std::env::temp_dir().join(format!("tora-native-gpui-{}-{n}", std::process::id()));
     let _ = fs::remove_dir_all(&work);
     fs::create_dir_all(work.join(ACCOUNTS_DIR)).context("create the temporary copy's folder")?;
-    let result: Result<Vec<AnimeEntry>> = (|| {
+    let result: Result<T> = (|| {
         let copy = work.join("tora_library.db");
         copy_db(&db_file, &copy)?;
         // Only the active account's database (a snapshot folder holds only that one anyway)
@@ -103,9 +111,8 @@ pub fn load(path: &Path) -> Result<Loaded> {
             }
         }
         let db = Database::open(&copy).map_err(anyhow::Error::msg)?;
-        let entries = db.list_anime_entries().map_err(anyhow::Error::msg)?;
-        Ok(entries)
+        read(&db).map_err(anyhow::Error::msg)
     })();
     let _ = fs::remove_dir_all(&work);
-    Ok(Loaded { entries: result?, millis: started.elapsed().as_millis() })
+    result
 }

@@ -10,17 +10,23 @@
 //! TORA_COVER_CACHE=<n>      decoded covers kept (default 96)
 //! TORA_LOG=<level>          stderr log level of GPUI, the kit and the engine (default warn)
 //! --open <n>                open the drawer on the n-th card at startup (screenshots)
+//! --saga <n>                open a made-up saga of n anime at startup (F2: 120)
 //! --tour                    scripted hover / scroll / drawer walk with frame times per phase (tour.rs)
 //! ```
 
 mod covers;
 mod data;
 mod drawer;
+mod motion;
 mod probe;
+mod saga;
+mod saga_data;
+mod saga_layout;
 mod theme;
 mod tour;
 mod watchlist;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
@@ -30,16 +36,18 @@ use gpui::{
 use gpui_component::Root;
 
 use crate::covers::{CoverCache, CoverHttp};
-use crate::drawer::Drawer;
+use crate::drawer::{Drawer, OpenSaga};
+use crate::saga::{OpenFromSaga, SagaView};
 use crate::theme::*;
 use crate::watchlist::{FilterChanged, OpenAnime, Toolbar, Watchlist, TOOLBAR_HEIGHT};
 
-actions!(tora, [CloseDrawer, Quit]);
+actions!(tora, [CloseDrawer, MadeUpSaga, Quit]);
 
 pub struct Shell {
-    toolbar: Entity<Toolbar>,
+    pub toolbar: Entity<Toolbar>,
     pub watchlist: Entity<Watchlist>,
     pub drawer: Entity<Drawer>,
+    pub saga: Entity<SagaView>,
     covers: Entity<CoverCache>,
     focus: FocusHandle,
     cache_grid: bool,
@@ -47,12 +55,22 @@ pub struct Shell {
 }
 
 impl Shell {
-    fn new(entries: Arc<Vec<tora_lib::db::AnimeEntry>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(source: PathBuf, entries: Arc<Vec<tora_lib::db::AnimeEntry>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let max_covers = std::env::var("TORA_COVER_CACHE").ok().and_then(|v| v.parse().ok()).unwrap_or(96);
         let covers = cx.new(|cx| CoverCache::new(max_covers, cx));
         let toolbar = cx.new(|cx| Toolbar::new(&entries, window, cx));
-        let watchlist = cx.new(|_| Watchlist::new(entries.clone()));
-        let drawer = cx.new(|_| Drawer::new(entries));
+        let watchlist = cx.new(|_| Watchlist::new(entries.clone(), covers.clone()));
+        let drawer = cx.new(|_| Drawer::new(entries.clone()));
+        let saga = cx.new(|cx| SagaView::new(source, entries, cx));
+        let from_drawer = cx.subscribe(&drawer, |this: &mut Self, _, OpenSaga(ix), cx| {
+            let ix = *ix;
+            this.drawer.update(cx, |d, cx| d.close(cx));
+            this.saga.update(cx, |s, cx| s.open_entry(ix, cx));
+        });
+        let from_saga = cx.subscribe(&saga, |this: &mut Self, _, OpenFromSaga(ix), cx| {
+            let ix = *ix;
+            this.drawer.update(cx, |d, cx| d.open(ix, cx));
+        });
         let open = cx.subscribe(&watchlist, |this: &mut Self, _, OpenAnime(ix), cx| {
             let ix = *ix;
             this.drawer.update(cx, |d, cx| d.open(ix, cx));
@@ -66,10 +84,11 @@ impl Shell {
             toolbar,
             watchlist,
             drawer,
+            saga,
             covers,
             focus,
             cache_grid: !std::env::var("TORA_NO_VIEW_CACHE").is_ok_and(|v| v == "1"),
-            _subscriptions: vec![open, filter],
+            _subscriptions: vec![open, filter, from_drawer, from_saga],
         }
     }
 }
@@ -88,7 +107,8 @@ impl Render for Shell {
         probe::frame_start();
         // Cached views: a frame that redraws the shell (the drawer's animation, a toolbar hover) replays
         // the grid's last frame instead of building it again. A cached view needs a definite size.
-        let (toolbar, grid, drawer) = if self.cache_grid {
+        let under = !self.saga.read(cx).covers_all();
+        let (toolbar, grid, saga, drawer) = if self.cache_grid {
             let mut bar = StyleRefinement::default();
             bar.size.width = Some(gpui::relative(1.).into());
             bar.size.height = Some(px(TOOLBAR_HEIGHT).into());
@@ -105,12 +125,14 @@ impl Render for Shell {
             (
                 self.toolbar.clone().cached(bar).into_any_element(),
                 self.watchlist.clone().cached(rest).into_any_element(),
+                self.saga.clone().cached(over.clone()).into_any_element(),
                 self.drawer.clone().cached(over).into_any_element(),
             )
         } else {
             (
                 self.toolbar.clone().into_any_element(),
                 self.watchlist.clone().into_any_element(),
+                div().absolute().top_0().left_0().size_full().child(self.saga.clone()).into_any_element(),
                 div().absolute().top_0().left_0().size_full().child(self.drawer.clone()).into_any_element(),
             )
         };
@@ -121,7 +143,14 @@ impl Render for Shell {
             .track_focus(&self.focus)
             .key_context("Shell")
             .on_action(cx.listener(|this, _: &CloseDrawer, _, cx| {
-                this.drawer.update(cx, |d, cx| d.close(cx));
+                if this.drawer.read(cx).is_open() {
+                    this.drawer.update(cx, |d, cx| d.close(cx));
+                } else if this.saga.read(cx).is_open() {
+                    this.saga.update(cx, |s, cx| s.close(cx));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &MadeUpSaga, _, cx| {
+                this.saga.update(cx, |s, cx| s.open_made_up(120, cx));
             }))
             .relative()
             .size_full()
@@ -130,8 +159,9 @@ impl Render for Shell {
             .bg(c(BG_PRIMARY))
             .text_color(c(TEXT_PRIMARY))
             .text_size(px(14.))
-            .child(toolbar)
-            .child(grid)
+            // Not drawn at all under the saga's sheet
+            .when(under, |el| el.child(toolbar).child(grid))
+            .child(saga)
             .child(drawer)
             .when(probe::enabled(), |el| el.child(probe::frame_end_marker()))
     }
@@ -158,6 +188,10 @@ fn main() {
     log::set_max_level(level);
     let open_at_start: Option<usize> = std::env::args()
         .skip_while(|a| a != "--open")
+        .nth(1)
+        .and_then(|n| n.parse().ok());
+    let saga_at_start: Option<usize> = std::env::args()
+        .skip_while(|a| a != "--saga")
         .nth(1)
         .and_then(|n| n.parse().ok());
     let tour = std::env::args().any(|a| a == "--tour");
@@ -194,6 +228,7 @@ fn main() {
             cx.bind_keys([
                 KeyBinding::new("escape", CloseDrawer, Some("Shell")),
                 KeyBinding::new("ctrl-q", Quit, None),
+                KeyBinding::new("f2", MadeUpSaga, Some("Shell")),
             ]);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.on_window_closed(|cx, _| cx.quit()).detach();
@@ -202,13 +237,20 @@ fn main() {
             let options = WindowOptions {
                 titlebar: Some(TitlebarOptions { title: Some("Tora (GPUI prototype)".into()), ..Default::default() }),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                // GPUI draws a window that isn't the active one at 30 fps: right for a user, wrong for a
+                // measurement running in the background
+                inactive_frame_interval: if tour { None } else { WindowOptions::default().inactive_frame_interval },
                 ..Default::default()
             };
             let entries = entries.clone();
+            let path = path.clone();
             cx.open_window(options, move |window, cx| {
-                let shell = cx.new(|cx| Shell::new(entries, window, cx));
+                let shell = cx.new(|cx| Shell::new(path, entries, window, cx));
                 if let Some(n) = open_at_start {
                     shell.update(cx, |s, cx| s.open_nth(n, cx));
+                }
+                if let Some(n) = saga_at_start {
+                    shell.update(cx, |s, cx| s.saga.update(cx, |s, cx| s.open_made_up(n, cx)));
                 }
                 if tour {
                     shell.update(cx, |_, cx| tour::start(window, cx));

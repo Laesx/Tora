@@ -9,10 +9,14 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use anyhow::anyhow;
 use gpui::http_client::{http::HeaderValue, AsyncBody, HttpClient, Request, Response, Url};
-use gpui::{hash, App, Context, ImageCache, ImageCacheError, ImageCacheItem, RenderImage, Resource, Window};
+use gpui::{
+    hash, point, px, App, Bounds, Context, Corners, ImageCache, ImageCacheError, ImageCacheItem, Pixels, RenderImage,
+    Resource, SharedString, Window,
+};
 
 /// Port of `getOptimizedCoverUrl` (`src/lib/covers.ts`).
 pub fn optimized_cover_url(url: &str, large: bool) -> String {
@@ -142,9 +146,57 @@ pub struct CoverCache {
     /// Most recently used last.
     order: VecDeque<u64>,
     items: HashMap<u64, ImageCacheItem>,
+    /// Covers first asked for while not decoded yet, and when they arrived (`None`: still loading)
+    arrivals: HashMap<u64, Option<Instant>>,
+}
+
+/// How long a cover that arrived late takes to fade in.
+const ARRIVE: f32 = 0.22;
+
+/// A cover to paint now: the picture (once it is decoded) and how far it has faded in.
+pub struct Cover {
+    pub image: Option<Arc<RenderImage>>,
+    pub alpha: f32,
 }
 
 impl CoverCache {
+    /// The cover at `url`. One that has to be downloaded or decoded first fades in; one that is ready
+    /// (scrolled back into view) shows at once. The view asking is drawn again when it arrives.
+    pub fn cover(&mut self, url: &str, window: &mut Window, cx: &mut App) -> Cover {
+        if url.is_empty() {
+            return Cover { image: None, alpha: 0. };
+        }
+        let resource = Resource::Uri(SharedString::from(url.to_string()).into());
+        let key = hash(&resource);
+        let image = self.load(&resource, window, cx).and_then(|r| r.ok());
+        let alpha = match (&image, self.arrivals.get(&key).copied()) {
+            (None, _) => {
+                self.arrivals.insert(key, None);
+                0.
+            }
+            (Some(_), None) => 1.,
+            (Some(_), Some(None)) => {
+                self.arrivals.insert(key, Some(Instant::now()));
+                0.
+            }
+            (Some(_), Some(Some(at))) => {
+                let t = at.elapsed().as_secs_f32() / ARRIVE;
+                if t >= 1. {
+                    self.arrivals.remove(&key);
+                    1.
+                } else {
+                    1. - (1. - t) * (1. - t)
+                }
+            }
+        };
+        Cover { image, alpha }
+    }
+
+    /// Room for at least `n` pictures: fewer than are on screen would load in circles.
+    pub fn reserve(&mut self, n: usize) {
+        self.max_items = self.max_items.max(n);
+    }
+
     pub fn new(max_items: usize, cx: &mut Context<Self>) -> Self {
         cx.on_release(|this, cx| {
             for (_, item) in std::mem::take(&mut this.items) {
@@ -154,8 +206,23 @@ impl CoverCache {
             }
         })
         .detach();
-        Self { max_items: max_items.max(8), order: VecDeque::new(), items: HashMap::new() }
+        Self { max_items: max_items.max(8), order: VecDeque::new(), items: HashMap::new(), arrivals: HashMap::new() }
     }
+}
+
+/// Paints `image` covering `bounds` (CSS `object-fit: cover`), enlarged by `zoom` around its center, with
+/// the corners of `bounds` rounded whatever the zoom.
+pub fn paint_cover(bounds: Bounds<Pixels>, image: &Arc<RenderImage>, corners: Corners<Pixels>, zoom: f32, window: &mut Window) {
+    let size = image.size(0);
+    let (iw, ih) = (size.width.0 as f32, size.height.0 as f32);
+    let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    if iw <= 0. || ih <= 0. || w <= 0. || h <= 0. {
+        return;
+    }
+    let k = (w / iw).max(h / ih) * zoom;
+    let (pw, ph) = (iw * k, ih * k);
+    let origin = point(bounds.origin.x + px((w - pw) / 2.), bounds.origin.y + px((h - ph) / 2.));
+    let _ = window.paint_image(bounds, Bounds::new(origin, gpui::size(px(pw), px(ph))), corners, image.clone(), 0, false);
 }
 
 impl ImageCache for CoverCache {
@@ -175,6 +242,7 @@ impl ImageCache for CoverCache {
         }
         while self.items.len() >= self.max_items {
             let Some(old) = self.order.pop_front() else { break };
+            self.arrivals.remove(&old);
             if let Some(item) = self.items.remove(&old) {
                 if let Some(Ok(image)) = item.get() {
                     cx.drop_image(image, Some(window));

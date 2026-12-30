@@ -48,7 +48,9 @@ pub use crate::db::ResolvedState;
 mod details;
 pub use details::{AnimePageData, AnimePageRequest};
 mod saga;
-pub use saga::{SagaGraph, SagaRequest};
+pub use saga::{
+    build_saga, link_kind, SagaColumn, SagaEdge, SagaGraph, SagaLine, SagaLineLink, SagaLinkKind, SagaNode, SagaRequest,
+};
 mod history;
 pub use history::{EVENT_HISTORY_PROGRESS, EVENT_HISTORY_UPDATED};
 
