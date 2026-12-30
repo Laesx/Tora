@@ -3,6 +3,8 @@ import type { ScanProgress, SyncProgress } from "@/lib/types";
 
 /** Work shorter than this never shows (a quick startup scan or sync); a rescan shows at once */
 const REVEAL_AFTER_MS = 1500;
+/** How long finished work shows its result (`.animate-toast-linger` fades it out at the end of this) */
+const LINGER_MS = 4000;
 
 /** One running (or just ended) piece of background work, as the activity toast shows it */
 export interface Activity<P> {
@@ -15,10 +17,27 @@ export interface Activity<P> {
   error: string | null;
 }
 
+/** How a pull ended: `text` as in "3 added · 1 removed" */
+export interface SyncResult {
+  text: string;
+  elapsedMs: number;
+}
+
+export interface SyncActivity extends Activity<SyncProgress> {
+  /** Steps that only some pulls have */
+  sentChanges: boolean;
+  fetchedDetails: boolean;
+  /** Size of the tracker's list, once it was downloaded */
+  entries: number | null;
+  result: SyncResult | null;
+}
+
+const listSize = (progress: SyncProgress) => (progress.step === "merging" ? progress.total : null);
+
 export interface ActivityState {
   scan: Activity<ScanProgress> | null;
-  sync: (Activity<SyncProgress> & { sentChanges: boolean; fetchedDetails: boolean }) | null;
-  /** The scan's drives are shown. Kept open, a finished scan stays until closed */
+  sync: SyncActivity | null;
+  /** The scan's drives are shown. While open, a finished scan stays until closed */
   detailsOpen: boolean;
 }
 
@@ -29,6 +48,7 @@ export type ActivityEnd = "unseen" | "shown" | "held";
 // read it (App state would re-render every tab each time)
 let state: ActivityState = { scan: null, sync: null, detailsOpen: false };
 const listeners = new Set<() => void>();
+// Each shows running work after `REVEAL_AFTER_MS`, then takes finished work away after `LINGER_MS`
 let scanTimer: number | undefined;
 let syncTimer: number | undefined;
 
@@ -61,8 +81,9 @@ export function onScanProgress(progress: ScanProgress): ActivityEnd | null {
     const shown = same && current.revealed;
     const visible = same && isVisible(current);
     const error = progress.result.error;
-    if (visible && (error || state.detailsOpen)) {
+    if (visible) {
       update({ scan: { ...current, progress, error } });
+      if (!error && !state.detailsOpen) scanTimer = window.setTimeout(closeScan, LINGER_MS);
       return "held";
     }
     // Another scan's last event never closes what is on screen
@@ -102,6 +123,8 @@ export function startSync(progress: SyncProgress) {
       revealed: false,
       hidden: false,
       error: null,
+      result: null,
+      entries: listSize(progress),
       sentChanges: progress.step === "sending",
       fetchedDetails: progress.step === "details",
     },
@@ -114,7 +137,7 @@ export function startSync(progress: SyncProgress) {
 /** `tracker-sync-progress` */
 export function onSyncProgress(progress: SyncProgress) {
   const current = state.sync;
-  if (!current || current.error || current.progress.started_at_ms !== progress.started_at_ms) {
+  if (!current || current.error || current.result || current.progress.started_at_ms !== progress.started_at_ms) {
     startSync(progress);
     return;
   }
@@ -124,17 +147,23 @@ export function onSyncProgress(progress: SyncProgress) {
       progress,
       sentChanges: current.sentChanges || progress.step === "sending",
       fetchedDetails: current.fetchedDetails || progress.step === "details",
+      entries: listSize(progress) ?? current.entries,
     },
   });
 }
 
-/** The pull ended (`error`: it failed) */
-export function endSync(error: string | null = null): ActivityEnd {
+/** The pull ended: with a result to show, or an error, or neither (a normal toast tells it) */
+export function endSync(end: { error: string } | { text: string } | null): ActivityEnd {
   window.clearTimeout(syncTimer);
   const current = state.sync;
   if (!current) return "unseen";
-  if (error && isVisible(current)) {
-    update({ sync: { ...current, error } });
+  if (end && isVisible(current)) {
+    if ("error" in end) {
+      update({ sync: { ...current, error: end.error } });
+    } else {
+      update({ sync: { ...current, result: { ...end, elapsedMs: Date.now() - current.progress.started_at_ms } } });
+      syncTimer = window.setTimeout(closeSync, LINGER_MS);
+    }
     return "held";
   }
   update({ sync: null });
@@ -150,11 +179,13 @@ export function closeScan() {
 
 export function closeSync() {
   const sync = state.sync;
-  if (sync) update({ sync: sync.error ? null : { ...sync, hidden: true } });
+  if (sync) update({ sync: sync.error || sync.result ? null : { ...sync, hidden: true } });
 }
 
 export function toggleDetails() {
+  const finished = state.scan?.progress.result && !state.scan.error;
   // Closing the details of a finished scan closes it: they were all that kept it
-  if (state.detailsOpen && state.scan?.progress.result && !state.scan.error) closeScan();
-  else update({ detailsOpen: !state.detailsOpen });
+  if (state.detailsOpen && finished) return closeScan();
+  if (finished) window.clearTimeout(scanTimer);
+  update({ detailsOpen: !state.detailsOpen });
 }

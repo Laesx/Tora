@@ -4,8 +4,8 @@ import { toraApi } from "@/lib/api";
 import type { ShowToast } from "@/contexts/toast";
 import { endSync, startSync } from "./activityStore";
 
-// Short human-readable sync summary for the toast (null when nothing changed)
-function describeSyncSummary(summary: SyncSummary, trackerName: string): string | null {
+// What a sync changed, in short parts (none when nothing changed)
+function describeSyncSummary(summary: SyncSummary, trackerName: string): string[] {
   const parts: string[] = [];
   if (summary.added > 0) parts.push(`${summary.added} added`);
   if (summary.updated_from_remote > 0) parts.push(`${summary.updated_from_remote} updated`);
@@ -14,7 +14,7 @@ function describeSyncSummary(summary: SyncSummary, trackerName: string): string 
   if (summary.remote_deleted > 0) parts.push(`${summary.remote_deleted} deleted on ${trackerName}`);
   if (summary.push_failed > 0) parts.push(`${summary.push_failed} failed to push (will retry)`);
   if (summary.deletion_skipped_reason) parts.push(`removals skipped: ${summary.deletion_skipped_reason}`);
-  return parts.length > 0 ? `${trackerName} sync: ${parts.join(", ")}` : null;
+  return parts;
 }
 
 /**
@@ -62,11 +62,16 @@ export function useTrackerSync(
     setIsSyncing(false);
     setLastSyncedAt(now());
     applySummary(summary);
-    const seen = endSync() !== "unseen";
+    const parts = describeSyncSummary(summary, trackerName);
+    const failed = summary.push_failed > 0;
+    // The activity toast shows the result of a pull it was showing; changes that weren't sent get an error toast
+    const end = endSync(failed ? null : { text: parts.join(" · ") || "No changes" });
+    if (end === "held") return;
     // Stay quiet at startup when nothing changed, unless it was seen running; manual / post-auth syncs always confirm
-    const msg = describeSyncSummary(summary, trackerName);
-    if (msg) showToast(msg, summary.push_failed > 0 ? "error" : "success");
-    else if (seen || reasonRef.current !== "startup") showToast(`${trackerName} sync: up to date (${listSize} entries)`, "info");
+    if (parts.length > 0) showToast(`${trackerName} sync: ${parts.join(", ")}`, failed ? "error" : "success");
+    else if (end === "shown" || reasonRef.current !== "startup") {
+      showToast(`${trackerName} sync: up to date (${listSize} entries)`, "info");
+    }
   };
 
   const onFailed = (event: TrackerSyncFailedEvent) => {
@@ -74,7 +79,7 @@ export function useTrackerSync(
     failureSeqRef.current += 1;
     setIsSyncing(false);
     // The activity toast keeps a failure it was showing until it is dismissed
-    if (endSync(event.message) !== "held") showToast(`${trackerName} sync failed: ${event.message}`, "error");
+    if (endSync({ error: event.message }) !== "held") showToast(`${trackerName} sync failed: ${event.message}`, "error");
   };
 
   /** Manual pull; the tracker-list-synced event owns the summary toast */
