@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn what_a_field_shows_reads_back_as_the_same_value() {
-        let mut a = entry(1);
+        let mut a = entry(1, "Houseki no Kuni");
         a.episodes = Some(12);
         a.user_progress = 5;
         a.user_score = 85.;
@@ -172,7 +172,7 @@ mod tests {
 
     #[test]
     fn an_empty_field_clears_and_nonsense_is_refused() {
-        let mut a = entry(1);
+        let mut a = entry(1, "Houseki no Kuni");
         a.episodes = Some(12);
         assert_eq!(read(Field::Score, " ", &a).unwrap().score, Some(0.));
         assert_eq!(read(Field::Completed, "", &a).unwrap().completed_at.as_deref(), Some(""));
