@@ -1,10 +1,14 @@
 //! Writes a synthetic data folder for smoke tests (no one's real list): `cargo run --release --example
-//! fixture -- <empty folder> [count] [--distinct]`, then `tora-native-gpui --data <folder>`. With
+//! fixture -- <empty folder> [count] [--distinct] [--library <empty folder>]`, then
+//! `tora-native --data <folder>`. `--library` also writes tiny made-up video files there. With
 //! `--distinct` every cover URL differs (`?n=<i>`), so each one is downloaded and decoded on its own, as a
 //! real list's covers are (memory of the cover cache). Ids start at 9,000,000
 //! (anime-relations has rules for small real ids). Covers point at a few AniList CDN pictures, repeated.
 
+use std::collections::HashMap;
+
 use tora_core::db::{AnimeEntry, Database};
+use tora_core::trackers::RemoteListMembership;
 
 const COVERS: &[&str] = &[
     "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1-CXtrrkMpJ8Zq.png",
@@ -20,6 +24,8 @@ const TITLES: &[(&str, &str)] = &[
     ("Dungeon Meshi", "ダンジョン飯"),
     ("A very long romaji title that has to be truncated somewhere in the card footer", "とても長いタイトル"),
 ];
+const GENRES: &[&str] = &["Drama", "Slice of Life", "Action", "Comedy", "Romance", "Fantasy", "Sci-Fi", "Mystery"];
+const LISTS: &[&str] = &["Rewatch someday", "With friends", "Favorites"];
 const STATUSES: &[&str] = &["CURRENT", "CURRENT", "PLANNING", "COMPLETED", "COMPLETED", "PAUSED", "DROPPED", "REPEATING"];
 
 fn main() {
@@ -70,14 +76,14 @@ fn main() {
                      日本語の文も入れておきます。{}",
                     "Filler sentence to wrap across lines. ".repeat(i % 8)
                 ),
-                genres: vec!["Drama".into(), "Slice of Life".into()],
+                genres: vec![GENRES[i % 8].into(), GENRES[(i / 3 + 1) % 8].into()],
                 studios: vec![["Madhouse", "Kyoto Animation", "Studio 雲"][i % 3].into()],
-                next_airing_episode: None,
-                next_airing_at: None,
+                next_airing_episode: (i % 5 == 0).then_some(progress + 2),
+                next_airing_at: (i % 5 == 0).then_some(now + 7_200 + (i as i64 % 40) * 14_400),
                 trailer_url: None,
                 site_url: None,
                 source_material: None,
-                start_date: None,
+                start_date: Some(format!("{}-{:02}-07", 2000 + i % 26, 1 + (i % 4) * 3)),
                 end_date: None,
                 user_status: status.into(),
                 user_progress: progress,
@@ -97,5 +103,27 @@ fn main() {
         })
         .collect();
     db.upsert_anime_entries_batch(&entries).expect("write the entries");
+    let names: Vec<String> = LISTS.iter().map(|n| n.to_string()).collect();
+    let on_lists: HashMap<i64, RemoteListMembership> = entries
+        .iter()
+        .step_by(7)
+        .enumerate()
+        .map(|(i, e)| (e.id, RemoteListMembership { lists: vec![names[i % names.len()].clone()], hidden_from_status_lists: i % 11 == 10 }))
+        .collect();
+    db.merge_remote_custom_lists(&names, &on_lists).expect("write the custom lists");
+    if let Some(library) = args.iter().position(|a| a == "--library").and_then(|i| args.get(i + 1)) {
+        let library = std::path::Path::new(library);
+        for (i, e) in entries.iter().take(80).enumerate() {
+            let folder = library.join(&e.title_romaji);
+            std::fs::create_dir_all(&folder).expect("make a library folder");
+            let last = e.episodes.unwrap_or(6).min(if i % 3 == 0 { 26 } else { e.user_progress + 2 });
+            for episode in 1..=last {
+                let name = format!("[Group{}] {} - {episode:02} (1080p) [HEVC].mkv", i % 3, e.title_romaji);
+                std::fs::write(folder.join(name), vec![0u8; 4096]).expect("write a file");
+            }
+        }
+        db.add_library_folder(&library.to_string_lossy(), None).expect("add the library folder");
+        db.scan_all_library_folders().expect("scan the library folder");
+    }
     println!("{} synthetic entries in {}", entries.len(), dir.display());
 }

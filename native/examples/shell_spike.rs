@@ -7,7 +7,7 @@
 //! cargo run --release --example shell_spike -- --self-test  closes, reopens, a second launch, quits; exit code 0
 //! ```
 
-#[path = "../src/single_instance.rs"]
+#[path = "../src/app/single_instance.rs"]
 mod single_instance;
 
 use std::time::Duration;

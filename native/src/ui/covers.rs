@@ -34,7 +34,7 @@ pub fn optimized_cover_url(url: &str, large: bool) -> String {
 // ---------------------------------------------------------------------------------------------------
 // HTTP
 
-/// The only network access of the prototype: GETs to the covers' CDNs.
+/// The only network access of the interface itself: GETs to the covers' CDNs.
 fn allowed(url: &str) -> bool {
     let Ok(parsed) = Url::parse(url) else { return false };
     if parsed.scheme() != "https" {
@@ -75,19 +75,14 @@ impl ByteCache {
 
 pub struct CoverHttp {
     client: reqwest::Client,
-    runtime: tokio::runtime::Runtime,
+    runtime: tokio::runtime::Handle,
     cache: Arc<Mutex<ByteCache>>,
 }
 
 impl CoverHttp {
-    pub fn new(cache_bytes: usize) -> anyhow::Result<Self> {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .thread_name("cover-http")
-            .enable_all()
-            .build()?;
+    pub fn new(cache_bytes: usize, runtime: tokio::runtime::Handle) -> anyhow::Result<Self> {
         let client = reqwest::Client::builder()
-            .user_agent("tora-native-gpui-prototype")
+            .user_agent("Tora")
             .timeout(std::time::Duration::from_secs(20))
             .build()?;
         let cache = ByteCache { map: HashMap::new(), order: VecDeque::new(), size: 0, limit: cache_bytes };

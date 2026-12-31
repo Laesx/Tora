@@ -1,0 +1,119 @@
+//! Small pieces used by several screens.
+
+use std::sync::{Arc, LazyLock};
+
+use gpui::{div, img, prelude::*, px, App, Div, ElementId, Hsla, Image, ImageFormat, Pixels, SharedString, Stateful};
+use gpui_component::Icon;
+
+use super::theme::*;
+
+/// A Lucide icon by its file name ("folder-open").
+pub fn icon(name: &'static str) -> Icon {
+    Icon::default().path(format!("icons/{name}.svg"))
+}
+
+static MARK: LazyLock<Arc<Image>> = LazyLock::new(|| {
+    let svg = include_bytes!("../../../src/assets/tora-mark.svg");
+    Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec()))
+});
+
+/// Tora's mark in its own colors.
+pub fn mark(size: Pixels) -> gpui::Img {
+    img(MARK.clone()).size(size).flex_none()
+}
+
+/// A rounded square button with an icon, as in the sidebar.
+pub fn icon_box(id: impl Into<ElementId>, name: &'static str, active: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(30.))
+        .rounded(px(9.))
+        .border_1()
+        .border_color(if active { c(ACCENT) } else { c(BORDER_SUBTLE) })
+        .bg(c(BG_PRIMARY))
+        .text_color(if active { c(ACCENT) } else { c(TEXT_SECONDARY) })
+        .cursor_pointer()
+        .hover(|s| s.text_color(c(TEXT_PRIMARY)).border_color(ca(ACCENT, 0.5)))
+        .child(icon(name).size(px(15.)))
+}
+
+/// Keys, as on a keyboard hint.
+pub fn keys(text: impl Into<SharedString>) -> Div {
+    div()
+        .flex_none()
+        .px(px(6.))
+        .py(px(1.))
+        .rounded(px(5.))
+        .bg(c(BG_TERTIARY))
+        .text_color(c(TEXT_SECONDARY))
+        .text_size(px(11.))
+        .child(text.into())
+}
+
+/// A small label with a tinted background.
+pub fn tag(text: impl Into<SharedString>, color: Hsla) -> Div {
+    div()
+        .flex_none()
+        .px(px(6.))
+        .py(px(1.))
+        .rounded(px(5.))
+        .bg(color.opacity(0.15))
+        .text_color(color)
+        .text_size(px(11.))
+        .child(text.into())
+}
+
+/// A round chip that can be on or off.
+pub fn chip(id: impl Into<ElementId>, text: impl Into<SharedString>, on: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .h(px(26.))
+        .px(px(10.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(if on { ca(ACCENT, 0.6) } else { c(BORDER_SUBTLE) })
+        .bg(if on { ca(ACCENT, 0.14) } else { c(BG_SECONDARY) })
+        .text_size(px(12.))
+        .text_color(if on { c(ACCENT) } else { c(TEXT_SECONDARY) })
+        .cursor_pointer()
+        .hover(|s| s.border_color(ca(ACCENT, 0.5)).text_color(if on { c(ACCENT) } else { c(TEXT_PRIMARY) }))
+        .child(text.into())
+}
+
+/// A heading over a group of rows.
+pub fn heading(text: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(11.))
+        .font_weight(gpui::FontWeight::BOLD)
+        .text_color(c(TEXT_MUTED))
+        .child(text.into())
+}
+
+/// A page with nothing in it: an icon, a line and a hint.
+pub fn empty(name: &'static str, title: impl Into<SharedString>, hint: impl Into<SharedString>) -> Div {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(8.))
+        .p(px(32.))
+        .child(icon(name).size(px(34.)).text_color(c(TEXT_MUTED)))
+        .child(div().text_size(px(15.)).font_weight(gpui::FontWeight::SEMIBOLD).child(title.into()))
+        .child(div().max_w(px(420.)).text_center().text_size(px(13.)).text_color(c(TEXT_SECONDARY)).child(hint.into()))
+}
+
+/// Opens a link in the browser.
+pub fn open_link(url: &str, cx: &mut App) {
+    if let Err(e) = tora_core::system::open_url(url) {
+        crate::store::toast(cx, crate::store::Tone::Error, e);
+    }
+}

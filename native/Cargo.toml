@@ -1,9 +1,9 @@
 [package]
-name = "tora-native-gpui"
-version = "0.0.0"
+name = "tora-native"
+version = "0.4.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "Throwaway GPUI prototype of two Tora screens (watchlist grid, anime drawer), read-only"
+description = "Tora's native interface (GPUI) over the tora-core engine"
 publish = false
 
 # Its own workspace and lockfile, like limusic's native/: GPUI's dependency tree would move packages the
@@ -26,7 +26,7 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 futures = "0.3"
 bytes = "1"
-# The engine: database types and `Database::list_anime_entries`, nothing else (no tracker, no sync).
+# The engine
 tora-core = { path = "../crates/tora-core" }
 rusqlite = { version = "0.32", features = ["bundled"] }
 anyhow = "1"
@@ -35,6 +35,9 @@ chrono = "0.4"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Where data folders are, and the regional format
+dirs = "6"
+sys-locale = "0.3"
 # NFKD for the search (compiled data; already in GPUI's tree)
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 
