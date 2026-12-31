@@ -69,6 +69,22 @@ impl Tab {
     }
 }
 
+/// A page over the tab, which stays as it is underneath.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Sheet {
+    Anime(i64),
+    Saga(i64),
+}
+
+impl Sheet {
+    pub fn anime(self) -> i64 {
+        match self {
+            Self::Anime(id) | Self::Saga(id) => id,
+        }
+    }
+}
+
 /// What the user would call "the page": enough to bring it back.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -76,6 +92,7 @@ pub struct Location {
     pub tab: Tab,
     /// What the anime list shows
     pub list: View,
+    pub sheet: Option<Sheet>,
     /// The anime open in the drawer
     pub drawer: Option<i64>,
     pub scroll: f32,
@@ -85,7 +102,7 @@ impl Location {
     /// The same page, wherever it was scrolled to
     fn same_page(&self, other: &Self) -> bool {
         let list = self.tab != Tab::Watchlist || self.list == other.list;
-        self.tab == other.tab && self.drawer == other.drawer && list
+        self.tab == other.tab && self.sheet == other.sheet && self.drawer == other.drawer && list
     }
 }
 
@@ -135,9 +152,9 @@ impl History {
         None
     }
 
-    /// Forgets the newest back entry (a drawer closed again: its page is the current one).
-    pub fn drop_top(&mut self) {
-        self.back.pop();
+    /// Forgets the newest back entries that are the current page (a drawer or a sheet was closed again).
+    pub fn drop_same(&mut self, current: &Location) {
+        while self.back.pop_if(|top| top.same_page(current)).is_some() {}
     }
 
     pub fn clear(&mut self) {
@@ -197,6 +214,21 @@ mod tests {
     }
 
     #[test]
+    fn closing_what_was_opened_leaves_no_way_back_to_the_same_page() {
+        let mut h = History::default();
+        let sheet = |sheet| Location { sheet: Some(sheet), ..at(Tab::Watchlist, None, 0.) };
+        h.push(at(Tab::Watchlist, None, 10.));
+        h.push(sheet(Sheet::Anime(1)));
+        // From the saga of 1 back to the list with one close
+        h.drop_same(&at(Tab::Watchlist, None, 10.));
+        assert_eq!(h.step(Direction::Back, at(Tab::Watchlist, None, 10.)).unwrap().sheet, Some(Sheet::Anime(1)));
+        let mut h = History::default();
+        h.push(at(Tab::Watchlist, None, 10.));
+        h.drop_same(&at(Tab::Watchlist, None, 90.));
+        assert!(!h.can(Direction::Back));
+    }
+
+    #[test]
     fn the_same_page_is_kept_once_and_the_stack_is_short() {
         let mut h = History::default();
         for scroll in [1., 2., 3.] {
@@ -208,7 +240,7 @@ mod tests {
             h.push(at(Tab::Watchlist, Some(id), 0.));
         }
         assert_eq!(h.back.len(), MAX_ENTRIES);
-        h.drop_top();
+        h.drop_same(&at(Tab::Watchlist, Some(29), 7.));
         assert_eq!(h.back.last().unwrap().drawer, Some(28));
     }
 }

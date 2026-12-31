@@ -2,6 +2,7 @@
 //! here; every module is unit-tested. Ported from `src/lib` and `src/features` of the React app.
 
 pub mod anime;
+pub mod anime_page;
 pub mod columns;
 pub mod dates;
 pub mod details;

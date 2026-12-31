@@ -214,7 +214,7 @@ impl Palette {
         nav::set_palette(false, cx);
         // Once the palette has given the keyboard back: what runs may take it
         window.defer(cx, move |window, cx| match item {
-            Item::Anime(id) => commands::open(id, cx),
+            Item::Anime(id) => commands::open(id, false, cx),
             Item::Command(command) => (command.run)(window, cx),
             Item::Edit(edit, ids) => commands::apply(&edit, ids, cx),
         });

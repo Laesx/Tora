@@ -12,7 +12,7 @@ use crate::model::columns::Column;
 use crate::model::dates::DateStyle;
 use crate::model::episodes::{bar_tooltip, total_label, unwatched_on_disk, EpisodeBar, StripKind};
 use crate::model::format::{countdown, minutes, plural, relative};
-use crate::model::rows::Layout;
+use crate::model::rows::{Layout, Mode};
 use crate::model::scores::ScoreFormat;
 use crate::model::seasons::season_text;
 use crate::model::sort::time_left_minutes;
@@ -78,8 +78,17 @@ pub fn cover_box(a: &AnimeEntry, cover: Cover, corners: Corners<Pixels>, zoom: f
         }))
 }
 
+/// Where the cover is in a card, and how wide.
+pub fn cover_place(l: &Layout) -> (f32, f32, f32) {
+    match l.mode {
+        Mode::Grid => (1., 1., l.card_w - 2.),
+        Mode::Compact => (15., 15., 80.),
+        Mode::Table => (12., 7., 29.),
+    }
+}
+
 /// Green while it airs, red before it does.
-fn airing_dot(a: &AnimeEntry, size: f32, style: &Style) -> Option<Stateful<Div>> {
+pub fn airing_dot(a: &AnimeEntry, size: f32, style: &Style) -> Option<Stateful<Div>> {
     let (color, label) = match a.airing_status.as_str() {
         "RELEASING" => (EMERALD_400, match (a.next_airing_episode, a.next_airing_at) {
             (Some(ep), Some(at)) if at > style.now => format!("Airing · Ep {ep} in {}", countdown(at, style.now)),
@@ -126,7 +135,7 @@ fn rewatch_label(a: &AnimeEntry) -> Option<String> {
 
 /// The bar in a box `width` wide. Its strips are placed in whole runs: a box per episode would leave
 /// hairlines between them, as each rounds to pixels on its own.
-fn progress_bar(f: &Face, width: f32, height: f32, radius: f32) -> Stateful<Div> {
+pub fn progress_bar(f: &Face, width: f32, height: f32, radius: f32) -> Stateful<Div> {
     let bar = EpisodeBar::new(f.a, f.style.now);
     let tooltip: SharedString = bar_tooltip(f.a, f.style.now, &f.style.dates).into();
     let r = px(radius);

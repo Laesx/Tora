@@ -7,7 +7,7 @@ use gpui::{div, prelude::*, px, uniform_list, Context, Div, FontWeight, Hsla, Sh
 use gpui_component::tooltip::Tooltip;
 use tora_core::db::{AnimeEntry, LocalEpisodeFile};
 
-use super::{section, Drawer};
+use super::{section, Panels};
 use crate::model::details::episode_pages;
 use crate::model::format::{bytes, plural};
 use crate::model::releases::{effective_release, episode_files, episode_of, extra_kind, Release, EXTRA_KINDS};
@@ -129,7 +129,7 @@ fn file_list(id: &'static str, rows: Vec<Row>) -> Div {
     )
 }
 
-impl Drawer {
+impl Panels {
     fn release_chips(&self, id: i64, pinned: Option<&str>, cx: &mut Context<Self>) -> Div {
         let playing = effective_release(&self.releases, pinned);
         let all = chip("all-releases", "All", self.release.is_none()).on_click(cx.listener(|this, _, _, cx| {
@@ -177,7 +177,8 @@ impl Drawer {
         div().flex().flex_wrap().gap(px(6.)).child(all).children(chips)
     }
 
-    pub(super) fn episodes(&self, a: &AnimeEntry, cx: &mut Context<Self>) -> Div {
+    /// The episodes, `across` in a row, and their files.
+    pub fn episodes(&self, a: &AnimeEntry, across: u16, titled: bool, cx: &mut Context<Self>) -> Div {
         let total = a.episodes;
         let pinned = store::list(cx).pins.get(&a.id).cloned();
         let offline: HashSet<i64> = session(cx).offline.keys().copied().collect();
@@ -310,7 +311,7 @@ impl Drawer {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(section("Episodes"))
+                    .when(titled, |el| el.child(section("Episodes")))
                     .child(div().text_size(px(11.)).text_color(c(TEXT_MUTED)).child(summary)),
             )
             .when(many, |el| el.child(self.release_chips(a.id, pinned.as_deref(), cx)))
@@ -324,7 +325,7 @@ impl Drawer {
                     ))
                 })))
             })
-            .child(div().grid().grid_cols(10).gap(px(5.)).children(cells))
+            .child(div().grid().grid_cols(across).gap(px(5.)).children(cells))
             .when(!file_rows.is_empty(), |el| {
                 let label = plural(file_rows.len(), "file");
                 el.child(fold("files", self.files_open, label).on_click(cx.listener(|this, _, _, cx| {

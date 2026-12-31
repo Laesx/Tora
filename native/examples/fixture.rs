@@ -6,12 +6,18 @@
 //! (anime-relations has rules for small real ids).
 //! `--accounts` adds two made-up signed-in accounts: only run such a folder with the network blocked, or their
 //! sign-in fails at once.
+//! The first anime has a real one (AniList 16498) among its related anime: its page and saga are then read from
+//! AniList, without an account. The first 60 have characters, staff and recommendations; the last 300 days a
+//! made-up watch history.
 //! Covers point at a few AniList CDN pictures, repeated.
 
 use std::collections::HashMap;
 
 use tora_core::db::{AnimeEntry, Database, ListOwner, TrackerAccount};
-use tora_core::trackers::{MediaMetadata, MediaRelation, RemoteListMembership, SeasonalAnime};
+use tora_core::trackers::{
+    CharacterRole, MediaDetails, MediaMetadata, MediaRanking, MediaRecommendation, MediaRelation, MediaTag,
+    RemoteListMembership, SeasonalAnime, StaffRole, StudioRef, VoiceActor,
+};
 
 const COVERS: &[&str] = &[
     "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1-CXtrrkMpJ8Zq.png",
@@ -28,6 +34,7 @@ const TITLES: &[(&str, &str)] = &[
     ("A very long romaji title that has to be truncated somewhere in the card footer", "とても長いタイトル"),
 ];
 const GENRES: &[&str] = &["Drama", "Slice of Life", "Action", "Comedy", "Romance", "Fantasy", "Sci-Fi", "Mystery"];
+const TAGS: &[&str] = &["Iyashikei", "Ensemble Cast", "Travel", "Tragic Ending", "School", "Female Protagonist", "Seinen", "Magic"];
 const LISTS: &[&str] = &["Rewatch someday", "With friends", "Favorites"];
 const STATUSES: &[&str] = &["CURRENT", "CURRENT", "PLANNING", "COMPLETED", "COMPLETED", "PAUSED", "DROPPED", "REPEATING"];
 
@@ -128,16 +135,102 @@ fn main() {
             entry: e.clone(),
             popularity: Some(1000),
             metadata: MediaMetadata {
-                relations: Some(vec![
-                    relation(entries[(i + 6) % entries.len()].id, "SEQUEL", "The one after", 2011),
-                    relation(8_000_000 + i as i64, "SIDE_STORY", "A story on the side", 2012),
-                    relation(7_000_000 + i as i64, "SOURCE", "The manga", 2005),
-                ]),
-                ..Default::default()
+                relations: Some({
+                    let mut all = vec![
+                        relation(entries[(i + 6) % entries.len()].id, "SEQUEL", "The one after", 2011),
+                        relation(8_000_000 + i as i64, "SIDE_STORY", "A story on the side", 2012),
+                        relation(7_000_000 + i as i64, "SOURCE", "The manga", 2005),
+                    ];
+                    if i == 0 {
+                        all.push(relation(16_498, "PREQUEL", "Shingeki no Kyojin", 2013));
+                        all.extend((1..5).map(|n| relation(8_100_000 + n, "SPIN_OFF", &format!("Spin-off number {n}"), 2013 + n as u32)));
+                    }
+                    all
+                }),
+                mean_score: Some(78),
+                favourites: Some(12_345),
+                prequels: Some(Vec::new()),
+                studios: vec![
+                    StudioRef { id: 11, name: "Madhouse".into(), is_main: true, is_animation_studio: true },
+                    StudioRef { id: 12, name: "Aniplex".into(), is_main: false, is_animation_studio: false },
+                    StudioRef { id: 13, name: "TOHO animation".into(), is_main: false, is_animation_studio: false },
+                ],
+                tags: TAGS
+                    .iter()
+                    .enumerate()
+                    .map(|(n, tag)| MediaTag { name: tag.to_string(), rank: Some(95 - n as u32 * 6), is_spoiler: n == 3 })
+                    .collect(),
+                rankings: vec![
+                    MediaRanking { rank: 3, kind: "RATED".into(), all_time: false, season: Some("FALL".into()), year: Some(2023), context: "highest rated".into() },
+                    MediaRanking { rank: 41, kind: "POPULAR".into(), all_time: true, season: None, year: None, context: "most popular all time".into() },
+                ],
             },
         })
         .collect();
     db.put_media_metadata_many(now, &known).expect("write the related anime");
+    let actor = |n: i64, language: &str| VoiceActor {
+        id: 500 + n,
+        name: format!("{language} Voice {n}"),
+        name_native: Some("声 優".into()),
+        image: Some(COVERS[n as usize % 4].into()),
+        language: language.into(),
+    };
+    for (i, item) in known.iter().enumerate() {
+        let details = MediaDetails {
+            characters: (0..25)
+                .map(|n| CharacterRole {
+                    id: 100 + n,
+                    name: if n == 1 { "A character with a name long enough for two lines".into() } else { format!("Character {n}") },
+                    name_native: None,
+                    image: Some(COVERS[(i + n as usize) % 4].into()),
+                    role: if n < 3 { "MAIN" } else { "SUPPORTING" }.into(),
+                    voice_actors: if n % 7 == 6 { vec![] } else { vec![actor(n, "Japanese"), actor(n + 50, "English")] },
+                })
+                .collect(),
+            characters_page: 1,
+            characters_has_more: false,
+            staff: (0..14)
+                .map(|n| StaffRole {
+                    id: 300 + n,
+                    name: format!("Staff Member {n}"),
+                    name_native: None,
+                    image: Some(COVERS[n as usize % 4].into()),
+                    role: ["Director", "Series Composition", "Music", "Theme Song Performance (OP1)"][n as usize % 4].into(),
+                })
+                .collect(),
+            staff_has_more: true,
+            recommendations: (0..6)
+                .map(|n| MediaRecommendation {
+                    rating: 60 - n * 9,
+                    media: relation(entries[(i + 11 * n as usize + 1) % entries.len()].id, "RECOMMENDATION", "Another one", 2015),
+                })
+                .collect(),
+            recommendations_fetched: true,
+        };
+        db.put_media_details(item.entry.id, now, &details).expect("write the details");
+    }
+    // Watched over the last 300 days, more in some weeks than in others
+    let mut rows = Vec::new();
+    for (i, e) in entries.iter().take(120).enumerate() {
+        let start = now - 86_400 * (300 - (i as i64 * 37) % 290);
+        for episode in 1..=e.user_progress.min(24) {
+            let at = start + (episode as i64 - 1) * 86_400 * (1 + i as i64 % 4) + (i as i64 * 977) % 20_000;
+            rows.push((e, episode, at));
+        }
+        if i == 3 {
+            rows.extend((1..=e.user_progress.min(5)).map(|episode| (e, episode, now - 86_400 * (6 - episode as i64))));
+        }
+    }
+    rows.retain(|(_, _, at)| *at < now);
+    let account = rusqlite::Connection::open(dir.join("accounts/local.db")).expect("open the account's database");
+    for (n, (e, episode, at)) in rows.iter().enumerate() {
+        let player = ["mpv", "Manual", "IINA", "VLC"][n % 4];
+        let id = db
+            .record_watch_history(Some(e.id), &e.title_romaji, *episode, player, "", true)
+            .expect("write the history");
+        account.execute("UPDATE watch_history SET timestamp_unix = ?1 WHERE id = ?2", (at, id)).expect("date the history");
+    }
+    drop(account);
     let names: Vec<String> = LISTS.iter().map(|n| n.to_string()).collect();
     let on_lists: HashMap<i64, RemoteListMembership> = entries
         .iter()

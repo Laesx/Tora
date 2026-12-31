@@ -12,7 +12,7 @@ use crate::features::settings::{Section, OPTIONS};
 use crate::features::watchlist::list_view::set_mode;
 use crate::model::edits::Edit;
 use crate::model::fuzzy::Record;
-use crate::model::navigation::{Direction, Tab};
+use crate::model::navigation::{Direction, Sheet, Tab};
 use crate::model::rows::Mode;
 use crate::model::status::Status;
 use crate::model::watchlist::{Scope, View};
@@ -66,23 +66,19 @@ impl Command {
     }
 }
 
-/// Shows an anime in the list with its details open.
-pub fn open(id: i64, cx: &mut App) {
+/// Shows an anime in the list and opens it: `details` in the panel, else the chosen way.
+pub fn open(id: i64, details: bool, cx: &mut App) {
     if !store::nav(cx).on_list() {
         nav::open_tab(Tab::Watchlist, cx);
     } else if !store::list(cx).shown().any(|a| a.id == id) {
         nav::remember(cx);
     }
     list::reveal(id, cx);
-    nav::open_drawer(id, cx);
+    if details { nav::open_drawer(id, cx) } else { nav::open_anime(id, false, cx) }
 }
 
 fn show_view(view: View, cx: &mut App) {
-    let on_list = store::nav(cx).on_list();
-    nav::open_tab(Tab::Watchlist, cx);
-    if on_list {
-        nav::remember(cx);
-    }
+    nav::to_list(cx);
     list::show(cx, |v| *v = view.clone());
 }
 
@@ -129,7 +125,7 @@ pub fn all(cx: &App) -> Vec<Command> {
         Command::new("random", "shuffle", "Random Anime", |_, cx| {
             let ids = store::list(cx).shown_ids();
             if !ids.is_empty() {
-                open(ids[crate::model::dates::random(ids.len())], cx);
+                open(ids[crate::model::dates::random(ids.len())], false, cx);
             }
         })
         .words(&["shuffle", "pick"]),
@@ -244,7 +240,9 @@ pub fn for_anime(id: i64, cx: &App) -> Vec<Command> {
         let play = act("skip-forward", "Play Last Episode", Box::new(move |_, cx| actions::play_episode(id, last, cx)));
         all.push(play.hint(Some(format!("Ep {last}"))));
     }
-    all.push(act("panel-right-open", "Details and Editing", Box::new(move |_, cx| open(id, cx))).color(c(ACCENT)));
+    all.push(act("maximize-2", "Open Page", Box::new(move |_, cx| nav::open_sheet(Sheet::Anime(id), cx))).color(c(ACCENT)));
+    all.push(act("panel-right-open", "Details and Editing", Box::new(move |_, cx| open(id, true, cx))).color(c(ACCENT)));
+    all.push(act("network", "View Saga", Box::new(move |_, cx| nav::open_sheet(Sheet::Saga(id), cx))).color(c(ACCENT)));
     if a.episodes.is_none_or(|total| a.user_progress < total) {
         let step = act("plus", "Watched One More", Box::new(move |_, cx| list::step(id, 1, cx)));
         all.push(Command { stay: true, ..step.hint(progress.clone()).color(c(EMERALD_400)) });

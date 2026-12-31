@@ -9,6 +9,7 @@ use tora_core::db::BatchAnimeUpdatePatch;
 use crate::app::keymap;
 use crate::model::dates::today_iso;
 use crate::model::format::plural;
+use crate::model::navigation::Sheet;
 use crate::model::status::Status;
 use crate::store::{actions, list, nav, session};
 use crate::ui::dialogs::{ask, prompt, Prompt};
@@ -89,6 +90,8 @@ fn single(id: i64, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupM
     let on_disk = a.available_episodes.contains(&next);
     let last = a.available_episodes.iter().max().copied();
     let tracker = session(cx).tracker_name();
+    let quick = session(cx).settings.open_anime_with == "quick_edit";
+    let details_key = if quick { "open" } else { "open_other" };
     let finished = a.episodes.is_some_and(|total| a.user_progress >= total);
     let mut menu = menu
         .label(actions::title(id, cx))
@@ -123,9 +126,11 @@ fn single(id: i64, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupM
     }
     menu = edits(vec![id], menu.separator(), window, cx);
     menu.separator()
-        .item(item_with("panel-right-open", "Details and Editing", hint("open", cx), move |_, cx| {
+        .item(item("maximize-2", "Open Page", move |_, cx| nav::open_sheet(Sheet::Anime(id), cx)))
+        .item(item_with("panel-right-open", "Details and Editing", hint(details_key, cx), move |_, cx| {
             nav::open_drawer(id, cx)
         }))
+        .item(item("network", "View Saga", move |_, cx| nav::open_sheet(Sheet::Saga(id), cx)))
         .item(
             item("folder-open", actions::OPEN_FOLDER, move |_, cx| actions::open_folder(id, cx))
                 .disabled(a.local_episode_count == 0 && a.custom_folder.is_none()),

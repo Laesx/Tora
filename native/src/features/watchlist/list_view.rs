@@ -170,15 +170,42 @@ impl ListView {
     fn click(&mut self, id: i64, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         let m = event.modifiers();
-        if event.click_count() >= 2 && !m.modified() {
-            return nav::open_drawer(id, cx);
+        let toggle = m.secondary(cx);
+        if event.click_count() >= 2 && !m.shift {
+            if toggle {
+                list::select(cx, |s| s.only(id));
+            }
+            return self.open(id, toggle, cx);
         }
         let items = store::list(cx).shown_ids();
-        let toggle = m.secondary(cx);
         list::select(cx, |s| s.click(&items, id, toggle, m.shift));
         // While the details are open they show what is clicked
         if store::nav(cx).drawer.is_some() && !m.modified() {
             nav::open_drawer(id, cx);
+        }
+    }
+
+    /// Opens an anime the chosen way or the `other`; into its page, the cover glides from its card.
+    fn open(&mut self, id: i64, other: bool, cx: &mut Context<Self>) {
+        let place = self.cards.get(&id).zip(self.layout).filter(|(card, _)| !card.leaving).map(|(card, layout)| {
+            let (dx, dy, w) = cards::cover_place(&layout);
+            let origin = self.scroll.bounds().origin + self.scroll.offset();
+            let at = origin + point(px(card.x.get() + dx), px(card.y.get() + dy));
+            gpui::Bounds::new(at, gpui::size(px(w), px(layout.cover_h)))
+        });
+        let url = store::list(cx).get(id).map(|a| optimized_cover_url(&a.cover_image, mode(cx) == Mode::Grid));
+        match place.zip(url) {
+            Some((from, url)) => {
+                let image = self.covers.read(cx).ready(&url);
+                nav::open_anime_from(nav::Glide { id, from, image }, other, cx)
+            }
+            None => nav::open_anime(id, other, cx),
+        }
+    }
+
+    pub fn open_selected(&mut self, other: bool, cx: &mut Context<Self>) {
+        if let Some(id) = store::list(cx).selection.cursor() {
+            self.open(id, other, cx);
         }
     }
 

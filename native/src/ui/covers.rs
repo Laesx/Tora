@@ -192,6 +192,12 @@ impl CoverCache {
         Cover { image, alpha }
     }
 
+    /// The cover at `url` if it is decoded already.
+    pub fn ready(&self, url: &str) -> Option<Arc<RenderImage>> {
+        let resource = Resource::Uri(SharedString::from(url.to_string()).into());
+        self.items.get(&hash(&resource))?.get()?.ok()
+    }
+
     /// Room for at least `n` pictures: fewer than are on screen would load in circles.
     pub fn reserve(&mut self, n: usize) {
         self.max_items = self.max_items.max(n);

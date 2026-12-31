@@ -19,6 +19,7 @@ use crate::features::anime_menu;
 use crate::features::palette::{self, Palette};
 use crate::features::settings::Settings;
 use crate::features::detail::{self, Drawer};
+use crate::features::sheet::SheetHost;
 use crate::features::watchlist::list_view::{set_mode, ListView};
 use crate::features::watchlist::toolbar::{self, Toolbar};
 use crate::model::navigation::{Direction, Tab};
@@ -41,6 +42,7 @@ pub struct Shell {
     covers: Entity<CoverCache>,
     list: Entity<ListView>,
     toolbar: Entity<Toolbar>,
+    sheet: Entity<SheetHost>,
     drawer: Entity<Drawer>,
     settings: Entity<Settings>,
     palette: Entity<Palette>,
@@ -112,6 +114,7 @@ impl Shell {
             covers: cx.new(|cx| CoverCache::new(96, cx)),
             list: cx.new(ListView::new),
             toolbar: cx.new(|cx| Toolbar::new(window, cx)),
+            sheet: cx.new(|cx| SheetHost::new(window, cx)),
             drawer: cx.new(|cx| Drawer::new(window, cx)),
             settings: cx.new(|cx| Settings::new(window, cx)),
             palette: cx.new(|cx| Palette::new(window, cx)),
@@ -143,7 +146,11 @@ impl Shell {
 
     fn title_bar(&self, cx: &App) -> impl IntoElement {
         let nav = store::nav(cx);
-        let title = if nav.settings { "Settings" } else { nav.tab.label() };
+        let title = match nav.sheet {
+            _ if nav.settings => "Settings".to_string(),
+            Some(sheet) => format!("{} › {}", nav.tab.label(), actions::title(sheet.anime(), cx)),
+            None => nav.tab.label().to_string(),
+        };
         let arrow = |name: &'static str, dir, label: &'static str, id: &'static str| {
             let on = nav.can(dir) || nav.settings;
             div()
@@ -215,8 +222,12 @@ impl Shell {
         }
     }
 
-    /// The anime the shortcuts act on: the selection, else the one in the details.
+    /// The anime the shortcuts act on: the one whose page is open, the selection, else the one in the details.
     fn targets(&self, cx: &App) -> Vec<i64> {
+        if let Some(sheet) = store::nav(cx).sheet {
+            let id = store::nav(cx).drawer.unwrap_or(sheet.anime());
+            return store::list(cx).get(id).map(|a| a.id).into_iter().collect();
+        }
         let ids = store::list(cx).selection.ids().to_vec();
         if ids.is_empty() { store::nav(cx).drawer.into_iter().collect() } else { ids }
     }
@@ -264,7 +275,8 @@ impl Shell {
             return self.list.update(cx, |_, cx| cx.notify());
         }
         let behind = store::nav(cx).palette || store::nav(cx).settings;
-        if !behind && self.drawer.update(cx, |d, cx| d.close_calendar(cx)) {
+        let panels = [self.drawer.read(cx).panels.clone(), self.sheet.read(cx).page().read(cx).panels().clone()];
+        if !behind && panels.iter().any(|p| p.update(cx, |p, cx| p.close_calendar(cx))) {
             return self.focus_page(window, cx);
         }
         let nav = store::nav(cx);
@@ -276,11 +288,14 @@ impl Shell {
             if !self.settings.update(cx, |s, cx| s.back(window, cx)) {
                 nav::close_settings(cx);
             }
-        } else if self.drawer.read(cx).typing(window, cx) {
+        } else if panels.iter().any(|p| p.read(cx).typing(window, cx)) {
             // Out of the field first; leaving it saves it
             self.focus_page(window, cx);
         } else if nav.drawer.is_some() {
             nav::close_drawer(cx);
+            self.focus_page(window, cx);
+        } else if nav.sheet.is_some() {
+            nav::close_sheet(cx);
             self.focus_page(window, cx);
         } else if !store::list(cx).selection.is_empty() {
             list::select(cx, |s| s.clear());
@@ -292,7 +307,12 @@ impl Shell {
     }
 
     fn focus_page(&self, window: &mut Window, cx: &mut App) {
-        let page = if store::nav(cx).on_list() { self.list.focus_handle(cx) } else { self.focus.clone() };
+        let nav = store::nav(cx);
+        let page = match nav.sheet {
+            Some(_) if !nav.settings => self.sheet.focus_handle(cx),
+            _ if nav.on_list() => self.list.focus_handle(cx),
+            _ => self.focus.clone(),
+        };
         window.focus(&page, cx);
     }
 
@@ -341,11 +361,8 @@ impl Shell {
                     list::select(cx, |s| s.all(&ids));
                 }
             })
-            .on_action(|_: &OpenSelected, _, cx| {
-                if let Some(id) = store::list(cx).selection.cursor() {
-                    nav::open_drawer(id, cx);
-                }
-            })
+            .on_action(cx.listener(|this, _: &OpenSelected, _, cx| this.list.update(cx, |list, cx| list.open_selected(false, cx))))
+            .on_action(cx.listener(|this, _: &OpenOther, _, cx| this.list.update(cx, |list, cx| list.open_selected(true, cx))))
             .on_action(|_: &ToggleDock, _, cx| prefs::edit(cx, |p| p.drawer_docked = !p.drawer_docked))
             .on_action(cx.listener(|this, _: &PlayNext, _, cx| {
                 if let Some(id) = this.targets(cx).first() {
@@ -376,7 +393,7 @@ pub fn page_width(window: &Window, cx: &App) -> f32 {
 /// What the docked details take of it.
 fn docked_width(window: &Window, cx: &App) -> f32 {
     let nav = store::nav(cx);
-    if nav.drawer.is_some() && nav.tab == Tab::Watchlist && detail::docked(window, cx) { detail::WIDTH } else { 0. }
+    if nav.drawer.is_some() && detail::docked(window, cx) { detail::WIDTH } else { 0. }
 }
 
 /// What lies over the whole window.
@@ -450,6 +467,7 @@ impl Render for Shell {
                             .overflow_hidden()
                             .pr(px(docked_width(window, cx)))
                             .child(self.page(window, cx))
+                            .child(self.sheet.clone().cached(StyleRefinement::default().absolute().inset_0()))
                             .child(self.drawer.clone().cached(sheet(detail::WIDTH))),
                     ),
             )

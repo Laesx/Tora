@@ -3,15 +3,17 @@
 use gpui::App;
 
 use super::{list_entity, nav_entity, prefs};
-use crate::model::navigation::{Direction, History, Location, Tab};
+use crate::model::navigation::{Direction, History, Location, Sheet, Tab};
 
 #[derive(Default)]
 pub struct Nav {
     pub tab: Tab,
     /// The anime in the drawer
     pub drawer: Option<i64>,
-    /// Opening the drawer added a page: closing it takes that back
-    drawer_pushed: bool,
+    /// The page over the tab
+    pub sheet: Option<Sheet>,
+    /// Where the cover of the anime being opened is on screen: it glides into its page, which takes this
+    pub glide: Option<Glide>,
     pub settings: bool,
     /// The section Settings opens on
     pub settings_section: usize,
@@ -25,6 +27,14 @@ pub struct Nav {
     /// A modifier held alone for a moment: its shortcuts are shown on what they open
     pub held: Option<Held>,
     pub palette: bool,
+}
+
+/// A cover on its way from a list into the anime's page.
+#[derive(Clone)]
+pub struct Glide {
+    pub id: i64,
+    pub from: gpui::Bounds<gpui::Pixels>,
+    pub image: Option<std::sync::Arc<gpui::RenderImage>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,13 +51,19 @@ impl Nav {
 
     /// Whether the list's own keys (arrows, typing) apply.
     pub fn on_list(&self) -> bool {
-        self.tab == Tab::Watchlist && !self.settings
+        self.tab == Tab::Watchlist && !self.settings && self.sheet.is_none()
     }
 }
 
 fn here(cx: &App) -> Location {
     let nav = super::nav(cx);
-    Location { tab: nav.tab, list: super::list(cx).view.clone(), drawer: nav.drawer, scroll: nav.scroll }
+    Location {
+        tab: nav.tab,
+        list: super::list(cx).view.clone(),
+        sheet: nav.sheet,
+        drawer: nav.drawer,
+        scroll: nav.scroll,
+    }
 }
 
 fn edit(cx: &mut App, change: impl FnOnce(&mut Nav)) {
@@ -62,25 +78,76 @@ fn edit(cx: &mut App, change: impl FnOnce(&mut Nav)) {
 /// Call before leaving a page for another one.
 pub fn remember(cx: &mut App) {
     let leaving = here(cx);
-    edit(cx, |nav| {
-        nav.history.push(leaving);
-        nav.drawer_pushed = false;
-    });
+    edit(cx, |nav| nav.history.push(leaving));
+}
+
+/// Something was closed: Back doesn't lead to the page it uncovers.
+fn uncovered(cx: &mut App) {
+    let current = here(cx);
+    edit(cx, |nav| nav.history.drop_same(&current));
 }
 
 pub fn open_tab(tab: Tab, cx: &mut App) {
     let nav = super::nav(cx);
-    if nav.tab == tab && !nav.settings {
+    if nav.tab == tab && !nav.settings && nav.sheet.is_none() {
         return;
     }
-    if nav.tab != tab {
+    if nav.tab != tab || nav.sheet.is_some() {
         remember(cx);
     }
     edit(cx, |nav| {
         nav.tab = tab;
         nav.settings = false;
+        nav.sheet = None;
         nav.drawer = None;
     });
+}
+
+/// The list, for another view of it: call before changing what it shows.
+pub fn to_list(cx: &mut App) {
+    if super::nav(cx).on_list() { remember(cx) } else { open_tab(Tab::Watchlist, cx) }
+}
+
+/// Opens an anime the way the user chose (its page, or the details), `other`: the other way.
+pub fn open_anime(id: i64, other: bool, cx: &mut App) {
+    let quick = super::session(cx).settings.open_anime_with == "quick_edit";
+    // The details edit a list entry: there is only the page for anime that aren't on the list
+    if quick != other && super::list(cx).get(id).is_some() {
+        open_drawer(id, cx)
+    } else {
+        open_sheet(Sheet::Anime(id), cx)
+    }
+}
+
+/// Like [`open_anime`]; its page takes the cover from where it is in the list.
+pub fn open_anime_from(glide: Glide, other: bool, cx: &mut App) {
+    let id = glide.id;
+    nav_entity(cx).update(cx, |nav, _| nav.glide = Some(glide));
+    open_anime(id, other, cx);
+}
+
+pub fn open_sheet(sheet: Sheet, cx: &mut App) {
+    let nav = super::nav(cx);
+    if nav.sheet == Some(sheet) && nav.drawer.is_none() && !nav.settings {
+        return;
+    }
+    remember(cx);
+    edit(cx, |nav| {
+        nav.sheet = Some(sheet);
+        nav.drawer = None;
+        nav.settings = false;
+    });
+}
+
+pub fn close_sheet(cx: &mut App) {
+    if super::nav(cx).sheet.is_none() {
+        return;
+    }
+    edit(cx, |nav| {
+        nav.sheet = None;
+        nav.drawer = None;
+    });
+    uncovered(cx);
 }
 
 pub fn open_drawer(id: i64, cx: &mut App) {
@@ -89,26 +156,18 @@ pub fn open_drawer(id: i64, cx: &mut App) {
         return;
     }
     // Following the arrow keys, or another card while it is open: still one page to go back from
-    let pushed = nav.drawer.is_some() && nav.drawer_pushed;
-    if !pushed {
+    if nav.drawer.is_none() {
         remember(cx);
     }
-    edit(cx, |nav| {
-        nav.drawer = Some(id);
-        nav.drawer_pushed = true;
-    });
+    edit(cx, |nav| nav.drawer = Some(id));
 }
 
 pub fn close_drawer(cx: &mut App) {
     if super::nav(cx).drawer.is_none() {
         return;
     }
-    edit(cx, |nav| {
-        nav.drawer = None;
-        if std::mem::take(&mut nav.drawer_pushed) {
-            nav.history.drop_top();
-        }
-    });
+    edit(cx, |nav| nav.drawer = None);
+    uncovered(cx);
 }
 
 pub fn open_settings(section: usize, cx: &mut App) {
@@ -141,13 +200,13 @@ pub fn go(dir: Direction, cx: &mut App) {
 
 /// Goes to `location` as it was.
 pub fn show(location: Location, cx: &mut App) {
-    let Location { tab, list, drawer, scroll } = location;
+    let Location { tab, list, sheet, drawer, scroll } = location;
     let drawer = drawer.filter(|id| super::list(cx).get(*id).is_some());
     list_entity(cx).update(cx, |l, cx| l.set_view(list, cx));
     edit(cx, |nav| {
         nav.tab = tab;
+        nav.sheet = sheet;
         nav.drawer = drawer;
-        nav.drawer_pushed = false;
         nav.settings = false;
         nav.scroll_to = Some(scroll);
     });
@@ -157,6 +216,7 @@ pub fn show(location: Location, cx: &mut App) {
 pub fn reset(cx: &mut App) {
     edit(cx, |nav| {
         nav.history.clear();
+        nav.sheet = None;
         nav.drawer = None;
         nav.scroll_to = Some(0.);
     });

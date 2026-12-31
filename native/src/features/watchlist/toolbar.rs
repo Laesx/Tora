@@ -381,7 +381,7 @@ impl Toolbar {
             if !ids.is_empty() {
                 let id = ids[crate::model::dates::random(ids.len())];
                 list::reveal(id, cx);
-                nav::open_drawer(id, cx);
+                nav::open_anime(id, false, cx);
             }
         })
     }

@@ -58,6 +58,12 @@ pub struct Data {
     pub recent: Vec<i64>,
     /// Commands run from it, newest first
     pub recent_commands: Vec<String>,
+    /// Sections of the anime page the user opened or closed
+    pub sections: BTreeMap<String, bool>,
+    /// The voice actors shown on it
+    pub voice_language: String,
+    /// People who come first under Following
+    pub pinned_users: Vec<i64>,
 }
 
 impl Default for Data {
@@ -76,6 +82,9 @@ impl Default for Data {
             keys: BTreeMap::new(),
             recent: Vec::new(),
             recent_commands: Vec::new(),
+            sections: BTreeMap::new(),
+            voice_language: "Japanese".into(),
+            pinned_users: Vec::new(),
         }
     }
 }

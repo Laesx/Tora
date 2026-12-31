@@ -4,7 +4,7 @@
 mod edit;
 mod episodes;
 mod hero;
-mod related;
+pub mod related;
 
 use gpui::{
     div, prelude::*, px, App, BoxShadow, Context, Div, Entity, FocusHandle, FontWeight, ScrollHandle, SharedString,
@@ -16,6 +16,7 @@ use tora_core::db::{AnimeEntry, LocalEpisodeFile};
 use tora_core::trackers::MediaRelation;
 
 use crate::model::details::{split_relations, Field, Forms};
+use crate::model::navigation::Tab;
 use crate::model::releases::{group_releases, Release};
 use crate::store::{self, actions, nav, session, Store};
 use crate::ui::covers::CoverCache;
@@ -38,16 +39,14 @@ struct Line {
     error: Option<String>,
 }
 
-pub struct Drawer {
-    /// The anime shown; stays while the panel slides out
+/// The parts of the details that keep something of their own: the fields being edited, the files, related
+/// anime. The panel has one, and so does the anime page; whoever draws them observes them.
+pub struct Panels {
     id: Option<i64>,
-    open: bool,
-    slide: Spring,
+    /// Related anime are read by the panel itself (the page has them from its own request)
+    reads_relations: bool,
     watched: Spring,
     clock: Clock,
-    focus: FocusHandle,
-    scroll: ScrollHandle,
-    covers: Entity<CoverCache>,
 
     lines: Vec<Line>,
     notes: Entity<TextareaState>,
@@ -70,9 +69,20 @@ pub struct Drawer {
     _subscriptions: Vec<Subscription>,
 }
 
-/// Whether the details take their own room beside the list.
+pub struct Drawer {
+    open: bool,
+    slide: Spring,
+    clock: Clock,
+    focus: FocusHandle,
+    scroll: ScrollHandle,
+    covers: Entity<CoverCache>,
+    pub panels: Entity<Panels>,
+}
+
+/// Whether the details take their own room beside the list. Over another page they always float.
 pub fn docked(window: &Window, cx: &App) -> bool {
-    store::prefs(cx).drawer_docked && f32::from(window.viewport_size().width) >= DOCK_FROM
+    let nav = store::nav(cx);
+    store::prefs(cx).drawer_docked && nav.tab == Tab::Watchlist && nav.sheet.is_none() && f32::from(window.viewport_size().width) >= DOCK_FROM
 }
 
 pub(super) fn section(name: &'static str) -> Div {
@@ -103,24 +113,18 @@ pub(super) fn button(id: impl Into<gpui::ElementId>, name: &'static str, label: 
         .child(label)
 }
 
-impl Drawer {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        store::follow(&[Store::List, Store::Session, Store::Nav, Store::Prefs], cx);
+impl Panels {
+    pub fn new(reads_relations: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (lines, notes, mut subscriptions) = edit::fields(window, cx);
-        subscriptions.push(cx.observe_in(&store::nav_entity(cx), window, |this, _, window, cx| this.follow(window, cx)));
         subscriptions.push(cx.observe_in(&store::list_entity(cx), window, |this, _, window, cx| {
             this.fill(window, cx);
             this.read_files(cx);
         }));
-        let mut this = Self {
+        Self {
             id: None,
-            open: false,
-            slide: Spring::at(0.),
+            reads_relations,
             watched: Spring::at(0.),
             clock: Clock::default(),
-            focus: cx.focus_handle(),
-            scroll: ScrollHandle::new(),
-            covers: cx.new(|cx| CoverCache::new(24, cx)),
             lines,
             notes,
             notes_loaded: String::new(),
@@ -136,9 +140,7 @@ impl Drawer {
             synopsis_open: false,
             calendar: None,
             _subscriptions: subscriptions,
-        };
-        this.follow(window, cx);
-        this
+        }
     }
 
     fn entry<'a>(&self, cx: &'a App) -> Option<&'a AnimeEntry> {
@@ -150,40 +152,37 @@ impl Drawer {
         Forms { scores: s.score_format, dates: s.dates() }
     }
 
-    /// The page says which anime is open.
-    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let wanted = store::nav(cx).drawer;
-        if self.open && wanted == self.id || !self.open && wanted.is_none() {
+    /// Belongs to another anime from now on; what was typed for the last one is saved.
+    pub fn show(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.id == Some(id) {
             return;
         }
-        // Before the fields belong to another anime
         self.save(cx);
-        store::list::save_steps(cx);
-        match wanted {
-            Some(id) => {
-                self.open = true;
-                self.slide.to(1.);
-                if self.id != Some(id) {
-                    self.id = Some(id);
-                    self.releases.clear();
-                    self.files_seen = None;
-                    (self.release, self.page) = (None, None);
-                    (self.extras, self.files_open, self.synopsis_open) = (false, false, false);
-                    self.related.clear();
-                    self.sources.clear();
-                    self.calendar = None;
-                    self.scroll.set_offset(gpui::Point::default());
-                    self.reset(window, cx);
-                    self.read_files(cx);
-                    self.read_relations(cx);
-                }
-            }
-            None => {
-                self.open = false;
-                self.slide.to(0.);
-            }
+        self.id = Some(id);
+        self.releases.clear();
+        self.files_seen = None;
+        (self.release, self.page) = (None, None);
+        (self.extras, self.files_open, self.synopsis_open) = (false, false, false);
+        self.related.clear();
+        self.sources.clear();
+        self.calendar = None;
+        self.reset(window, cx);
+        self.read_files(cx);
+        if self.reads_relations {
+            self.read_relations(cx);
         }
-        cx.notify();
+    }
+
+    /// The watched part of the bar, on its way to where it belongs.
+    fn step_bar(&mut self, a: &AnimeEntry, window: &mut Window, cx: &App) {
+        let total = a.episodes.unwrap_or(0).max(a.user_progress).max(1) as f32;
+        self.watched.to((a.user_progress as f32 / total).min(1.));
+        let dt = if cx.reduce_motion() { 10. } else { self.clock.tick() };
+        if self.watched.step(&SETTLE, dt, 0.001) {
+            window.request_animation_frame();
+        } else {
+            self.clock.stop();
+        }
     }
 
     fn read_files(&mut self, cx: &mut Context<Self>) {
@@ -267,7 +266,7 @@ impl Drawer {
                         gpui_component::tooltip::Tooltip::new("Show every anime of this genre on your list").build(window, cx)
                     })
                     .on_click(move |_, _, cx| {
-                        nav::remember(cx);
+                        nav::to_list(cx);
                         store::list::show(cx, |v| {
                             v.scope = crate::model::watchlist::Scope::All;
                             v.search.clear();
@@ -279,6 +278,45 @@ impl Drawer {
     }
 }
 
+impl Drawer {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        store::follow(&[Store::List, Store::Session, Store::Nav, Store::Prefs], cx);
+        cx.observe_in(&store::nav_entity(cx), window, |this, _, window, cx| this.follow(window, cx)).detach();
+        let panels = cx.new(|cx| Panels::new(true, window, cx));
+        cx.observe(&panels, |_, _, cx| cx.notify()).detach();
+        let mut this = Self {
+            open: false,
+            slide: Spring::at(0.),
+            clock: Clock::default(),
+            focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
+            covers: cx.new(|cx| CoverCache::new(24, cx)),
+            panels,
+        };
+        this.follow(window, cx);
+        this
+    }
+
+    /// The page says which anime is open.
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let wanted = store::nav(cx).drawer;
+        let shown = self.panels.read(cx).id;
+        if self.open && wanted == shown || !self.open && wanted.is_none() {
+            return;
+        }
+        // Before the fields belong to another anime
+        self.panels.update(cx, |p, cx| p.save(cx));
+        store::list::save_steps(cx);
+        self.open = wanted.is_some();
+        self.slide.to(if self.open { 1. } else { 0. });
+        if let Some(id) = wanted.filter(|id| Some(*id) != shown) {
+            self.scroll.set_offset(gpui::Point::default());
+            self.panels.update(cx, |p, cx| p.show(id, window, cx));
+        }
+        cx.notify();
+    }
+}
+
 impl Render for Drawer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::dev::probe::drawer_rendered();
@@ -287,22 +325,33 @@ impl Render for Drawer {
             let to = self.slide.target();
             self.slide.snap(to);
         }
-        let Some(a) = self.entry(cx).cloned().filter(|_| self.open || !self.slide.resting()) else {
+        let entry = self.panels.read(cx).entry(cx).cloned();
+        let Some(a) = entry.filter(|_| self.open || !self.slide.resting()) else {
             self.clock.stop();
             return div().into_any_element();
         };
-        let total = a.episodes.unwrap_or(0).max(a.user_progress).max(1) as f32;
-        self.watched.to((a.user_progress as f32 / total).min(1.));
         let dt = self.clock.tick();
-        let sliding = self.slide.step(&SHEET, dt, 0.0008);
         // Closed: one more frame takes the panel out
-        if self.watched.step(&SETTLE, dt, 0.001) | sliding | !self.open {
+        if self.slide.step(&SHEET, dt, 0.0008) | !self.open {
             window.request_animation_frame();
         } else {
             self.clock.stop();
         }
         let away = (1. - self.slide.get().clamp(0., 1.)) * (WIDTH + EDGE);
         let gap = |el: Div| div().px(px(18.)).child(el);
+        let top = [hero::hero(&a, docked, cx), gap(hero::actions(&a, cx))];
+        let panels = self.panels.clone();
+        let parts = panels.update(cx, |p, cx| {
+            let parts = [
+                Some(p.state(&a, false, window, cx)),
+                p.custom_lists(&a, cx),
+                Some(p.episodes(&a, 10, true, cx)),
+                p.relations(cx),
+                Some(p.synopsis(&a, cx)),
+                Some(p.more(&a, true, cx)),
+            ];
+            parts.into_iter().flatten().map(gap).collect::<Vec<_>>()
+        });
         let body = div()
             .id("details-body")
             .size_full()
@@ -314,14 +363,8 @@ impl Render for Drawer {
                     .flex_col()
                     .gap(px(20.))
                     .pb(px(28.))
-                    .child(self.hero(&a, docked, cx))
-                    .child(gap(self.actions(&a, cx)))
-                    .child(gap(self.state(&a, cx)))
-                    .children(self.custom_lists(&a, cx).map(gap))
-                    .child(gap(self.episodes(&a, cx)))
-                    .children(self.relations(cx).map(gap))
-                    .child(gap(self.synopsis(&a, cx)))
-                    .child(gap(self.more(&a, cx))),
+                    .children(top)
+                    .children(parts),
             );
         div()
             .image_cache(self.covers.clone())

@@ -2,7 +2,10 @@
 
 use std::sync::{Arc, LazyLock};
 
-use gpui::{div, img, prelude::*, px, App, Div, ElementId, Hsla, Image, ImageFormat, Pixels, SharedString, Stateful};
+use gpui::{
+    div, img, prelude::*, px, AnyView, App, Div, ElementId, Hsla, Image, ImageFormat, Pixels, SharedString, Stateful, Window,
+};
+use gpui_component::tooltip::Tooltip;
 use gpui_component::Icon;
 
 use super::theme::*;
@@ -116,4 +119,49 @@ pub fn open_link(url: &str, cx: &mut App) {
     if let Err(e) = tora_core::system::open_url(url) {
         crate::store::toast(cx, crate::store::Tone::Error, e);
     }
+}
+
+/// The tooltip of an element: `.tooltip(tip("Close"))`.
+pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text = text.into();
+    move |window, cx| Tooltip::new(text.clone()).build(window, cx)
+}
+
+/// Words that act: "Show all".
+pub fn text_button(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
+    let text = text.into();
+    div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(text.clone())
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(4.))
+        .text_size(px(11.5))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(c(ACCENT))
+        .cursor_pointer()
+        .hover(|s| s.underline())
+        .child(text)
+}
+
+/// A small button that is only an icon, with its name in a tooltip.
+pub fn icon_button(id: impl Into<ElementId>, name: &'static str, label: impl Into<SharedString>) -> Stateful<Div> {
+    let label = label.into();
+    div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(label.clone())
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(26.))
+        .rounded(px(7.))
+        .text_color(c(TEXT_MUTED))
+        .cursor_pointer()
+        .hover(|s| s.bg(c(BG_TERTIARY)).text_color(c(TEXT_PRIMARY)))
+        .tooltip(tip(label))
+        .child(icon(name).size(px(14.)))
 }

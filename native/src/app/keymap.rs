@@ -16,7 +16,7 @@ actions!(
     tora,
     [
         OpenPalette, OpenSettings, GoBack, GoForward, Rescan, SyncNow, ToggleFullscreen, ShowShortcuts, FindInList,
-        Undo, SelectAll, OpenSelected, PlayNext, NextEpisode, PreviousEpisode, DeleteSelected, ToggleDock, GridView,
+        Undo, SelectAll, OpenSelected, OpenOther, PlayNext, NextEpisode, PreviousEpisode, DeleteSelected, ToggleDock, GridView,
         CompactView, TableView, Dismiss, Quit, CloseWindow, Minimize, Hide, MoveLeft, MoveRight, MoveUp, MoveDown,
         ExtendLeft, ExtendRight, ExtendUp, ExtendDown, PaletteUp, PaletteDown, PaletteInto, PaletteOut, PaletteTab,
     ]
@@ -92,7 +92,8 @@ pub fn shortcuts() -> Vec<Shortcut> {
     add(list, "view_table", "Table", &["alt-e"], ANYWHERE, Box::new(TableView));
     add(list, "select_all", "Select everything shown", &["secondary-a"], NOT_TYPING, Box::new(SelectAll));
     let selected = "Selected anime";
-    add(selected, "open", "Open", &["enter", "space"], "List", Box::new(OpenSelected));
+    add(selected, "open", "Open", &["enter"], "List", Box::new(OpenSelected));
+    add(selected, "open_other", "Open the other way (page or details)", &["space"], "List", Box::new(OpenOther));
     add(selected, "play", "Play the next episode", &["secondary-enter"], ANYWHERE, Box::new(PlayNext));
     add(selected, "plus_one", "Watched one more episode", &["alt-up"], NOT_TYPING, Box::new(NextEpisode));
     add(selected, "minus_one", "One episode back", &["alt-down"], NOT_TYPING, Box::new(PreviousEpisode));
@@ -104,11 +105,12 @@ pub fn shortcuts() -> Vec<Shortcut> {
 }
 
 /// Keys that can't be changed, for the sheet.
-pub const FIXED: [(&str, &str); 6] = [
+pub const FIXED: [(&str, &str); 7] = [
     ("Type", "Search the list"),
     ("Arrows", "Move through the list (Shift extends the selection)"),
     ("Esc", "Close, deselect, clear the search"),
     ("Click", "Select; double-click opens"),
+    (if MAC { "⌘ double-click" } else { "Ctrl+double-click" }, "Open it the other way (page or details)"),
     ("Middle click", "Play the next episode"),
     ("Right click", "Everything you can do with the anime"),
 ];

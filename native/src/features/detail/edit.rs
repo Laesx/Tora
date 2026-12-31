@@ -9,7 +9,7 @@ use gpui_component::Sizable as _;
 use tora_core::db::AnimeEntry;
 use tora_core::sync::{ChangeSource, UserStateChange};
 
-use super::{button, section, Drawer, Line};
+use super::{button, section, Line, Panels};
 use crate::features::anime_menu::{confirm_delete, status_icon};
 use crate::model::dates::{parse_iso, today_iso};
 use crate::model::details::Field;
@@ -31,7 +31,7 @@ const LINES: [Field; 7] = [
 
 pub(super) fn fields(
     window: &mut Window,
-    cx: &mut Context<Drawer>,
+    cx: &mut Context<Panels>,
 ) -> (Vec<Line>, Entity<TextareaState>, Vec<Subscription>) {
     let mut subscriptions = Vec::new();
     let lines = LINES
@@ -52,7 +52,7 @@ pub(super) fn fields(
     (lines, notes, subscriptions)
 }
 
-impl Drawer {
+impl Panels {
     fn typed(&mut self, event: &InputEvent, cx: &mut Context<Self>) {
         match event {
             InputEvent::Blur | InputEvent::PressEnter { .. } => self.save(cx),
@@ -65,7 +65,7 @@ impl Drawer {
         }
     }
 
-    /// Whether a text field of the details has the keyboard.
+    /// Whether one of the text fields has the keyboard.
     pub fn typing(&self, window: &Window, cx: &App) -> bool {
         self.notes.focus_handle(cx).is_focused(window)
             || self.lines.iter().any(|l| l.input.focus_handle(cx).is_focused(window))
@@ -133,7 +133,7 @@ impl Drawer {
         (!fields.is_empty()).then_some((change, fields))
     }
 
-    pub(super) fn save(&mut self, cx: &mut Context<Self>) {
+    pub fn save(&mut self, cx: &mut Context<Self>) {
         let edited = self.edited(cx);
         list::set_draft(None, cx);
         cx.notify();
@@ -244,8 +244,10 @@ impl Drawer {
             .child(icon(name).size(px(13.)))
     }
 
-    pub(super) fn state(&self, a: &AnimeEntry, cx: &mut Context<Self>) -> Div {
+    /// Status, progress, score and dates. `narrow`: in a column of the anime page.
+    pub fn state(&mut self, a: &AnimeEntry, narrow: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let id = a.id;
+        self.step_bar(a, window, cx);
         let format = session(cx).score_format;
         let total = a.episodes.filter(|n| *n > 0);
         let statuses = Status::ALL.into_iter().map(|status| {
@@ -354,12 +356,10 @@ impl Drawer {
             .flex()
             .flex_col()
             .gap(px(14.))
-            .p(px(14.))
-            .rounded(px(12.))
-            .bg(ca(BG_TERTIARY, 0.45))
-            .border_1()
-            .border_color(c(BORDER_SUBTLE))
-            .child(div().id("statuses").role(gpui::Role::RadioGroup).grid().grid_cols(3).gap(px(6.)).children(statuses))
+            .when(!narrow, |el| {
+                el.p(px(14.)).rounded(px(12.)).bg(ca(BG_TERTIARY, 0.45)).border_1().border_color(c(BORDER_SUBTLE))
+            })
+            .child(div().id("statuses").role(gpui::Role::RadioGroup).grid().grid_cols(if narrow { 2 } else { 3 }).gap(px(6.)).children(statuses))
             .child(
                 div().relative().h(px(5.)).w_full().rounded(px(3.)).bg(c(BG_ELEVATED)).child(
                     div().absolute().top_0().bottom_0().left_0().w(gpui::relative(watched)).rounded(px(3.)).bg(c(ACCENT)),
@@ -368,11 +368,12 @@ impl Drawer {
             .child(
                 div()
                     .flex()
+                    .when(narrow, |el| el.flex_col())
                     .gap(px(12.))
                     .child(self.labelled(Field::Progress, None, progress))
                     .child(self.labelled(Field::Score, None, score)),
             )
-            .child(div().flex().gap(px(12.)).children(dates))
+            .child(div().flex().when(narrow, |el| el.flex_col()).gap(px(12.)).children(dates))
             .children(self.calendar.as_ref().map(|open| {
                 let first = if monday { jiff::civil::Weekday::Monday } else { jiff::civil::Weekday::Sunday };
                 div().flex().justify_center().child(Calendar::new(&open.state).first_day_of_week(first).small())
@@ -391,7 +392,7 @@ impl Drawer {
             )
     }
 
-    pub(super) fn custom_lists(&self, a: &AnimeEntry, cx: &mut Context<Self>) -> Option<Div> {
+    pub fn custom_lists(&self, a: &AnimeEntry, cx: &mut Context<Self>) -> Option<Div> {
         let l = store::list(cx);
         if l.list_names.is_empty() {
             return None;
@@ -423,7 +424,7 @@ impl Drawer {
     }
 
     /// Names, folder, notes, and taking the anime off the list.
-    pub(super) fn more(&self, a: &AnimeEntry, cx: &mut Context<Self>) -> Div {
+    pub fn more(&self, a: &AnimeEntry, titled: bool, cx: &mut Context<Self>) -> Div {
         let id = a.id;
         let tracker = session(cx).tracker_name();
         let folder = div()
@@ -439,7 +440,7 @@ impl Drawer {
             .flex()
             .flex_col()
             .gap(px(14.))
-            .child(section("Notes and files"))
+            .when(titled, |el| el.child(section("Notes and files")))
             .child(
                 div()
                     .flex()
