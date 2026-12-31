@@ -3,11 +3,14 @@
 use gpui::App;
 
 use super::{list_entity, nav_entity, prefs};
-use crate::model::navigation::{Direction, History, Location, Sheet, Tab};
+use crate::model::navigation::{Direction, History, Location, Pages, Sheet, Tab};
+use crate::model::seasons::SeasonKey;
 
 #[derive(Default)]
 pub struct Nav {
     pub tab: Tab,
+    /// What the other tabs show
+    pub pages: Pages,
     /// The anime in the drawer
     pub drawer: Option<i64>,
     /// The page over the tab
@@ -20,9 +23,9 @@ pub struct Nav {
     /// The setting it was opened for (its label), taken by it
     pub setting: Option<&'static str>,
     history: History,
-    /// How far the list is scrolled (the list says so, without a redraw)
+    /// How far the tab is scrolled (it says so, without a redraw)
     pub scroll: f32,
-    /// Where the list should scroll to, taken by it
+    /// Where the tab should scroll to, taken by it
     pub scroll_to: Option<f32>,
     /// A modifier held alone for a moment: its shortcuts are shown on what they open
     pub held: Option<Held>,
@@ -60,6 +63,7 @@ fn here(cx: &App) -> Location {
     Location {
         tab: nav.tab,
         list: super::list(cx).view.clone(),
+        pages: nav.pages.clone(),
         sheet: nav.sheet,
         drawer: nav.drawer,
         scroll: nav.scroll,
@@ -101,6 +105,38 @@ pub fn open_tab(tab: Tab, cx: &mut App) {
         nav.sheet = None;
         nav.drawer = None;
     });
+}
+
+/// Another page of a tab, from wherever: a season, a search.
+pub fn turn(tab: Tab, change: impl FnOnce(&mut Pages), cx: &mut App) {
+    let mut pages = super::nav(cx).pages.clone();
+    change(&mut pages);
+    let nav = super::nav(cx);
+    if nav.pages == pages {
+        return open_tab(tab, cx);
+    }
+    remember(cx);
+    edit(cx, |nav| {
+        nav.tab = tab;
+        nav.pages = pages;
+        nav.settings = false;
+        nav.sheet = None;
+        nav.drawer = None;
+        nav.scroll_to = Some(0.);
+    });
+}
+
+/// The page changes by itself (another week, a filter): Back doesn't stop at every step.
+pub fn alter(change: impl FnOnce(&mut Pages), cx: &mut App) {
+    edit(cx, |nav| change(&mut nav.pages));
+}
+
+pub fn open_season(season: SeasonKey, cx: &mut App) {
+    turn(Tab::Seasons, |p| p.season = Some(season), cx)
+}
+
+pub fn search(text: String, cx: &mut App) {
+    turn(Tab::Search, |p| p.search = text, cx)
 }
 
 /// The list, for another view of it: call before changing what it shows.
@@ -200,11 +236,12 @@ pub fn go(dir: Direction, cx: &mut App) {
 
 /// Goes to `location` as it was.
 pub fn show(location: Location, cx: &mut App) {
-    let Location { tab, list, sheet, drawer, scroll } = location;
+    let Location { tab, list, pages, sheet, drawer, scroll } = location;
     let drawer = drawer.filter(|id| super::list(cx).get(*id).is_some());
     list_entity(cx).update(cx, |l, cx| l.set_view(list, cx));
     edit(cx, |nav| {
         nav.tab = tab;
+        nav.pages = pages;
         nav.sheet = sheet;
         nav.drawer = drawer;
         nav.settings = false;
@@ -216,6 +253,7 @@ pub fn show(location: Location, cx: &mut App) {
 pub fn reset(cx: &mut App) {
     edit(cx, |nav| {
         nav.history.clear();
+        nav.pages = Pages::default();
         nav.sheet = None;
         nav.drawer = None;
         nav.scroll_to = Some(0.);

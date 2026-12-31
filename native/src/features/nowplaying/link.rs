@@ -8,8 +8,9 @@ use crate::model::fuzzy::{search, Query};
 use crate::model::status::status_label;
 use crate::store::{self, list, playing, session, Store};
 use crate::ui::covers::optimized_cover_url;
+use crate::store::nav;
 use crate::ui::theme::*;
-use crate::ui::widgets::icon;
+use crate::ui::widgets::{icon, text_button};
 
 const SHOWN: usize = 48;
 
@@ -160,7 +161,19 @@ impl Render for LinkPanel {
                     .into_any_element()
             })
             .child(
-                div().flex().items_center().justify_end().gap(px(14.)).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .child(div().text_size(px(12.)).text_color(c(TEXT_MUTED)).child("Not on your list?"))
+                    .child(
+                        text_button("look", format!("Search {}", session(cx).tracker_name())).on_click(cx.listener(|this, _, _, cx| {
+                            let typed = this.input.read(cx).value().trim().to_string();
+                            nav::search(if typed.is_empty() { this.title.clone() } else { typed }, cx)
+                        })),
+                    )
+                    .child(div().flex_1())
+                    .child(
                     crate::features::anime::hero::button("link", "link-2", if busy { "Linking…" } else { "Link anime" }, true)
                         .when(picked.is_none(), |el| el.opacity(0.4).cursor_default())
                         .when_some(picked, |el, id| el.on_click(move |_, _, cx| playing::link(id, cx))),

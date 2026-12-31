@@ -110,6 +110,63 @@ pub fn build_any(id: i64, title: String, menu: PopupMenu, window: &mut Window, c
         }))
 }
 
+/// The menu of anime found on the tracker, on the list or not. `aside`: "Not interested" is offered, or
+/// taking it back.
+pub fn build_mixed(
+    ids: Vec<(i64, String)>,
+    aside: Option<(bool, std::rc::Rc<dyn Fn(&mut App)>)>,
+    menu: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let list = crate::store::list(cx);
+    let (known, new): (Vec<_>, Vec<_>) = ids.into_iter().partition(|(id, _)| list.get(*id).is_some());
+    let known: Vec<i64> = known.into_iter().map(|(id, _)| id).collect();
+    let n = new.len();
+    let put = aside.map(|(aside, act)| {
+        let label = match (aside, n) {
+            (true, 1) => "Not Interested".to_string(),
+            (true, _) => format!("Not Interested ({n})"),
+            (false, 1) => "Bring Back".into(),
+            (false, _) => format!("Bring Back ({n})"),
+        };
+        item(if aside { "eye-off" } else { "eye" }, label, move |_, cx| act(cx))
+    });
+    if new.is_empty() {
+        return build(known, menu, window, cx);
+    }
+    if let (1, true) = (n, known.is_empty()) {
+        let (id, title) = new.into_iter().next().unwrap_or_default();
+        let menu = build_any(id, title, menu, window, cx);
+        return match put {
+            Some(put) => menu.separator().item(put),
+            None => menu,
+        };
+    }
+    let new: Vec<i64> = new.into_iter().map(|(id, _)| id).collect();
+    let add = |status: Status, label: String| {
+        let new = new.clone();
+        PopupMenuItem::new(label)
+            .icon(icon(status_icon(status)).text_color(status_color(status.id())))
+            .on_click(move |_, _, cx| list::add_many(new.clone(), status, cx))
+    };
+    let mut menu = menu
+        .min_w(gpui::px(250.))
+        .label(format!("{} anime · {} on your list", n + known.len(), known.len()))
+        .item(add(Status::Current, format!("Add {n} to Watching")))
+        .item(add(Status::Planning, format!("Add {n} to Plan to Watch")));
+    if let Some(put) = put {
+        menu = menu.item(put);
+    }
+    if !known.is_empty() {
+        let label = format!("{} on your list", known.len());
+        menu = menu.separator().submenu_with_icon(Some(tinted("list-checks")), label, window, cx, move |menu, window, cx| {
+            build(known.clone(), menu, window, cx)
+        });
+    }
+    menu
+}
+
 fn single(id: i64, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
     let Some(a) = crate::store::list(cx).get(id).cloned() else { return menu };
     let next = actions::next_episode(id, cx).unwrap_or(1);

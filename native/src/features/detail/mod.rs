@@ -240,7 +240,7 @@ impl Panels {
                     .text_size(px(12.5))
                     .line_height(px(19.))
                     .text_color(c(TEXT_SECONDARY))
-                    .when(!open, |el| el.line_clamp(5))
+                    .when(!open, |el| el.line_clamp(5).text_ellipsis())
                     .child(if text.is_empty() { "No synopsis available.".to_string() } else { text }),
             )
             .when(long, |el| {

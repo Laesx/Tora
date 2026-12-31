@@ -20,6 +20,7 @@ use crate::model::watchlist::{can_group, Scope};
 use crate::store::list::ListEdit;
 use crate::store::nav::Held;
 use crate::store::{self, list, nav, prefs, session, Store};
+use crate::ui::bar::{badge, panel, segment, small_button, Trigger};
 use crate::ui::dialogs::{ask, prompt, Prompt};
 use crate::ui::popup;
 use crate::ui::theme::*;
@@ -440,82 +441,6 @@ fn pick(scope: Scope, cx: &mut App) {
     });
 }
 
-/// Lets any element open a popover.
-#[derive(IntoElement)]
-struct Trigger(gpui::Stateful<gpui::Div>, bool);
-
-impl gpui_component::Selectable for Trigger {
-    fn selected(mut self, selected: bool) -> Self {
-        self.1 = selected;
-        self
-    }
-
-    fn is_selected(&self) -> bool {
-        self.1
-    }
-}
-
-impl RenderOnce for Trigger {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let open = self.1;
-        self.0.aria_expanded(open).when(open, |el| el.border_color(c(ACCENT)))
-    }
-}
-
-/// One choice of a row of them.
-fn segment(id: impl Into<gpui::ElementId>, on: bool) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .h(px(26.))
-        .px(px(10.))
-        .rounded(px(9.))
-        .text_size(px(12.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .cursor_pointer()
-        .map(|el| {
-            if on {
-                el.bg(c(ACCENT)).text_color(c(ON_ACCENT))
-            } else {
-                el.text_color(c(TEXT_SECONDARY)).hover(|s| s.text_color(c(TEXT_PRIMARY)).bg(ca(BG_TERTIARY, 0.6)))
-            }
-        })
-}
-
-fn badge(n: usize, on: bool) -> gpui::Div {
-    div()
-        .flex_none()
-        .px(px(6.))
-        .rounded(px(8.))
-        .text_size(px(10.))
-        .line_height(px(16.))
-        .map(|el| if on { el.bg(ca(0x000000, 0.25)) } else { el.bg(c(BG_TERTIARY)).text_color(c(TEXT_MUTED)) })
-        .child(n.to_string())
-}
-
-fn small_button(id: &'static str, name: &'static str, label: &'static str, on: bool) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .role(gpui::Role::Button)
-        .aria_label(label)
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(32.))
-        .rounded(px(9.))
-        .border_1()
-        .border_color(if on { c(ACCENT) } else { c(BORDER_SUBTLE) })
-        .bg(if on { c(ACCENT) } else { c(BG_SECONDARY) })
-        .text_color(if on { c(ON_ACCENT) } else { c(TEXT_SECONDARY) })
-        .cursor_pointer()
-        .when(!on, |el| el.hover(|s| s.text_color(c(TEXT_PRIMARY)).border_color(ca(ACCENT, 0.5))))
-        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
-        .child(icon(name).size(px(14.)))
-}
-
 fn sort_menu(mut menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
     let now = store::prefs(cx).sort.key;
     for (i, (group, keys)) in SORT_GROUPS.into_iter().enumerate() {
@@ -533,19 +458,6 @@ fn sort_menu(mut menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>) -
         }
     }
     menu.min_w(px(190.))
-}
-
-fn panel(width: f32) -> gpui::Div {
-    div()
-        .w(px(width))
-        .flex()
-        .flex_col()
-        .rounded(px(12.))
-        .bg(c(BG_ELEVATED))
-        .border_1()
-        .border_color(c(BORDER_SUBTLE))
-        .shadow_xl()
-        .text_size(px(12.))
 }
 
 // ---------------------------------------------------------------------------------------------------

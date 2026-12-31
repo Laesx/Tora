@@ -2,7 +2,7 @@
 //! called like, and what to watch next while nothing plays.
 
 pub mod banner;
-mod dashboard;
+pub mod dashboard;
 mod link;
 pub mod mini;
 

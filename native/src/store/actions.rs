@@ -10,7 +10,7 @@ use crate::model::releases::pick_file;
 pub const OPEN_FOLDER: &str = if cfg!(target_os = "macos") { "Show in Finder" } else { "Open Folder" };
 
 pub fn title(id: i64, cx: &App) -> String {
-    list(cx).get(id).map(|a| session(cx).titles().title(a).to_string()).unwrap_or_default()
+    list(cx).known(id).map(|a| session(cx).titles().title(a).to_string()).unwrap_or_default()
 }
 
 /// The files of an anime, read again each time: they can change at any moment.

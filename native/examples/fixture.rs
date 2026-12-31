@@ -13,9 +13,10 @@
 
 use std::collections::HashMap;
 
+use chrono::Datelike as _;
 use tora_core::db::{AnimeEntry, Database, ListOwner, TrackerAccount};
 use tora_core::trackers::{
-    CharacterRole, MediaDetails, MediaMetadata, MediaRanking, MediaRecommendation, MediaRelation, MediaTag,
+    AiringScheduleItem, CharacterRole, MediaDetails, MediaMetadata, MediaRanking, MediaRecommendation, MediaRelation, MediaTag,
     RemoteListMembership, SeasonalAnime, StaffRole, StudioRef, VoiceActor,
 };
 
@@ -37,6 +38,68 @@ const GENRES: &[&str] = &["Drama", "Slice of Life", "Action", "Comedy", "Romance
 const TAGS: &[&str] = &["Iyashikei", "Ensemble Cast", "Travel", "Tragic Ending", "School", "Female Protagonist", "Seinen", "Magic"];
 const LISTS: &[&str] = &["Rewatch someday", "With friends", "Favorites"];
 const STATUSES: &[&str] = &["CURRENT", "CURRENT", "PLANNING", "COMPLETED", "COMPLETED", "PAUSED", "DROPPED", "REPEATING"];
+
+/// This season and the one before (half of each on the list), and what airs from last week to the next one.
+fn seasons_and_weeks(db: &Database, now: i64, entries: &[AnimeEntry], metadata: &MediaMetadata) {
+    let today = chrono::Local::now().date_naive();
+    let of = |n: i32| (n.div_euclid(4), ["WINTER", "SPRING", "SUMMER", "FALL"][n.rem_euclid(4) as usize]);
+    let current = today.year() * 4 + today.month0() as i32 / 3;
+    for back in 0..2 {
+        let (year, season) = of(current - back);
+        let items: Vec<SeasonalAnime> = (0..90)
+            .map(|i| {
+                let mut e = entries[(i * 3 + back as usize) % entries.len()].clone();
+                e.id = if i % 2 == 0 { e.id } else { 8_500_000 + i as i64 + 1_000 * back as i64 };
+                e.anilist_id = Some(e.id);
+                if i % 2 == 1 {
+                    e.title_romaji = format!("Shin Anime {i}: {}", TITLES[i % 6].0);
+                    e.title_english = (i % 3 == 0).then(|| format!("New Anime {i}"));
+                    e.user_status = "PLANNING".into();
+                    (e.user_progress, e.user_score) = (0, 0.);
+                }
+                e.format = ["TV", "TV", "TV_SHORT", "MOVIE", "OVA", "ONA", "SPECIAL"][i % 7].into();
+                (e.season, e.season_year) = (Some(season.into()), Some(year as u32));
+                e.airing_status = ["RELEASING", "FINISHED", "NOT_YET_RELEASED"][i % 3].into();
+                let mut metadata = metadata.clone();
+                metadata.prequels = Some(Vec::new());
+                SeasonalAnime { entry: e, popularity: Some(90_000 - 900 * i as u32), metadata }
+            })
+            .collect();
+        db.put_season_cache(season, year as u32, now, &items).expect("write a season");
+    }
+    let monday = today - chrono::Days::new(today.weekday().num_days_from_monday() as u64);
+    let midnight = |days: i64| {
+        let day = monday + chrono::TimeDelta::days(days);
+        day.and_time(chrono::NaiveTime::MIN).and_local_timezone(chrono::Local).earliest().expect("midnight").timestamp()
+    };
+    for week in -1..2i64 {
+        let mut items: Vec<AiringScheduleItem> = (0..70usize)
+            .map(|i| {
+                let day = (i * 5 % 7) as i64;
+                let mut media = entries[i % 2 * 100 + i].clone();
+                if i % 2 == 1 {
+                    media.id = 8_500_000 + i as i64;
+                    media.title_romaji = format!("Shin Anime {i}: {}", TITLES[i % 6].0);
+                }
+                AiringScheduleItem {
+                    episode: (3 + week + (i % 9) as i64) as u32,
+                    airing_at: midnight(week * 7 + day) + 3_600 * (9 + (i as i64 * 3) % 14) + 1_800 * (i as i64 % 2),
+                    media,
+                    country: Some(["JP", "JP", "JP", "CN", "KR"][i % 5].into()),
+                }
+            })
+            .collect();
+        // A whole season released at once
+        items.extend((1..=12).map(|episode| AiringScheduleItem {
+            episode,
+            airing_at: midnight(week * 7 + 3) + 3_600 * 9,
+            media: entries[8].clone(),
+            country: Some("JP".into()),
+        }));
+        items.sort_by_key(|i| i.airing_at);
+        db.put_airing_schedule_cache(midnight(week * 7), midnight(week * 7 + 7), now, &items).expect("write a week");
+    }
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -168,6 +231,7 @@ fn main() {
         })
         .collect();
     db.put_media_metadata_many(now, &known).expect("write the related anime");
+    seasons_and_weeks(&db, now, &entries, &known[0].metadata);
     let actor = |n: i64, language: &str| VoiceActor {
         id: 500 + n,
         name: format!("{language} Voice {n}"),

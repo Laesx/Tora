@@ -13,6 +13,8 @@ use serde_json::{Map, Value};
 use crate::model::columns::Columns;
 use crate::model::filters::SmartList;
 use crate::model::navigation::Location;
+use crate::model::schedule::SchedulePrefs;
+use crate::model::season_list::SeasonPrefs;
 use crate::model::watchlist::SortPrefs;
 
 const FILE: &str = "ui.json";
@@ -75,6 +77,8 @@ pub struct Data {
     pub mini_place: Option<(f32, f32)>,
     /// The custom list Continue watching is narrowed to
     pub continue_list: Option<String>,
+    pub seasons: SeasonPrefs,
+    pub schedule: SchedulePrefs,
 }
 
 impl Default for Data {
@@ -102,6 +106,8 @@ impl Default for Data {
             mini_player: false,
             mini_place: None,
             continue_list: None,
+            seasons: SeasonPrefs::default(),
+            schedule: SchedulePrefs::default(),
         }
     }
 }

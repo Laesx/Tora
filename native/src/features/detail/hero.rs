@@ -9,7 +9,7 @@ use tora_core::db::AnimeEntry;
 
 use super::button;
 use crate::app::keymap;
-use crate::features::anime_menu;
+use crate::features::{anime_menu, seasons};
 use crate::model::anime::enum_label;
 use crate::model::dates::now_unix;
 use crate::model::format::countdown;
@@ -60,10 +60,13 @@ pub(super) fn hero(a: &AnimeEntry, docked: bool, cx: &mut App) -> Div {
     let id = a.id;
     let now = now_unix();
     let others = titles.others(a).join(" · ");
-    let mut facts = vec![season_text(a.season.as_deref(), a.season_year), a.studios.join(", ")];
+    let season = !season_text(a.season.as_deref(), a.season_year).is_empty();
+    let mut facts = vec![a.studios.join(", ")];
     facts.extend(a.episodes.map(|n| crate::model::format::plural(n as usize, "episode")));
     facts.extend(a.duration.map(|n| format!("{n} min")));
-    facts.retain(|f| !f.is_empty() && f != "—");
+    facts.retain(|f| !f.is_empty());
+    let facts = facts.join(" · ");
+    let facts = if season && !facts.is_empty() { format!(" · {facts}") } else { facts };
     let banner = a.banner_image.clone().filter(|b| !b.is_empty());
     let back = banner.unwrap_or_else(|| optimized_cover_url(&a.cover_image, true));
     let next = a.next_airing_episode.zip(a.next_airing_at.filter(|at| *at > now));
@@ -160,13 +163,15 @@ pub(super) fn hero(a: &AnimeEntry, docked: bool, cx: &mut App) -> Div {
                                 .text_size(px(17.))
                                 .line_height(px(22.))
                                 .font_weight(FontWeight::BOLD)
-                                .line_clamp(2)
+                                .line_clamp(2).text_ellipsis()
                                 .child(titles.title(a).to_string()),
                         )
                         .when(!others.is_empty(), |el| {
                             el.child(div().text_size(px(12.)).text_color(c(TEXT_SECONDARY)).truncate().child(others))
                         })
-                        .child(div().text_size(px(12.)).text_color(c(TEXT_SECONDARY)).truncate().child(facts.join(" · "))),
+                        .child(div().text_size(px(12.)).text_color(c(TEXT_SECONDARY)).flex().whitespace_nowrap()
+                            .when(season, |el| el.child(seasons::link(a).flex_none()))
+                            .child(div().min_w_0().truncate().child(facts))),
                 ),
         )
 }

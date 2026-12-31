@@ -77,6 +77,14 @@ pub fn open(id: i64, details: bool, cx: &mut App) {
     if details { nav::open_drawer(id, cx) } else { nav::open_anime(id, false, cx) }
 }
 
+/// Looks for something on the tracker, in the Search tab.
+pub fn search_tracker(text: &str, cx: &App) -> Command {
+    let what = text.to_string();
+    Command::new("", "globe", format!("Search {} for “{text}”", session(cx).tracker_name()), move |_, cx| {
+        nav::search(what.clone(), cx)
+    })
+}
+
 fn show_view(view: View, cx: &mut App) {
     nav::to_list(cx);
     list::show(cx, |v| *v = view.clone());

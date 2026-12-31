@@ -18,7 +18,7 @@ actions!(
         OpenPalette, OpenSettings, GoBack, GoForward, Rescan, SyncNow, ToggleFullscreen, ShowShortcuts, FindInList,
         Undo, SelectAll, OpenSelected, OpenOther, PlayNext, NextEpisode, PreviousEpisode, DeleteSelected, ToggleDock, GridView,
         CompactView, TableView, Dismiss, Quit, CloseWindow, Minimize, Hide, MoveLeft, MoveRight, MoveUp, MoveDown,
-        ExtendLeft, ExtendRight, ExtendUp, ExtendDown, PaletteUp, PaletteDown, PaletteInto, PaletteOut, PaletteTab,
+        ExtendLeft, ExtendRight, ExtendUp, ExtendDown, AddPlanning, AddWatching, NotInterested, PaletteUp, PaletteDown, PaletteInto, PaletteOut, PaletteTab,
     ]
 );
 
@@ -100,6 +100,11 @@ pub fn shortcuts() -> Vec<Shortcut> {
     let delete: &[&str] = if MAC { &["cmd-backspace", "delete"] } else { &["delete"] };
     add(selected, "delete", "Delete from the list", delete, NOT_TYPING, Box::new(DeleteSelected));
     add(selected, "undo", "Undo the last edit", &["secondary-z"], NOT_TYPING, Box::new(Undo));
+    let seasons = "Seasons";
+    const BROWSE: &str = "Browse && !Input";
+    add(seasons, "season_plan", "Add to Plan to Watch", &["p"], BROWSE, Box::new(AddPlanning));
+    add(seasons, "season_watch", "Add to Watching", &["w"], BROWSE, Box::new(AddWatching));
+    add(seasons, "season_aside", "Not interested, or bring back", &["x"], BROWSE, Box::new(NotInterested));
     add(selected, "dock", "Dock or float the details", &["secondary-d"], ANYWHERE, Box::new(ToggleDock));
     all
 }

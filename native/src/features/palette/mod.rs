@@ -484,6 +484,7 @@ fn anime_rows(text: &str, cx: &App) -> Vec<Row> {
         rows.push(Row::Heading("Edit"));
         rows.push(edit);
     }
+    section(&mut rows, "Not on your list?", vec![Item::Command(commands::search_tracker(text, cx))]);
     let mut commands = matching(commands::all(cx), text);
     commands.truncate(COMMANDS_UNDER_ANIME);
     section(&mut rows, "Commands", commands);

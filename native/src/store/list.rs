@@ -54,6 +54,10 @@ pub struct ListStore {
     pub list_counts: HashMap<String, usize>,
     /// Changes whenever `groups` or an entry does
     pub revision: u64,
+    /// Anime that aren't on the list, as the tracker last described them
+    found: HashMap<i64, AnimeEntry>,
+    /// Goes up with every account switch: ids from before mean other anime
+    pub account: u64,
     /// An anime the list should scroll to, taken by it
     pub reveal: Option<i64>,
 }
@@ -61,6 +65,11 @@ pub struct ListStore {
 impl ListStore {
     pub fn all(&self) -> &[AnimeEntry] {
         &self.entries
+    }
+
+    /// Also an anime that isn't on the list, if the tracker told about it.
+    pub fn known(&self, id: i64) -> Option<&AnimeEntry> {
+        self.get(id).or_else(|| self.found.get(&id))
     }
 
     pub fn at(&self, index: usize) -> &AnimeEntry {
@@ -276,7 +285,7 @@ pub fn reload_lists(cx: &mut App) {
 /// Another account's list takes the place of this one.
 pub fn switched(cx: &mut App) {
     update(cx, |l, cx| {
-        *l = ListStore { view: View { scope: l.view.scope.clone(), ..View::default() }, revision: l.revision, ..Default::default() };
+        *l = ListStore { view: View { scope: l.view.scope.clone(), ..View::default() }, revision: l.revision, account: l.account + 1, ..Default::default() };
         l.refresh(cx);
     });
     prefs::edit(cx, |p| p.recent.clear());
@@ -461,20 +470,65 @@ pub fn set_draft(change: Option<UserStateChange>, cx: &mut App) {
 
 /// Puts an anime that isn't on the list on it.
 pub fn add(id: i64, status: crate::model::status::Status, cx: &mut App) {
+    add_many(vec![id], status, cx)
+}
+
+/// Full anime the tracker told about (a season, a search): adding one needs no other request.
+pub fn found(entries: impl IntoIterator<Item = AnimeEntry>, cx: &mut App) {
+    super::list_entity(cx).update(cx, |l, _| {
+        if l.found.len() > 4000 {
+            l.found.clear();
+        }
+        l.found.extend(entries.into_iter().map(|e| (e.id, e)));
+    });
+}
+
+/// Adds anime that aren't on the list yet; the others are left as they are.
+pub fn add_many(ids: Vec<i64>, status: crate::model::status::Status, cx: &mut App) {
+    let l = super::list(cx);
+    let ids: Vec<_> = ids.into_iter().filter(|id| l.get(*id).is_none()).map(|id| (id, l.found.get(&id).cloned())).collect();
+    if ids.is_empty() {
+        return;
+    }
     run(
         cx,
         move |core| async move {
-            let found = core.sync.media_metadata(id).await?.ok_or("the tracker doesn't know it")?;
-            let mut entry = found.entry;
-            entry.user_status = status.id().into();
-            core.sync.add_entry(entry).await
-        },
-        move |added, cx| match added {
-            Ok(entry) => {
-                apply(vec![entry], &[], cx);
-                toast(cx, Tone::Success, format!("{} added to {}", title(id, cx), status.label()));
+            let mut added = Vec::new();
+            for (id, entry) in ids {
+                let found = match entry {
+                    Some(entry) => Ok(entry),
+                    None => match core.sync.media_metadata(id).await {
+                        Ok(found) => found.map(|f| f.entry).ok_or_else(|| "the tracker doesn't know it".to_string()),
+                        Err(e) => Err(e),
+                    },
+                };
+                let result = match found {
+                    Ok(mut entry) => {
+                        entry.user_status = status.id().into();
+                        core.sync.add_entry(entry).await
+                    }
+                    Err(e) => Err(e),
+                };
+                match result {
+                    Ok(entry) => added.push(entry),
+                    // What was added before it stays
+                    Err(e) => return Ok((added, Some(e))),
+                }
             }
-            Err(e) => toast(cx, Tone::Error, format!("The anime could not be added: {e}")),
+            Ok((added, None))
+        },
+        move |done, cx| {
+            let (added, error) = done.unwrap_or_else(|e| (Vec::new(), Some(e)));
+            let ids: Vec<i64> = added.iter().map(|a| a.id).collect();
+            apply(added, &[], cx);
+            match ids[..] {
+                [] => {}
+                [id] => toast(cx, Tone::Success, format!("{} added to {}", title(id, cx), status.label())),
+                _ => toast(cx, Tone::Success, format!("{} anime added to {}", ids.len(), status.label())),
+            }
+            if let Some(e) = error {
+                toast(cx, Tone::Error, format!("The anime could not be added: {e}"));
+            }
         },
     );
 }

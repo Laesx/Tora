@@ -71,6 +71,14 @@ impl Layout {
         }
     }
 
+    /// Cards of one height, as many next to each other as are at least `min` wide.
+    pub fn cards(width: f32, min: f32, card_h: f32) -> Self {
+        let w = (width - PAD * 2.).max(200.);
+        let cols = (((w + GAP) / (min + GAP)) as usize).max(1);
+        let card_w = ((w - (cols as f32 - 1.) * GAP) / cols as f32).floor();
+        Self { mode: Mode::Compact, cols, card_w, card_h, cover_h: card_h, gap: GAP }
+    }
+
     pub fn x(&self, col: usize) -> f32 {
         PAD + col as f32 * (self.card_w + self.gap)
     }
@@ -100,19 +108,21 @@ pub struct Rows {
 
 impl Rows {
     pub fn new(groups: &[Group], layout: &Layout) -> Self {
+        Self::parts(groups.iter().map(|g| (g.status.is_some() && !g.items.is_empty(), g.items.len())), layout)
+    }
+
+    /// Groups given as (whether it has a heading, how many cards are under it).
+    pub fn parts(groups: impl IntoIterator<Item = (bool, usize)>, layout: &Layout) -> Self {
         let mut lines = Vec::new();
         // The table's header sits right on its first row
         let mut top = if layout.mode == Mode::Table { 0. } else { GAP };
-        for (group, g) in groups.iter().enumerate() {
-            if g.items.is_empty() {
-                continue;
-            }
-            if g.status.is_some() {
+        for (group, (heading, items)) in groups.into_iter().enumerate() {
+            if heading {
                 lines.push(Line { top, height: HEADING, group, kind: Kind::Heading });
                 top += HEADING;
             }
-            for from in (0..g.items.len()).step_by(layout.cols) {
-                let to = (from + layout.cols).min(g.items.len());
+            for from in (0..items).step_by(layout.cols) {
+                let to = (from + layout.cols).min(items);
                 lines.push(Line { top, height: layout.card_h, group, kind: Kind::Cards(from..to) });
                 top += layout.card_h + layout.gap;
             }

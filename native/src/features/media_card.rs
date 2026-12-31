@@ -80,7 +80,7 @@ pub fn media_card(m: &MediaRelation, label: impl Into<SharedString>, cx: &App) -
                         .truncate()
                         .child(label.into()),
                 )
-                .child(div().text_size(px(12.)).line_height(px(16.)).font_weight(FontWeight::MEDIUM).line_clamp(2).child(title))
+                .child(div().text_size(px(12.)).line_height(px(16.)).font_weight(FontWeight::MEDIUM).line_clamp(2).text_ellipsis().child(title))
                 .child(
                     div()
                         .mt_auto()

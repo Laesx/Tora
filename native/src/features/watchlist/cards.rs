@@ -14,7 +14,6 @@ use crate::model::episodes::{bar_tooltip, total_label, unwatched_on_disk, Episod
 use crate::model::format::{countdown, minutes, plural, relative};
 use crate::model::rows::{Layout, Mode};
 use crate::model::scores::ScoreFormat;
-use crate::model::seasons::season_text;
 use crate::model::sort::time_left_minutes;
 use crate::model::titles::TitleLanguage;
 use crate::store::{list, session};
@@ -208,17 +207,16 @@ fn progress_text(f: &Face) -> String {
 }
 
 /// Border, background and shadow of a card.
-fn card(f: &Face) -> Div {
-    let h = f.hover;
+pub fn frame(selected: bool, h: f32) -> Div {
     div()
         .size_full()
         .bg(c(BG_SECONDARY))
-        .when(f.selected, |el| el.bg(mix(c(BG_SECONDARY), c(ACCENT), 0.12)))
+        .when(selected, |el| el.bg(mix(c(BG_SECONDARY), c(ACCENT), 0.12)))
         .border_1()
-        .border_color(if f.selected { c(ACCENT) } else { mix(c(BORDER_SUBTLE), ca(ACCENT, 0.7), h) })
+        .border_color(if selected { c(ACCENT) } else { mix(c(BORDER_SUBTLE), ca(ACCENT, 0.7), h) })
         .shadow(
             [
-                f.selected.then(|| BoxShadow {
+                selected.then(|| BoxShadow {
                     color: ca(ACCENT, 0.3),
                     offset: point(px(0.), px(0.)),
                     blur_radius: px(0.),
@@ -310,7 +308,7 @@ pub fn poster(f: Face, l: &Layout) -> AnyElement {
                     .child(n)
             })),
         );
-    card(&f)
+    frame(f.selected, f.hover)
         .rounded(px(16.))
         .flex()
         .flex_col()
@@ -465,7 +463,7 @@ pub fn compact(f: Face, l: &Layout) -> AnyElement {
             .child(text)
     };
     let (ep, color) = (progress_text(&f), title_color(&f));
-    card(&f)
+    frame(f.selected, f.hover)
         .rounded(px(16.))
         .flex()
         .gap(px(16.))
@@ -685,7 +683,7 @@ pub fn row(
                 Some(s) => div().flex().items_center().gap(px(4.)).child(star(10.)).child(format!("{s}%")),
                 None => none(),
             }),
-            Column::Season => cell.truncate().child(season_text(a.season.as_deref(), a.season_year)),
+            Column::Season => cell.child(crate::features::seasons::link(a).truncate()),
             Column::Started | Column::Completed => {
                 let date = if column == Column::Started { &a.user_started_at } else { &a.user_completed_at };
                 cell.truncate().child(match date.as_deref().filter(|d| !d.is_empty()) {

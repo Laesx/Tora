@@ -1,7 +1,7 @@
 //! Dates and times in the user's format (port of `src/lib/dates.ts`). Settings → Appearance picks a
 //! format; Auto follows the system's region. Names of days and months are English, like the interface.
 
-use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, Timelike};
+use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, TimeZone as _, Timelike};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
@@ -38,6 +38,27 @@ const MONTHS: [&str; 12] = [
 
 pub fn local(unix: i64) -> NaiveDateTime {
     DateTime::from_timestamp(unix, 0).unwrap_or_default().with_timezone(&Local).naive_local()
+}
+
+/// A time on the user's clock. One that a clock change skipped counts as the hour after.
+pub fn unix_of(t: NaiveDateTime) -> i64 {
+    let of = |t: NaiveDateTime| Local.from_local_datetime(&t).earliest().map(|t| t.timestamp());
+    of(t).or_else(|| of(t + chrono::TimeDelta::hours(1))).unwrap_or_else(|| t.and_utc().timestamp())
+}
+
+/// When a day starts where the user is.
+pub fn midnight(d: NaiveDate) -> i64 {
+    unix_of(d.and_time(chrono::NaiveTime::MIN))
+}
+
+/// "GMT+1", "GMT+5:30"
+pub fn utc_offset() -> String {
+    let minutes = Local::now().offset().local_minus_utc() / 60;
+    let (sign, minutes) = (if minutes < 0 { '-' } else { '+' }, minutes.abs());
+    match minutes % 60 {
+        0 => format!("GMT{sign}{}", minutes / 60),
+        rest => format!("GMT{sign}{}:{rest:02}", minutes / 60),
+    }
 }
 
 pub fn now_unix() -> i64 {

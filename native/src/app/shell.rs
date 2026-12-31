@@ -16,6 +16,9 @@ use super::activity_cards::ActivityCards;
 use super::keymap::{self, *};
 use super::sidebar::{self, Sidebar};
 use crate::features::anime_menu;
+use crate::features::schedule::Schedule;
+use crate::features::search::Search;
+use crate::features::seasons::Seasons;
 use crate::features::nowplaying::banner::{self, Banner};
 use crate::features::nowplaying::NowPlaying;
 use crate::features::palette::{self, Palette};
@@ -46,6 +49,9 @@ pub struct Shell {
     toolbar: Entity<Toolbar>,
     banner: Entity<Banner>,
     now_playing: Entity<NowPlaying>,
+    seasons: Entity<Seasons>,
+    search: Entity<Search>,
+    schedule: Entity<Schedule>,
     sheet: Entity<SheetHost>,
     drawer: Entity<Drawer>,
     settings: Entity<Settings>,
@@ -56,6 +62,7 @@ pub struct Shell {
     /// The search field was focused by typing and isn't drawn yet: it can't take letters itself
     search_waits: bool,
     _focus_lost: Subscription,
+    _tab: Subscription,
 }
 
 pub fn show_shortcuts(window: &mut Window, cx: &mut App) {
@@ -120,6 +127,9 @@ impl Shell {
             toolbar: cx.new(|cx| Toolbar::new(window, cx)),
             banner: cx.new(Banner::new),
             now_playing: cx.new(|cx| NowPlaying::new(window, cx)),
+            seasons: cx.new(|cx| Seasons::new(window, cx)),
+            search: cx.new(|cx| Search::new(window, cx)),
+            schedule: cx.new(Schedule::new),
             sheet: cx.new(|cx| SheetHost::new(window, cx)),
             drawer: cx.new(|cx| Drawer::new(window, cx)),
             settings: cx.new(|cx| Settings::new(window, cx)),
@@ -129,6 +139,17 @@ impl Shell {
             hint: None,
             search_waits: false,
             // What had the keyboard is gone (a closed panel): the page gets it
+            // Another tab gets the keyboard, unless something lies over it
+            _tab: cx.observe_in(&store::nav_entity(cx), window, {
+                let mut before = store::nav(cx).tab;
+                move |this, _, window, cx| {
+                    let nav = store::nav(cx);
+                    let moved = std::mem::replace(&mut before, nav.tab) != nav.tab;
+                    if moved && !nav.palette && !nav.settings {
+                        this.focus_page(window, cx);
+                    }
+                }
+            }),
             _focus_lost: cx.on_focus_lost(window, |this, window, cx| this.focus_page(window, cx)),
         }
     }
@@ -199,8 +220,13 @@ impl Shell {
 
     fn page(&self, window: &Window, cx: &App) -> gpui::AnyElement {
         let tab = store::nav(cx).tab;
-        if tab == Tab::NowPlaying {
-            return self.now_playing.clone().cached(StyleRefinement::default().size_full()).into_any_element();
+        let whole = StyleRefinement::default().size_full();
+        match tab {
+            Tab::NowPlaying => return self.now_playing.clone().cached(whole).into_any_element(),
+            Tab::Seasons => return self.seasons.clone().cached(whole).into_any_element(),
+            Tab::Search => return self.search.clone().cached(whole).into_any_element(),
+            Tab::Schedule => return self.schedule.clone().cached(whole).into_any_element(),
+            _ => {}
         }
         match tab.arrives_in() {
             Some(phase) => empty(
@@ -237,7 +263,13 @@ impl Shell {
             let id = store::nav(cx).drawer.unwrap_or(sheet.anime());
             return store::list(cx).get(id).map(|a| a.id).into_iter().collect();
         }
-        let ids = store::list(cx).selection.ids().to_vec();
+        let ids = match store::nav(cx).tab {
+            Tab::Watchlist => store::list(cx).selection.ids().to_vec(),
+            Tab::Seasons => self.seasons.read(cx).selected(cx),
+            Tab::Search => self.search.read(cx).selected(cx),
+            _ => Vec::new(),
+        };
+        let ids: Vec<i64> = ids.into_iter().filter(|id| store::list(cx).get(*id).is_some()).collect();
         if ids.is_empty() { store::nav(cx).drawer.into_iter().collect() } else { ids }
     }
 
@@ -310,7 +342,13 @@ impl Shell {
         } else if nav.sheet.is_some() {
             nav::close_sheet(cx);
             self.focus_page(window, cx);
-        } else if nav.tab == Tab::NowPlaying && self.now_playing.update(cx, |p, cx| p.back(cx)) {
+        } else if nav.tab != Tab::Watchlist {
+            match nav.tab {
+                Tab::NowPlaying => self.now_playing.update(cx, |p, cx| p.back(cx)),
+                Tab::Seasons => self.seasons.update(cx, |p, cx| p.back(window, cx)),
+                Tab::Search => self.search.update(cx, |p, cx| p.back(cx)),
+                _ => false,
+            };
             self.focus_page(window, cx);
         } else if !store::list(cx).selection.is_empty() {
             list::select(cx, |s| s.clear());
@@ -326,13 +364,46 @@ impl Shell {
         let page = match nav.sheet {
             Some(_) if !nav.settings => self.sheet.focus_handle(cx),
             _ if nav.on_list() => self.list.focus_handle(cx),
-            _ if nav.tab == Tab::NowPlaying && !nav.settings => self.now_playing.focus_handle(cx),
-            _ => self.focus.clone(),
+            _ if nav.settings => self.focus.clone(),
+            _ => match nav.tab {
+                Tab::NowPlaying => self.now_playing.focus_handle(cx),
+                Tab::Seasons => self.seasons.focus_handle(cx),
+                Tab::Search => self.search.focus_handle(cx),
+                Tab::Schedule => self.schedule.focus_handle(cx),
+                _ => self.focus.clone(),
+            },
         };
         window.focus(&page, cx);
     }
 
+    /// The search field of the tab, or of the anime list.
+    fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let nav = store::nav(cx);
+        let here = !nav.settings && nav.sheet.is_none();
+        match nav.tab {
+            Tab::Seasons if here => self.seasons.update(cx, |p, cx| p.focus_text(window, cx)),
+            Tab::Search if here => self.search.update(cx, |p, cx| p.focus_text(window, cx)),
+            _ => {
+                nav::open_tab(Tab::Watchlist, cx);
+                self.toolbar.update(cx, |bar, cx| bar.focus_search(window, cx));
+            }
+        }
+    }
+
+    fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        match store::nav(cx).tab {
+            Tab::Seasons | Tab::Search => prefs::edit(cx, |p| p.seasons.extended = mode != Mode::Grid),
+            _ => set_mode(mode, cx),
+        }
+    }
+
     fn arrow(&mut self, to: Move, extend: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // From the field of another tab; its cards handle their own keys
+        match store::nav(cx).tab {
+            Tab::Seasons => return self.seasons.update(cx, |p, cx| p.enter(window, cx)),
+            Tab::Search => return self.search.update(cx, |p, cx| p.enter(window, cx)),
+            _ => {}
+        }
         self.list.update(cx, |list, cx| {
             // Down from the search field goes into its results
             if list.focus_handle(cx).is_focused(window) { list.step(to, extend, cx) } else { list.enter(window, cx) }
@@ -364,13 +435,10 @@ impl Shell {
             .on_action(|_: &ToggleFullscreen, window, _| window.toggle_fullscreen())
             .on_action(|_: &ShowShortcuts, window, cx| show_shortcuts(window, cx))
             .on_action(|_: &Undo, _, cx| list::undo(cx))
-            .on_action(cx.listener(|this, _: &FindInList, window, cx| {
-                nav::open_tab(Tab::Watchlist, cx);
-                this.toolbar.update(cx, |bar, cx| bar.focus_search(window, cx));
-            }))
-            .on_action(|_: &GridView, _, cx| set_mode(Mode::Grid, cx))
-            .on_action(|_: &CompactView, _, cx| set_mode(Mode::Compact, cx))
-            .on_action(|_: &TableView, _, cx| set_mode(Mode::Table, cx))
+            .on_action(cx.listener(|this, _: &FindInList, window, cx| this.find(window, cx)))
+            .on_action(cx.listener(|this, _: &GridView, _, cx| this.set_mode(Mode::Grid, cx)))
+            .on_action(cx.listener(|this, _: &CompactView, _, cx| this.set_mode(Mode::Compact, cx)))
+            .on_action(cx.listener(|this, _: &TableView, _, cx| this.set_mode(Mode::Table, cx)))
             .on_action(|_: &SelectAll, _, cx| {
                 if store::nav(cx).on_list() {
                     let ids = store::list(cx).shown_ids();

@@ -18,6 +18,7 @@ use super::table;
 use crate::features::anime_menu;
 use crate::model::columns::Column;
 use crate::model::episodes::EpisodeBar;
+use crate::model::navigation::Tab;
 use crate::model::rows::{scroll_into, Kind, Layout, Mode, Rows, GAP, PAD};
 use crate::model::selection::Move;
 use crate::model::watchlist::Scope;
@@ -71,7 +72,7 @@ impl ListView {
         store::follow(&[Store::List, Store::Session, Store::Prefs], cx);
         let nav = store::nav_entity(cx);
         cx.observe(&nav, |this, nav, cx| {
-            let to = nav.update(cx, |nav, _| nav.scroll_to.take());
+            let to = nav.update(cx, |nav, _| nav.scroll_to.take_if(|_| nav.tab == Tab::Watchlist));
             if let Some(to) = to {
                 this.jump = Some(to);
                 cx.notify();
@@ -86,7 +87,7 @@ impl ListView {
             }
         })
         .detach();
-        let jump = nav.update(cx, |nav, _| nav.scroll_to.take());
+        let jump = nav.update(cx, |nav, _| nav.scroll_to.take_if(|_| nav.tab == Tab::Watchlist));
         Self {
             focus: cx.focus_handle(),
             covers: cx.new(|cx| CoverCache::new(96, cx)),

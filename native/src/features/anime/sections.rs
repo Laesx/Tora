@@ -98,7 +98,7 @@ fn character_card(who: &CharacterRole, language: &str, links: &PeopleLinks) -> D
             .flex_col()
             .justify_between()
             .py(px(2.))
-            .child(div().text_size(px(12.)).line_height(px(16.)).font_weight(FontWeight::SEMIBOLD).line_clamp(2).child(name))
+            .child(div().text_size(px(12.)).line_height(px(16.)).font_weight(FontWeight::SEMIBOLD).line_clamp(2).text_ellipsis().child(name))
             .child(div().text_size(px(10.5)).text_color(c(TEXT_MUTED)).truncate().child(below))
     };
     div()
@@ -277,7 +277,7 @@ impl AnimePage {
                     .text_size(px(13.))
                     .line_height(px(20.))
                     .text_color(c(TEXT_SECONDARY))
-                    .when(!open, |el| el.line_clamp(5))
+                    .when(!open, |el| el.line_clamp(5).text_ellipsis())
                     .child(text),
             )
             .when(long, |el| {
@@ -336,7 +336,7 @@ impl AnimePage {
             ("Episodes", Some(text(a.episodes.map_or("?".into(), |n| n.to_string())))),
             ("Duration", a.duration.map(|n| text(format!("{n} min")))),
             ("Status", Some(text(enum_label(&a.airing_status)))),
-            ("Season", (season != "—" && !season.is_empty()).then(|| text(season))),
+            ("Season", (!season.is_empty()).then(|| div().flex().child(crate::features::seasons::link(a)).into_any_element())),
             ("Aired", aired),
             ("Source", source),
             ("Studios", companies(true).or_else(|| (!a.studios.is_empty()).then(|| text(a.studios.join(", "))))),

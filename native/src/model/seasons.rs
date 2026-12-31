@@ -2,8 +2,10 @@
 //! Winter = Jan–Mar, Spring = Apr–Jun, Summer = Jul–Sep, Fall = Oct–Dec.
 
 use chrono::{Datelike, NaiveDate};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
 pub enum Season {
     Winter,
     Spring,
@@ -24,15 +26,13 @@ impl Season {
     }
 }
 
-/// Ordered by time. For the Seasons tab (phase 5).
-#[allow(dead_code)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// Ordered by time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct SeasonKey {
     pub year: i32,
     pub season: Season,
 }
 
-#[allow(dead_code)]
 impl SeasonKey {
     pub fn of(date: NaiveDate) -> Self {
         Self { year: date.year(), season: Season::ALL[date.month0() as usize / 3] }

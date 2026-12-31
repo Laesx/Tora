@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::seasons::SeasonKey;
 use super::watchlist::View;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -61,8 +62,8 @@ impl Tab {
     /// The roadmap phase that brings it; `None` when it is here
     pub fn arrives_in(self) -> Option<u8> {
         match self {
-            Self::Watchlist | Self::NowPlaying => None,
-            Self::Seasons | Self::Search | Self::Schedule | Self::History | Self::Stats => Some(5),
+            Self::Watchlist | Self::NowPlaying | Self::Seasons | Self::Search | Self::Schedule => None,
+            Self::History | Self::Stats => Some(5),
             Self::Torrents => Some(6),
         }
     }
@@ -84,6 +85,18 @@ impl Sheet {
     }
 }
 
+/// What the tabs show, apart from the anime list.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Pages {
+    /// `None`: the one that airs now
+    pub season: Option<SeasonKey>,
+    /// What was searched on the tracker
+    pub search: String,
+    /// The Schedule: weeks from this one
+    pub week: i32,
+}
+
 /// What the user would call "the page": enough to bring it back.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -91,6 +104,7 @@ pub struct Location {
     pub tab: Tab,
     /// What the anime list shows
     pub list: View,
+    pub pages: Pages,
     pub sheet: Option<Sheet>,
     /// The anime open in the drawer
     pub drawer: Option<i64>,
@@ -100,8 +114,15 @@ pub struct Location {
 impl Location {
     /// The same page, wherever it was scrolled to
     fn same_page(&self, other: &Self) -> bool {
-        let list = self.tab != Tab::Watchlist || self.list == other.list;
-        self.tab == other.tab && self.sheet == other.sheet && self.drawer == other.drawer && list
+        let (a, b) = (&self.pages, &other.pages);
+        let tab = match self.tab {
+            Tab::Watchlist => self.list == other.list,
+            Tab::Seasons => a.season == b.season,
+            Tab::Search => a.search == b.search,
+            Tab::Schedule => a.week == b.week,
+            _ => true,
+        };
+        self.tab == other.tab && self.sheet == other.sheet && self.drawer == other.drawer && tab
     }
 }
 
