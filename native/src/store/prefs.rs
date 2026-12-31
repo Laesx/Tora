@@ -79,6 +79,8 @@ pub struct Data {
     pub continue_list: Option<String>,
     pub seasons: SeasonPrefs,
     pub schedule: SchedulePrefs,
+    /// The stats count activity imported from the tracker too
+    pub stats_import: bool,
 }
 
 impl Default for Data {
@@ -108,6 +110,7 @@ impl Default for Data {
             continue_list: None,
             seasons: SeasonPrefs::default(),
             schedule: SchedulePrefs::default(),
+            stats_import: false,
         }
     }
 }

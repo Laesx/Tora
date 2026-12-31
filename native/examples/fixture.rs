@@ -14,10 +14,10 @@
 use std::collections::HashMap;
 
 use chrono::Datelike as _;
-use tora_core::db::{AnimeEntry, Database, ListOwner, TrackerAccount};
+use tora_core::db::{AniListHistoryState, AnimeEntry, Database, ImportStatus, ListOwner, TrackerAccount};
 use tora_core::trackers::{
-    AiringScheduleItem, CharacterRole, MediaDetails, MediaMetadata, MediaRanking, MediaRecommendation, MediaRelation, MediaTag,
-    RemoteListMembership, SeasonalAnime, StaffRole, StudioRef, VoiceActor,
+    ActivityMedia, AiringScheduleItem, CharacterRole, MediaDetails, MediaMetadata, MediaRanking, MediaRecommendation, MediaRelation, MediaTag,
+    RemoteListActivity, RemoteListMembership, SeasonalAnime, StaffRole, StudioRef, VoiceActor,
 };
 
 const COVERS: &[&str] = &[
@@ -316,6 +316,45 @@ fn main() {
         }
         db.add_library_folder(&library.to_string_lossy(), None).expect("add the library folder");
         db.scan_all_library_folders().expect("scan the library folder");
+    }
+    // Activity from before Tora: `--import done`, or `half` for one that was paused
+    if let Some(how) = args.iter().position(|a| a == "--import").and_then(|i| args.get(i + 1)) {
+        let mut items = Vec::new();
+        for (i, e) in entries.iter().take(150).enumerate() {
+            let start = now - 86_400 * (400 + (i as i64 * 53) % 1500);
+            for part in 0..(e.user_progress / 3).min(8) {
+                let (from, to) = (part * 3 + 1, part * 3 + 3);
+                items.push(RemoteListActivity {
+                    id: (i as i64) * 100 + part as i64 + 1,
+                    media_id: e.id,
+                    status: if i % 9 == 0 { "rewatched episode" } else { "watched episode" }.into(),
+                    progress_from: Some(from),
+                    progress_to: Some(to),
+                    created_at: start + part as i64 * 86_400 * 7 + (i as i64 * 1931) % 40_000,
+                    media: ActivityMedia {
+                        title_romaji: e.title_romaji.clone(),
+                        title_english: None,
+                        title_native: None,
+                        cover: String::new(),
+                        format: None,
+                        episodes: e.episodes,
+                    },
+                });
+            }
+        }
+        let times = || items.iter().map(|i| i.created_at);
+        let (oldest, newest) = (times().min().unwrap_or(now), times().max().unwrap_or(now));
+        let done = how == "done";
+        let state = AniListHistoryState {
+            status: if done { ImportStatus::Done } else { ImportStatus::Paused },
+            cursor: Some(if done { oldest } else { (oldest + newest) / 2 }),
+            newest_at: Some(newest),
+            earliest_at: Some(oldest),
+            fetched: items.len() as u32,
+            finished_at: done.then_some(now - 7200),
+            ..AniListHistoryState::default()
+        };
+        db.store_anilist_activities(&items, Some(&state)).expect("write the imported activity");
     }
     if args.iter().any(|a| a == "--accounts") {
         // The last one is in use, and the first to sign in takes over the list

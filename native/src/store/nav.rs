@@ -3,6 +3,7 @@
 use gpui::App;
 
 use super::{list_entity, nav_entity, prefs};
+use crate::model::history::HistoryPage;
 use crate::model::navigation::{Direction, History, Location, Pages, Sheet, Tab};
 use crate::model::seasons::SeasonKey;
 
@@ -137,6 +138,11 @@ pub fn open_season(season: SeasonKey, cx: &mut App) {
 
 pub fn search(text: String, cx: &mut App) {
     turn(Tab::Search, |p| p.search = text, cx)
+}
+
+/// The history as `page` says; from another tab, or for one anime's episodes.
+pub fn open_history(page: HistoryPage, cx: &mut App) {
+    turn(Tab::History, |p| p.history = page, cx)
 }
 
 /// The list, for another view of it: call before changing what it shows.

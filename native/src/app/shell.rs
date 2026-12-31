@@ -16,7 +16,9 @@ use super::activity_cards::ActivityCards;
 use super::keymap::{self, *};
 use super::sidebar::{self, Sidebar};
 use crate::features::anime_menu;
+use crate::features::history::HistoryTab;
 use crate::features::schedule::Schedule;
+use crate::features::stats::Stats;
 use crate::features::search::Search;
 use crate::features::seasons::Seasons;
 use crate::features::nowplaying::banner::{self, Banner};
@@ -52,6 +54,8 @@ pub struct Shell {
     seasons: Entity<Seasons>,
     search: Entity<Search>,
     schedule: Entity<Schedule>,
+    history: Entity<HistoryTab>,
+    stats: Entity<Stats>,
     sheet: Entity<SheetHost>,
     drawer: Entity<Drawer>,
     settings: Entity<Settings>,
@@ -130,6 +134,8 @@ impl Shell {
             seasons: cx.new(|cx| Seasons::new(window, cx)),
             search: cx.new(|cx| Search::new(window, cx)),
             schedule: cx.new(Schedule::new),
+            history: cx.new(|cx| HistoryTab::new(window, cx)),
+            stats: cx.new(Stats::new),
             sheet: cx.new(|cx| SheetHost::new(window, cx)),
             drawer: cx.new(|cx| Drawer::new(window, cx)),
             settings: cx.new(|cx| Settings::new(window, cx)),
@@ -226,6 +232,8 @@ impl Shell {
             Tab::Seasons => return self.seasons.clone().cached(whole).into_any_element(),
             Tab::Search => return self.search.clone().cached(whole).into_any_element(),
             Tab::Schedule => return self.schedule.clone().cached(whole).into_any_element(),
+            Tab::History => return self.history.clone().cached(whole).into_any_element(),
+            Tab::Stats => return self.stats.clone().cached(whole).into_any_element(),
             _ => {}
         }
         match tab.arrives_in() {
@@ -347,6 +355,7 @@ impl Shell {
                 Tab::NowPlaying => self.now_playing.update(cx, |p, cx| p.back(cx)),
                 Tab::Seasons => self.seasons.update(cx, |p, cx| p.back(window, cx)),
                 Tab::Search => self.search.update(cx, |p, cx| p.back(cx)),
+                Tab::History => self.history.update(cx, |p, cx| p.back(window, cx)),
                 _ => false,
             };
             self.focus_page(window, cx);
@@ -370,6 +379,8 @@ impl Shell {
                 Tab::Seasons => self.seasons.focus_handle(cx),
                 Tab::Search => self.search.focus_handle(cx),
                 Tab::Schedule => self.schedule.focus_handle(cx),
+                Tab::History => self.history.focus_handle(cx),
+                Tab::Stats => self.stats.focus_handle(cx),
                 _ => self.focus.clone(),
             },
         };
@@ -383,6 +394,7 @@ impl Shell {
         match nav.tab {
             Tab::Seasons if here => self.seasons.update(cx, |p, cx| p.focus_text(window, cx)),
             Tab::Search if here => self.search.update(cx, |p, cx| p.focus_text(window, cx)),
+            Tab::History if here => self.history.update(cx, |p, cx| p.focus_text(window, cx)),
             _ => {
                 nav::open_tab(Tab::Watchlist, cx);
                 self.toolbar.update(cx, |bar, cx| bar.focus_search(window, cx));
@@ -402,6 +414,7 @@ impl Shell {
         match store::nav(cx).tab {
             Tab::Seasons => return self.seasons.update(cx, |p, cx| p.enter(window, cx)),
             Tab::Search => return self.search.update(cx, |p, cx| p.enter(window, cx)),
+            Tab::History => return window.focus(&self.history.focus_handle(cx), cx),
             _ => {}
         }
         self.list.update(cx, |list, cx| {

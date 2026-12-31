@@ -62,9 +62,8 @@ impl Tab {
     /// The roadmap phase that brings it; `None` when it is here
     pub fn arrives_in(self) -> Option<u8> {
         match self {
-            Self::Watchlist | Self::NowPlaying | Self::Seasons | Self::Search | Self::Schedule => None,
-            Self::History | Self::Stats => Some(5),
             Self::Torrents => Some(6),
+            _ => None,
         }
     }
 }
@@ -95,6 +94,7 @@ pub struct Pages {
     pub search: String,
     /// The Schedule: weeks from this one
     pub week: i32,
+    pub history: super::history::HistoryPage,
 }
 
 /// What the user would call "the page": enough to bring it back.
@@ -120,6 +120,7 @@ impl Location {
             Tab::Seasons => a.season == b.season,
             Tab::Search => a.search == b.search,
             Tab::Schedule => a.week == b.week,
+            Tab::History => a.history == b.history,
             _ => true,
         };
         self.tab == other.tab && self.sheet == other.sheet && self.drawer == other.drawer && tab

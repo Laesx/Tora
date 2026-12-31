@@ -94,6 +94,8 @@ pub const OPTIONS: &[Opt] = &[
     opt(Section::Tracker, "Accounts", &["sign in", "sign out", "login", "logout", "anilist", "myanimelist", "mal"]),
     opt(Section::Tracker, "Add an account", &["sign in", "login", "anilist", "myanimelist", "mal"]),
     opt(Section::Tracker, "Score format", &["rating", "stars", "points"]),
+    opt(Section::Tracker, "Imported history", &["activity", "import", "anilist", "episodes"]),
+    opt(Section::Tracker, "Keep it updated", &["history", "activity", "import"]),
     opt(Section::Tracker, "What each tracker supports", &["features", "anilist", "myanimelist"]),
     opt(Section::Library, "Folders", &["library", "files", "episodes", "add", "remove", "drive", "offline"]),
     opt(Section::Library, "Scan network folders", &["nas", "share", "rclone", "interval", "mount"]),
@@ -203,7 +205,7 @@ fn button(id: impl Into<gpui::ElementId>, name: &'static str, label: impl Into<S
 
 impl Settings {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        store::follow(&[Store::Session, Store::Prefs, Store::Activity], cx);
+        store::follow(&[Store::Session, Store::Prefs, Store::Activity, Store::Records], cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
         let accent = cx.new(|cx| ColorPickerState::new(window, cx));
         let subscriptions = vec![

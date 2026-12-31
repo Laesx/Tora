@@ -5,13 +5,15 @@ use gpui_component::spinner::Spinner;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::Sizable as _;
 use tora_core::db::storage::StoredAccount;
+use tora_core::db::ImportStatus;
 use tora_core::trackers::{TrackerDescriptor, TrackerFeature};
 
 use super::{button, Group, Row, Settings};
 use crate::app::sidebar::{avatar, confirm_sign_out};
-use crate::model::format::plural;
+use crate::features::history::import;
+use crate::model::format::{grouped, plural};
 use crate::store::session::{self, account_name, tracker_label};
-use crate::store;
+use crate::store::{self, records};
 use crate::ui::dialogs::ask;
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, open_link, tag};
@@ -160,7 +162,8 @@ impl Settings {
         let format = s.score_format;
         let tracker = s.tracker_name();
         let example = format.label_of(85.);
-        vec![
+        let history = self.imported(cx);
+        let mut groups = vec![
             Group {
                 title: "Accounts",
                 rows: vec![
@@ -183,6 +186,62 @@ impl Settings {
                     Row::wide("What each tracker supports", "What the tracker in use lacks is hidden or turned off.", support(&trackers)),
                 ],
             },
-        ]
+        ];
+        groups.extend(history);
+        groups
+    }
+
+    /// Bringing the user's activity on the tracker into the history.
+    fn imported(&self, cx: &Context<Self>) -> Option<Group> {
+        if !records::supported(cx) {
+            return None;
+        }
+        let tracker = store::session(cx).tracker_name();
+        let r = store::records(cx);
+        let done = r.status.state.status == ImportStatus::Done;
+        let keep = store::session(cx).settings.anilist_history_enabled;
+        let mut rows = Vec::new();
+        let control = match import::strip(cx) {
+            Some(strip) => strip,
+            None if done => {
+                let dates = store::session(cx).dates();
+                let mut text = format!("{} episodes imported", grouped(r.status.episode_count as u64));
+                if let Some(at) = r.status.state.last_refreshed_at.or(r.status.state.finished_at) {
+                    text += &format!(", last read {}", dates.exact(at));
+                }
+                let refreshing = r.refreshing;
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().flex_1().text_size(px(12.5)).child(text))
+                    .when(refreshing, |el| el.child(Spinner::new().small()))
+                    .when(!refreshing && store::session(cx).signed_in(), |el| {
+                        el.child(button("history-now", "refresh-cw", "Update now").on_click(|_, _, cx| records::refresh(cx)))
+                    })
+            }
+            None => div().text_size(px(12.5)).text_color(c(TEXT_MUTED)).child(format!("Sign in to {tracker} to import it.")),
+        };
+        rows.push(Row::wide(
+            "Imported history",
+            format!("What you watched before Tora, from your activity on {tracker}. It stays on this computer and is never sent anywhere."),
+            control,
+        ));
+        if done {
+            rows.push(Row::new(
+                "Keep it updated",
+                format!("Adds what you mark as watched elsewhere, after each sync with {tracker}."),
+                super::playback::toggle("keep-history", keep, |s, on| s.anilist_history_enabled = on),
+            ));
+        }
+        if r.has_import() && !r.status.active {
+            let delete = button("history-delete", "trash", "Delete").text_color(c(ROSE_400)).on_click(move |_, window, cx| {
+                let title = "Delete the imported history?";
+                let text = format!("Your activity on {tracker} and what Tora logged itself stay as they are.");
+                ask(title, text, "Delete", true, records::clear, window, cx);
+            });
+            rows.push(Row::new("Delete the imported history", "It can be imported again.", delete));
+        }
+        Some(Group { title: "History", rows })
     }
 }

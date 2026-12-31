@@ -8,7 +8,7 @@ use tora_core::library::progress::{ScanProgress, ScanResult};
 use tora_core::sync::SyncSummary;
 
 use super::activity::{self, End};
-use super::{list, nav, playing, session, toast, Tone};
+use super::{list, nav, playing, records, session, toast, Tone};
 use crate::model::dates::now_unix;
 use crate::model::format::{duration_ms, unreachable};
 use crate::model::scores::ScoreFormat;
@@ -70,6 +70,7 @@ fn handle(event: CoreEvent, cx: &mut App) {
         CoreEvent::AccountSwitched(switch) => {
             list::switched(cx);
             nav::reset(cx);
+            records::load(cx);
             session::reload_score_format(cx);
             session::edit(cx, |s| s.last_synced = None);
             let first = if switch.new_account { ". Its list is being downloaded" } else { "" };
@@ -93,13 +94,15 @@ fn handle(event: CoreEvent, cx: &mut App) {
             toast(cx, Tone::Info, format!("Anime relations updated ({last_modified})"));
         }
         CoreEvent::PlaybackChanged(now) => playing::changed(now.map(|s| *s), cx),
-        CoreEvent::PlaybackScrobbled(session) => playing::scrobbled(&session, cx),
+        CoreEvent::PlaybackScrobbled(session) => {
+            playing::scrobbled(&session, cx);
+            records::changed(cx);
+        }
+        CoreEvent::HistoryProgress(status) => records::progress(status, cx),
+        CoreEvent::HistoryUpdated { .. } => records::load(cx),
         CoreEvent::NowPlayingLabel(label) => playing::set_label(label, cx),
         // Their screens come in later phases (docs/native-ui-roadmap.md)
-        CoreEvent::TorrentFeedsRefreshed { .. }
-        | CoreEvent::TorrentsAutoDownloaded(_)
-        | CoreEvent::HistoryProgress(_)
-        | CoreEvent::HistoryUpdated { .. } => {}
+        CoreEvent::TorrentFeedsRefreshed { .. } | CoreEvent::TorrentsAutoDownloaded(_) => {}
     }
 }
 

@@ -77,6 +77,19 @@ pub fn unreachable(error: &str) -> Option<String> {
     Some(format!("{name} can't be reached"))
 }
 
+/// "12,345"
+pub fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(d);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

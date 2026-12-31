@@ -15,7 +15,7 @@ use crate::model::anime_page::{
 };
 use crate::model::dates::{local, now_unix};
 use crate::model::details::relation_label;
-use crate::model::format::relative;
+use crate::model::format::{grouped, relative};
 use crate::model::navigation::Sheet;
 use crate::model::seasons::season_text;
 use crate::model::status::{status_label, Status};
@@ -300,7 +300,7 @@ impl AnimePage {
         let meta = anime.metadata.clone().unwrap_or_default();
         let text = |t: String| div().child(t).into_any_element();
         let percent = |n: Option<u32>| n.filter(|n| *n > 0).map(|n| text(format!("{n}%")));
-        let thousands = |n: Option<u32>| n.map(|n| text(grouped(n)));
+        let thousands = |n: Option<u32>| n.map(|n| text(grouped(n as u64)));
         let companies = |main: bool| {
             let all: Vec<_> = meta.studios.iter().filter(|x| x.is_animation_studio == main).collect();
             (!all.is_empty()).then(|| {
@@ -713,7 +713,13 @@ impl AnimePage {
                         .child(episodes_label(pass.iter().map(|e| e.episode))),
                 )
         });
-        Some(div().flex().flex_col().gap(px(9.)).children(rows).into_any_element())
+        let rows: Vec<_> = rows.collect();
+        let open = self.anime(cx).map(|a| (a.entry.id, session(cx).titles().title(&a.entry).to_string()));
+        let open = open.map(|(id, title)| {
+            text_button("open-history", "Open in History")
+                .on_click(move |_, _, cx| crate::features::history::open_anime(id, title.clone(), cx))
+        });
+        Some(div().flex().flex_col().gap(px(9.)).children(rows).child(div().flex().children(open)).into_any_element())
     }
 
     /// Related anime in one row across the page; the rest behind "+N more".
@@ -768,15 +774,3 @@ impl AnimePage {
     }
 }
 
-/// 1234567 → "1,234,567"
-fn grouped(n: u32) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, d) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(d);
-    }
-    out
-}

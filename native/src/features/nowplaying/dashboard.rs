@@ -33,7 +33,12 @@ pub struct Dashboard {
 
 /// A small cover in a rounded box.
 pub fn thumb(a: &AnimeEntry, width: f32, height: f32) -> Div {
-    let url = optimized_cover_url(&a.cover_image, false);
+    cover(&a.cover_image, width, height)
+}
+
+/// A small cover from its address, which may be missing.
+pub fn cover(url: &str, width: f32, height: f32) -> Div {
+    let url = optimized_cover_url(url, false);
     div().flex_none().relative().w(px(width)).h(px(height)).rounded(px(7.)).bg(c(BG_ELEVATED)).when(!url.is_empty(), |el| {
         el.child(img(SharedString::from(url)).size_full().rounded(px(7.)).object_fit(ObjectFit::Cover))
     })

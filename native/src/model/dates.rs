@@ -153,6 +153,13 @@ impl DateStyle {
     }
 
     /// "4 November" / "November 4"
+    /// "4 November 2026", "November 4, 2026"
+    pub fn written(&self, d: NaiveDate, short: bool) -> String {
+        let day = self.day_month(d, short);
+        let comma = if day.ends_with(|c: char| c.is_ascii_digit()) { "," } else { "" };
+        format!("{day}{comma} {}", d.year())
+    }
+
     pub fn day_month(&self, d: NaiveDate, short: bool) -> String {
         let name = MONTHS[d.month0() as usize];
         let name = if short { &name[..3] } else { name };
@@ -171,13 +178,13 @@ impl DateStyle {
     /// "Wednesday, 4 November 2026 at 21:30" (tooltips)
     pub fn exact(&self, unix: i64) -> String {
         let t = local(unix);
-        format!("{}, {} {} at {}", t.format("%A"), self.day_month(t.date(), false), t.year(), self.time(t))
+        format!("{}, {} at {}", t.format("%A"), self.written(t.date(), false), self.time(t))
     }
 
     /// AniList's dates with unknown parts: "4 Jul 2026", "Jul 2026", "2026".
     pub fn fuzzy(&self, value: &str) -> String {
         if let Some(d) = parse_iso(value) {
-            return format!("{} {}", self.day_month(d, true), d.year());
+            return self.written(d, true);
         }
         match parse_iso(&format!("{value}-01")) {
             Some(d) => format!("{} {}", &MONTHS[d.month0() as usize][..3], d.year()),
@@ -253,7 +260,7 @@ mod tests {
         assert_eq!(s.iso("2026-11-04"), "04/11/2026");
         assert_eq!(s.iso("2026"), "2026");
         assert_eq!(["2026-07-04", "2026-07", "2026"].map(|d| s.fuzzy(d)), ["4 Jul 2026", "Jul 2026", "2026"]);
-        assert_eq!(style("en-US").fuzzy("2026-07-04"), "Jul 4 2026");
+        assert_eq!(style("en-US").fuzzy("2026-07-04"), "Jul 4, 2026");
     }
 
     #[test]
