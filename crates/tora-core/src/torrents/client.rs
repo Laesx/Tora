@@ -322,6 +322,26 @@ fn registry_qbittorrent() -> Option<PathBuf> {
     None
 }
 
+/// The program inside a macOS app (`qBittorrent.app/Contents/MacOS/qbittorrent`); any other path as it is.
+fn program_of(path: &Path) -> Option<PathBuf> {
+    if !(cfg!(target_os = "macos") && path.is_dir()) {
+        return path.is_file().then(|| path.to_path_buf());
+    }
+    let name = path.file_stem()?.to_string_lossy().to_lowercase();
+    let programs: Vec<PathBuf> =
+        std::fs::read_dir(path.join("Contents/MacOS")).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+    let named = programs.iter().find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase() == name));
+    named.or(programs.first()).cloned()
+}
+
+#[cfg(target_os = "macos")]
+fn program_files_qbittorrent() -> Option<PathBuf> {
+    let own = std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Applications"));
+    let folders = [Some(PathBuf::from("/Applications")), own];
+    folders.into_iter().flatten().find_map(|dir| program_of(&dir.join("qBittorrent.app")))
+}
+
+#[cfg(not(target_os = "macos"))]
 fn program_files_qbittorrent() -> Option<PathBuf> {
     ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"]
         .iter()
@@ -334,8 +354,8 @@ fn program_files_qbittorrent() -> Option<PathBuf> {
 pub fn detect_app(custom_path: &str) -> DetectedApp {
     let found = {
         let custom = custom_path.trim();
-        if !custom.is_empty() && Path::new(custom).is_file() {
-            Some((PathBuf::from(custom), "custom"))
+        if let Some(program) = (!custom.is_empty()).then(|| program_of(Path::new(custom))).flatten() {
+            Some((program, "custom"))
         } else {
             association_exe()
                 .map(|p| (p, "association"))
@@ -395,8 +415,9 @@ pub fn is_process_running(exe_name: &str) -> bool {
 }
 
 #[cfg(not(windows))]
-pub fn is_process_running(_exe_name: &str) -> bool {
-    false
+pub fn is_process_running(exe_name: &str) -> bool {
+    let found = Command::new("pgrep").args(["-i", "-x", exe_name]).stdout(std::process::Stdio::null()).status();
+    found.is_ok_and(|status| status.success())
 }
 
 /// Starts the torrent app as a child of the desktop shell (Explorer), as if opened from the Start menu, so it

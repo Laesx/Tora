@@ -20,7 +20,7 @@ pub struct FeedRelease {
     pub feeds: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct BoardRelease {
     pub key: String,
     pub title: String,
@@ -60,7 +60,7 @@ pub struct BoardRelease {
     pub outside_tier: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct AnimeReleaseCard {
     /// Stable card id: `anime:<id>` or `title:<normalized anitomy title>`.
     pub key: String,
@@ -76,7 +76,7 @@ pub struct AnimeReleaseCard {
     pub releases: Vec<BoardRelease>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct TorrentBoard {
     pub cards: Vec<AnimeReleaseCard>,
     /// Labels of the global priority tiers, in order (for "tier" badges).
@@ -395,9 +395,18 @@ pub fn build_board(input: &BoardInput) -> TorrentBoard {
         }
     }
 
-    // One release per (anime, episode): the best tier, then resolution / seeders.
-    for ((ci, _, _), idxs) in candidates {
+    // One release per (anime, episode): the best tier, then resolution / seeders. None when one of them (or a
+    // batch with it) was already sent: until its file is on disk the next one would be downloaded too.
+    for ((ci, episode, episode_end), idxs) in candidates {
         let card = &cards[ci];
+        let covered = episode.is_some_and(|from| {
+            let to = episode_end.unwrap_or(from);
+            let covers = |r: &BoardRelease| r.episode.is_some_and(|e| e <= from && r.episode_end.unwrap_or(e) >= to);
+            card.releases.iter().any(|r| r.sent && covers(r))
+        });
+        if covered {
+            continue;
+        }
         let has_override = card.fansub_override.is_some();
         let best_tier = idxs.iter().filter_map(|&i| card.releases[i].tier).min();
         let pool: Vec<usize> = match best_tier {
@@ -559,6 +568,16 @@ mod tests {
         };
         let b = build(&f, &rel, &[], &sp_only, &[], &HashSet::new());
         assert_eq!(selected(card(&b, 171018)), vec![DANDA_SP.to_string()]);
+    }
+
+    #[test]
+    fn an_episode_is_sent_once() {
+        let f = fixture();
+        let rel = releases(&[(DANDA_SP, "a1", 500), (DANDA_ERAI, "a3", 50), (DANDA_OTHER, "a4", 5)]);
+        let key = |title: &str| rel.iter().find(|r| r.release.title == title).unwrap().release.key();
+        // Erai-raws was sent: SubsPlease's release of the same episode isn't next
+        let b = build(&f, &rel, &[], &default_priority(), &[], &HashSet::from([key(DANDA_ERAI)]));
+        assert_eq!(selected(card(&b, 171018)), vec![DANDA_OTHER.to_string()]);
     }
 
     #[test]
