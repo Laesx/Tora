@@ -155,6 +155,8 @@ pub enum ChangeSource {
     Batch,
     Add,
     Scrobble,
+    /// Undo: the state is written exactly as given, nothing is derived from it.
+    Restore,
 }
 
 /// A requested change to one entry's user state. `None` fields are left unchanged.
@@ -190,6 +192,22 @@ impl UserStateChange {
             anime_id,
             source,
             ..Default::default()
+        }
+    }
+
+    /// Puts an entry back to how it was: every user field, its folder and its own aliases.
+    pub fn restore(before: &AnimeEntry) -> Self {
+        Self {
+            status: Some(before.user_status.clone()),
+            progress: Some(before.user_progress),
+            score: Some(before.user_score),
+            repeats: Some(before.user_repeats),
+            notes: Some(before.user_notes.clone()),
+            started_at: Some(before.user_started_at.clone().unwrap_or_default()),
+            completed_at: Some(before.user_completed_at.clone().unwrap_or_default()),
+            custom_folder: Some(before.custom_folder.clone()),
+            synonyms: Some(before.custom_synonyms.clone()),
+            ..Self::new(before.id, ChangeSource::Restore)
         }
     }
 
@@ -263,7 +281,8 @@ fn clean_opt(value: Option<&str>) -> Option<String> {
 /// - REPEATING → COMPLETED increments repeats (unless the caller changed repeats explicitly);
 /// - an explicit date (one that differs from the stored value) always wins; otherwise the first watched
 ///   episode (0 → ≥1) sets an empty `started_at` to today, and entering COMPLETED sets an empty `completed_at` to
-///   today (and an empty `started_at` to today too).
+///   today (and an empty `started_at` to today too);
+/// - a Restore change (undo) derives nothing.
 pub fn normalize_change(
     current: &AnimeEntry,
     change: &UserStateChange,
@@ -329,19 +348,20 @@ pub fn normalize_change(
     // Status
     let prev_status = current.user_status.as_str();
     let derives_always = matches!(change.source, ChangeSource::Scrobble | ChangeSource::Step);
+    let restore = change.source == ChangeSource::Restore;
     let status_explicit = !derives_always
         && requested_status
             .as_deref()
             .map_or(false, |s| s != prev_status);
     let mut status = requested_status.unwrap_or_else(|| prev_status.to_string());
-    if !status_explicit && progress != old_progress {
+    if !status_explicit && !restore && progress != old_progress {
         if total.map_or(false, |t| progress >= t) {
             status = STATUS_COMPLETED.to_string();
         } else if status == STATUS_PLANNING && progress >= 1 {
             status = STATUS_CURRENT.to_string();
         }
     }
-    let entering_completed = status == STATUS_COMPLETED && prev_status != STATUS_COMPLETED;
+    let entering_completed = !restore && status == STATUS_COMPLETED && prev_status != STATUS_COMPLETED;
 
     // Repeats
     let repeats_explicit = change
@@ -382,7 +402,7 @@ pub fn normalize_change(
         Some(v) if completed_explicit => v,
         _ => cur_completed,
     };
-    if !started_explicit && started_at.is_none() && old_progress == 0 && progress >= 1 {
+    if !started_explicit && !restore && started_at.is_none() && old_progress == 0 && progress >= 1 {
         started_at = Some(today.to_string());
     }
     if entering_completed {
@@ -486,7 +506,7 @@ pub fn write_local_change(
 
 /// Manual progress changes are logged to `watch_history` (scrobbles log themselves; adds are not watching).
 fn logs_manual_history(source: ChangeSource) -> bool {
-    matches!(source, ChangeSource::Manual | ChangeSource::Step | ChangeSource::Batch)
+    matches!(source, ChangeSource::Manual | ChangeSource::Step | ChangeSource::Batch | ChangeSource::Restore)
 }
 
 /// Blocking: normalize every id of a batch patch and write all states in one transaction.
@@ -1195,6 +1215,44 @@ impl TrackerSyncService {
             });
         }
         Ok(stored)
+    }
+
+    /// Undo: puts entries back to an earlier state, deleted ones included (local right away, queued and pushed
+    /// like any edit). Returns the stored entries.
+    pub async fn restore_entries(self: &Arc<Self>, before: Vec<AnimeEntry>) -> Result<Vec<AnimeEntry>, String> {
+        let today = today_string();
+        let (entries, signed_in) = self
+            .blocking(move |db| {
+                let signed_in = db.tracker_account()?.is_some();
+                let mut entries = Vec::with_capacity(before.len());
+                for old in before {
+                    if db.get_anime_entry_by_id(old.id).is_ok() {
+                        entries.push(write_local_change(db, &UserStateChange::restore(&old), &today, true)?);
+                        continue;
+                    }
+                    let mut entry = old;
+                    entry.updated_at = chrono::Utc::now().timestamp();
+                    entry.sync_pending = true;
+                    db.upsert_anime_entry(&entry)?;
+                    // Its queued deletion must not go out after the save below
+                    db.remove_pending_deletion(entry.id)?;
+                    let _ = db.match_unmatched_episodes_for_anime(entry.id);
+                    entries.push(db.get_anime_entry_by_id(entry.id)?);
+                }
+                Ok((entries, signed_in))
+            })
+            .await?;
+        self.sync_active_session(&entries);
+        let ids: Vec<i64> = entries.iter().filter(|e| e.sync_pending).map(|e| e.id).collect();
+        if signed_in && !ids.is_empty() {
+            let this = Arc::clone(self);
+            tokio::spawn(async move {
+                for id in ids {
+                    this.push_entry(id).await;
+                }
+            });
+        }
+        Ok(entries)
     }
 
     /// Delete entries locally right away. A tombstone per entry queues the AniList delete (flushed in the
@@ -2299,6 +2357,51 @@ mod tests {
         assert_eq!(st.user_progress, 1);
         assert_eq!(st.user_started_at.as_deref(), Some(TODAY));
         assert_eq!(st.user_completed_at, None);
+    }
+
+    #[test]
+    fn a_restore_is_exact() {
+        // Each of these would derive something as a manual change: dates, a repeat, progress 0
+        for (before, after) in [
+            (entry("COMPLETED", 12, Some(12)), entry("REPEATING", 0, Some(12))),
+            (entry("REPEATING", 5, Some(12)), entry("PAUSED", 5, Some(12))),
+            (entry("CURRENT", 12, Some(12)), entry("PLANNING", 0, Some(12))),
+        ] {
+            let st = normalize_change(&after, &UserStateChange::restore(&before), TODAY).unwrap();
+            assert_eq!((st.user_status, st.user_progress, st.user_repeats), (
+                before.user_status.clone(),
+                before.user_progress,
+                before.user_repeats
+            ));
+            assert_eq!((st.user_started_at, st.user_completed_at), (None, None));
+        }
+    }
+
+    #[tokio::test]
+    async fn undo_brings_back_edited_and_deleted_entries() {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        for id in [1, 2] {
+            let mut e = test_entry(id, &format!("Show {id}"));
+            e.user_status = "CURRENT".into();
+            e.user_progress = 3;
+            e.user_notes = "mine".into();
+            db.upsert_anime_entry(&e).unwrap();
+        }
+        let before: Vec<AnimeEntry> = [1, 2].map(|id| db.get_anime_entry_by_id(id).unwrap()).into();
+        let (svc, _events) = service(db.clone(), Arc::new(MockTracker::default()));
+        let mut edit = UserStateChange::new(1, ChangeSource::Manual);
+        edit.status = Some("COMPLETED".into());
+        svc.apply_local_update(edit).await.unwrap();
+        svc.delete_entries(vec![2]).await.unwrap();
+        assert_eq!(db.count_pending_deletions().unwrap(), 1);
+
+        let restored = svc.restore_entries(before).await.unwrap();
+        assert_eq!(restored.len(), 2);
+        for e in restored {
+            assert_eq!((e.user_status.as_str(), e.user_progress, e.user_notes.as_str()), ("CURRENT", 3, "mine"));
+            assert!(e.sync_pending && e.user_completed_at.is_none());
+        }
+        assert_eq!(db.count_pending_deletions().unwrap(), 0);
     }
 
     #[test]

@@ -4,7 +4,7 @@ The plan and its state: a box is ticked in the commit that finishes it.
 
 ## Context
 
-`feat/native-ui` holds a throwaway, read-only GPUI prototype (`native-gpui/`, about 4,000 lines) of three screens: watchlist grid, anime drawer, saga board. It runs at 60 Hz on Windows and 120 Hz on the Mac, and feels right by hand. The goal is to turn it into the real app and retire the React front-end (about 29,700 lines) and WebView2 / WebKit.
+`feat/native-ui` holds a throwaway, read-only GPUI prototype (then `native-gpui/`, now `native/`, about 4,000 lines) of three screens: watchlist grid, anime drawer, saga board. It runs at 60 Hz on Windows and 120 Hz on the Mac, and feels right by hand. The goal is to turn it into the real app and retire the React front-end (about 29,700 lines) and WebView2 / WebKit.
 
 **Decisions made (30 Dec 2026)**
 
@@ -62,7 +62,7 @@ Every phase ends in a build you can try on both systems. Sizes are relative.
 ### Phase 0: Groundwork (S)
 - [x] Merge the updated master into `feat/native-ui`.
 - [x] This roadmap and `media-detection.md` in the repo; the recommendation in `native-gpui/NOTES.md` updated.
-- [x] Spike on the Mac (`native-gpui/examples/shell_spike.rs`): `tray-icon` on GPUI's event loop, one instance, custom title bar. GPUI can't hide one window, so "hide to tray" closes it and opens it again from state kept outside it, which should also free its graphics memory.
+- [x] Spike on the Mac (`native/examples/shell_spike.rs`): `tray-icon` on GPUI's event loop, one instance, custom title bar. GPUI can't hide one window, so "hide to tray" closes it and opens it again from state kept outside it, which should also free its graphics memory.
 - [ ] The same spike on Windows, by hand.
 - [x] Mac parsing: Anitomy builds with Apple's compiler (`fix/apple-clang` in the fork, merged into `tora`) and passes the same corpus test as on Windows. Minimum macOS 13.3 (`.cargo/config.toml`).
 - [x] Mac app identifier: `io.github.laesx.tora`, and `io.github.laesx.tora.preview` for the preview. Windows keeps `Tora`.

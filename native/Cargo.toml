@@ -31,13 +31,18 @@ tora-core = { path = "../crates/tora-core" }
 rusqlite = { version = "0.32", features = ["bundled"] }
 anyhow = "1"
 log = "0.4"
+chrono = "0.4"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# NFKD for the search (compiled data; already in GPUI's tree)
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 
 [profile.release]
 # Same as a plain cargo release: no LTO, so the cold build time is comparable to an ordinary build.
 debug = false
 
 [dev-dependencies]
-chrono = "0.4"
 # The app shell spike (examples/shell_spike.rs)
 image = { version = "0.25", default-features = false, features = ["png"] }
 # On Linux without its default features: they need GTK, `ksni` talks to the desktop over D-Bus

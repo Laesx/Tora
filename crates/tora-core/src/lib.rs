@@ -1,5 +1,5 @@
 //! Tora's engine: everything that isn't the user interface. It never depends on a UI toolkit; the apps
-//! (`src-tauri`, `native-gpui`) call it and show what it reports.
+//! (`src-tauri`, `native`) call it and show what it reports.
 
 pub mod app;
 pub mod data_migration;

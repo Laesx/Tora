@@ -17,6 +17,8 @@
 mod covers;
 mod data;
 mod drawer;
+#[allow(dead_code)]
+mod model;
 mod motion;
 mod probe;
 mod saga;

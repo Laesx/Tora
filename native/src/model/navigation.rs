@@ -1,0 +1,214 @@
+//! Back / forward, like a browser's (port of `src/app/navigation.ts` and `useNavHistory.ts`).
+
+use serde::{Deserialize, Serialize};
+
+use super::watchlist::View;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tab {
+    NowPlaying,
+    #[default]
+    Watchlist,
+    Torrents,
+    Seasons,
+    Schedule,
+    Search,
+    History,
+    Stats,
+}
+
+impl Tab {
+    /// Sidebar order (Ctrl+1–8)
+    pub const ALL: [Self; 8] = [
+        Self::NowPlaying,
+        Self::Watchlist,
+        Self::Torrents,
+        Self::Seasons,
+        Self::Schedule,
+        Self::Search,
+        Self::History,
+        Self::Stats,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::NowPlaying => "Now Playing",
+            Self::Watchlist => "Anime List",
+            Self::Torrents => "Torrents",
+            Self::Seasons => "Seasons",
+            Self::Schedule => "Schedule",
+            Self::Search => "Search",
+            Self::History => "History",
+            Self::Stats => "Stats",
+        }
+    }
+
+    /// Extra search words of its "Go to" command
+    pub fn keywords(self) -> &'static [&'static str] {
+        match self {
+            Self::NowPlaying => &["playing", "player", "dashboard"],
+            Self::Watchlist => &["list", "library"],
+            Self::Torrents => &["nyaa", "download", "rss", "feed"],
+            Self::Seasons => &["seasonal", "browse"],
+            Self::Schedule => &["airing", "calendar", "timetable"],
+            Self::Search => &["anilist", "find"],
+            Self::History => &["watched", "scrobbles"],
+            Self::Stats => &["statistics", "activity", "backlog"],
+        }
+    }
+
+    /// The roadmap phase that brings it; `None` when it is here
+    pub fn arrives_in(self) -> Option<u8> {
+        match self {
+            Self::Watchlist => None,
+            Self::NowPlaying => Some(4),
+            Self::Seasons | Self::Search | Self::Schedule | Self::History | Self::Stats => Some(5),
+            Self::Torrents => Some(6),
+        }
+    }
+}
+
+/// What the user would call "the page": enough to bring it back.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Location {
+    pub tab: Tab,
+    /// What the anime list shows
+    pub list: View,
+    /// The anime open in the drawer
+    pub drawer: Option<i64>,
+    pub scroll: f32,
+}
+
+impl Location {
+    /// The same page, wherever it was scrolled to
+    fn same_page(&self, other: &Self) -> bool {
+        let list = self.tab != Tab::Watchlist || self.list == other.list;
+        self.tab == other.tab && self.drawer == other.drawer && list
+    }
+}
+
+const MAX_ENTRIES: usize = 10;
+
+#[derive(Default)]
+pub struct History {
+    back: Vec<Location>,
+    forward: Vec<Location>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Back,
+    Forward,
+}
+
+/// `loc` on top, replacing a top entry for the same page
+fn push_onto(stack: &mut Vec<Location>, loc: Location) {
+    stack.pop_if(|top| top.same_page(&loc));
+    stack.push(loc);
+    if stack.len() > MAX_ENTRIES {
+        stack.remove(0);
+    }
+}
+
+impl History {
+    /// Before every jump, with the page being left.
+    pub fn push(&mut self, leaving: Location) {
+        push_onto(&mut self.back, leaving);
+        self.forward.clear();
+    }
+
+    /// Goes back or forward from `current`; entries for the current page are skipped (a drawer opened and
+    /// closed again).
+    pub fn step(&mut self, dir: Direction, current: Location) -> Option<Location> {
+        let (from, to) = match dir {
+            Direction::Back => (&mut self.back, &mut self.forward),
+            Direction::Forward => (&mut self.forward, &mut self.back),
+        };
+        while let Some(target) = from.pop() {
+            if !target.same_page(&current) {
+                push_onto(to, current);
+                return Some(target);
+            }
+        }
+        None
+    }
+
+    /// Forgets the newest back entry (a drawer closed again: its page is the current one).
+    pub fn drop_top(&mut self) {
+        self.back.pop();
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn can(&self, dir: Direction) -> bool {
+        !match dir {
+            Direction::Back => &self.back,
+            Direction::Forward => &self.forward,
+        }
+        .is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(tab: Tab, drawer: Option<i64>, scroll: f32) -> Location {
+        Location { tab, drawer, scroll, ..Default::default() }
+    }
+
+    #[test]
+    fn back_and_forward_return_to_the_page_that_was_left() {
+        let mut h = History::default();
+        h.push(at(Tab::Watchlist, None, 300.));
+        h.push(at(Tab::Seasons, None, 0.));
+        let seasons = h.step(Direction::Back, at(Tab::Stats, None, 0.)).unwrap();
+        assert_eq!(seasons.tab, Tab::Seasons);
+        let list = h.step(Direction::Back, seasons.clone()).unwrap();
+        assert_eq!((list.tab, list.scroll), (Tab::Watchlist, 300.));
+        assert!(!h.can(Direction::Back));
+        assert_eq!(h.step(Direction::Forward, list).unwrap(), seasons);
+        assert_eq!(h.step(Direction::Forward, seasons).unwrap().tab, Tab::Stats);
+        assert!(!h.can(Direction::Forward));
+    }
+
+    #[test]
+    fn a_jump_forgets_forward() {
+        let mut h = History::default();
+        h.push(at(Tab::Watchlist, None, 0.));
+        let list = h.step(Direction::Back, at(Tab::Stats, None, 0.)).unwrap();
+        assert!(h.can(Direction::Forward));
+        h.push(list);
+        assert!(!h.can(Direction::Forward));
+    }
+
+    #[test]
+    fn entries_for_the_current_page_are_skipped() {
+        let mut h = History::default();
+        h.push(at(Tab::Stats, None, 0.));
+        h.push(at(Tab::Watchlist, None, 0.));
+        // The drawer opened (pushing the list) and closed again
+        let back = h.step(Direction::Back, at(Tab::Watchlist, None, 50.)).unwrap();
+        assert_eq!(back.tab, Tab::Stats);
+    }
+
+    #[test]
+    fn the_same_page_is_kept_once_and_the_stack_is_short() {
+        let mut h = History::default();
+        for scroll in [1., 2., 3.] {
+            h.push(at(Tab::Watchlist, None, scroll));
+        }
+        assert_eq!(h.back.len(), 1);
+        assert_eq!(h.back[0].scroll, 3.);
+        for id in 0..30 {
+            h.push(at(Tab::Watchlist, Some(id), 0.));
+        }
+        assert_eq!(h.back.len(), MAX_ENTRIES);
+        h.drop_top();
+        assert_eq!(h.back.last().unwrap().drawer, Some(28));
+    }
+}
