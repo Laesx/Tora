@@ -46,7 +46,7 @@ pub fn begin(cx: &mut App) {
         let started = started.await.unwrap_or_else(|e| Err(format!("It stopped unexpectedly: {e}")));
         cx.update(|cx| match started {
             Ok(core) => {
-                store::init(core, rx, launch.dirs, cx);
+                store::init(core, rx, cx);
                 restore_page(cx);
                 set_stage(Stage::Running, cx);
                 session::startup_scan(cx);

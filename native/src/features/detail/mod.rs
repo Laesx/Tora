@@ -281,6 +281,7 @@ impl Drawer {
 
 impl Render for Drawer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::dev::probe::drawer_rendered();
         let docked = docked(window, cx);
         if docked || cx.reduce_motion() {
             let to = self.slide.target();

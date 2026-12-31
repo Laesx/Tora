@@ -69,6 +69,14 @@ pub fn plural(n: usize, word: &str) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
+/// What to tell about a tracker that couldn't be reached, without the request behind it; `None` for other
+/// errors, whose own words help.
+pub fn unreachable(error: &str) -> Option<String> {
+    let (before, _) = error.split_once(" network error")?;
+    let name = before.rsplit(": ").next()?;
+    Some(format!("{name} can't be reached"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,5 +102,13 @@ mod tests {
         assert_eq!(ago(400 * 86_400), ("1 year ago".into(), "1y ago".into()));
         assert_eq!([800, 12_400, 125_000].map(duration_ms), ["0.8 s", "12 s", "2 min 5 s"]);
         assert_eq!([35, 95].map(minutes), ["35m", "1h 35m"]);
+    }
+
+    #[test]
+    fn a_lost_connection_is_told_without_the_request() {
+        let error = "AniList network error: error sending request for url (https://graphql.anilist.co/)";
+        assert_eq!(unreachable(error).as_deref(), Some("AniList can't be reached"));
+        assert_eq!(unreachable(&format!("The list was not made: {error}")).as_deref(), Some("AniList can't be reached"));
+        assert_eq!(unreachable("AniList is busy"), None);
     }
 }

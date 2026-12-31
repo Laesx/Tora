@@ -178,14 +178,6 @@ impl Inputs<'_> {
             _ => self.list.len(),
         })
     }
-
-    /// The tab that shows an anime when nothing is searched for.
-    pub fn home(&self, a: &AnimeEntry) -> Scope {
-        match Status::parse(&a.user_status) {
-            Some(s) if !self.hidden(a) => Scope::Status(s.tab()),
-            _ => Scope::All,
-        }
-    }
 }
 
 /// Views that mix statuses can be grouped.
@@ -294,8 +286,6 @@ mod tests {
         assert_eq!(d.ids(&view(Scope::Custom("Best".into()), ""), &SortPrefs::default()), [(None, vec![1])]);
         assert_eq!(d.ids(&view(Scope::All, ""), &SortPrefs::default())[0].1.len(), 4);
         assert_eq!(d.inputs().counts()[0], 1);
-        assert_eq!(d.inputs().home(&d.list[0]), Scope::All);
-        assert_eq!(d.inputs().home(&d.list[1]), Scope::Status(Status::Current));
     }
 
     #[test]

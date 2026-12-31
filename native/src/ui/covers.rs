@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::anyhow;
 use gpui::http_client::{http::HeaderValue, AsyncBody, HttpClient, Request, Response, Url};
@@ -143,7 +143,12 @@ pub struct CoverCache {
     items: HashMap<u64, ImageCacheItem>,
     /// Covers first asked for while not decoded yet, and when they arrived (`None`: still loading)
     arrivals: HashMap<u64, Option<Instant>>,
+    /// When covers that couldn't be loaded were seen failing
+    failed: HashMap<u64, Instant>,
 }
+
+/// How long until a cover that couldn't be loaded is tried again, the next time it is drawn.
+const TRY_AGAIN: Duration = Duration::from_secs(30);
 
 /// How long a cover that arrived late takes to fade in.
 const ARRIVE: f32 = 0.22;
@@ -201,7 +206,7 @@ impl CoverCache {
             }
         })
         .detach();
-        Self { max_items: max_items.max(8), order: VecDeque::new(), items: HashMap::new(), arrivals: HashMap::new() }
+        Self { max_items: max_items.max(8), order: VecDeque::new(), items: HashMap::new(), arrivals: HashMap::new(), failed: HashMap::new() }
     }
 }
 
@@ -233,11 +238,21 @@ impl ImageCache for CoverCache {
                 self.order.remove(pos);
             }
             self.order.push_back(key);
-            return item.use_image(window);
+            let result = item.use_image(window);
+            if !matches!(result, Some(Err(_))) {
+                return result;
+            }
+            if self.failed.entry(key).or_insert_with(Instant::now).elapsed() < TRY_AGAIN {
+                return result;
+            }
+            self.order.pop_back();
+            self.items.remove(&key);
+            self.failed.remove(&key);
         }
         while self.items.len() >= self.max_items {
             let Some(old) = self.order.pop_front() else { break };
             self.arrivals.remove(&old);
+            self.failed.remove(&old);
             if let Some(item) = self.items.remove(&old) {
                 if let Some(Ok(image)) = item.get() {
                     cx.drop_image(image, Some(window));

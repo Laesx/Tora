@@ -49,6 +49,10 @@ fn rotate(path: &Path) {
 
 impl Log for Logger {
     fn enabled(&self, m: &Metadata) -> bool {
+        // A cover that didn't load, a backtrace each: `ui::covers` shows a blank one and tries again later
+        if m.target() == "gpui::asset_cache" {
+            return false;
+        }
         m.level() <= if is_ours(m.target()) { self.ours } else { LevelFilter::Warn.min(self.ours) }
     }
 

@@ -14,12 +14,9 @@ pub enum ScoreFormat {
 pub struct ScoreScale {
     /// Highest value in the format's own unit
     pub max: f64,
-    pub step: f64,
     pub suffix: &'static str,
-    /// Typed into a field; otherwise picked from `presets` (stars, smileys)
+    /// Typed into a field; otherwise picked from [`ScoreFormat::choices`] (stars, smileys)
     pub numeric: bool,
-    /// Quick picks, best first
-    pub presets: &'static [f64],
 }
 
 const SMILEYS: [&str; 4] = ["", "🙁", "😐", "🙂"];
@@ -45,14 +42,14 @@ impl ScoreFormat {
     }
 
     pub fn scale(self) -> ScoreScale {
-        let (max, step, suffix, numeric, presets): (f64, f64, _, _, &'static [f64]) = match self {
-            Self::Point100 => (100., 1., "/100", true, &[100., 90., 80., 70.]),
-            Self::Point10Decimal => (10., 0.1, "/10", true, &[10., 9., 8., 7.]),
-            Self::Point10 => (10., 1., "/10", true, &[10., 9., 8., 7.]),
-            Self::Point5 => (5., 1., "/5", false, &[5., 4., 3., 2., 1.]),
-            Self::Point3 => (3., 1., "", false, &[3., 2., 1.]),
+        let (max, suffix, numeric) = match self {
+            Self::Point100 => (100., "/100", true),
+            Self::Point10Decimal => (10., "/10", true),
+            Self::Point10 => (10., "/10", true),
+            Self::Point5 => (5., "/5", false),
+            Self::Point3 => (3., "", false),
         };
-        ScoreScale { max, step, suffix, numeric, presets }
+        ScoreScale { max, suffix, numeric }
     }
 
     /// The values a menu offers, best first: all of them, or steps of 10 for the 100 points.
@@ -155,11 +152,12 @@ mod tests {
     fn values_survive_a_round_trip() {
         for format in ScoreFormat::ALL {
             let scale = format.scale();
-            let mut v = scale.step;
+            let step = if format == Point10Decimal { 0.1 } else { 1. };
+            let mut v = step;
             while v <= scale.max {
                 let back = format.value(format.stored(v));
                 assert!((back - v).abs() < 1e-9, "{format:?} {v} came back as {back}");
-                v = ((v + scale.step) * 10.).round() / 10.;
+                v = ((v + step) * 10.).round() / 10.;
             }
             assert_eq!(ScoreFormat::parse(format.id()), format);
         }

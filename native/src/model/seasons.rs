@@ -24,13 +24,15 @@ impl Season {
     }
 }
 
-/// Ordered by time.
+/// Ordered by time. For the Seasons tab (phase 5).
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SeasonKey {
     pub year: i32,
     pub season: Season,
 }
 
+#[allow(dead_code)]
 impl SeasonKey {
     pub fn of(date: NaiveDate) -> Self {
         Self { year: date.year(), season: Season::ALL[date.month0() as usize / 3] }

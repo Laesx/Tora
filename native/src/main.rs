@@ -4,7 +4,6 @@
 //! tora-native [--data <folder>]     its own data folder by default, never the installed Tora's
 //! TORA_LOG=<level>                  also print the log
 //! TORA_FRAME_PROBE=1                print frame CPU times every 2 s
-//! --tour                            scripted walk with frame times per phase (dev/tour.rs)
 //! ```
 
 mod app;

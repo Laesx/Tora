@@ -33,11 +33,6 @@ fn names(text: &str) -> Vec<String> {
 }
 
 impl Field {
-    pub const ALL: [Self; 8] = [
-        Self::Progress, Self::Score, Self::Rewatches, Self::Started, Self::Completed, Self::Aliases, Self::Folder,
-        Self::Notes,
-    ];
-
     pub fn label(self) -> &'static str {
         match self {
             Self::Progress => "Episode",

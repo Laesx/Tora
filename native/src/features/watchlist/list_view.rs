@@ -21,7 +21,7 @@ use crate::model::episodes::EpisodeBar;
 use crate::model::rows::{scroll_into, Kind, Layout, Mode, Rows, GAP, PAD};
 use crate::model::selection::Move;
 use crate::model::watchlist::Scope;
-use crate::store::{self, actions, list, nav, prefs, session, Store};
+use crate::store::{self, actions, list, nav, session, Store};
 use crate::ui::covers::{optimized_cover_url, Cover, CoverCache};
 use crate::ui::motion::{Clock, Spring, FADE, FOLLOW, REFLOW, SETTLE};
 use crate::ui::popup;
@@ -656,12 +656,6 @@ pub fn set_mode(mode: Mode, cx: &mut App) {
     if self::mode(cx) != mode {
         session::change_settings(cx, move |s| s.view_mode = mode.id().into());
     }
-}
-
-/// A sort picked in the menu or on a column.
-pub fn sort_by(key: crate::model::sort::SortKey, cx: &mut App) {
-    prefs::edit(cx, |p| p.sort.pick(key));
-    refresh(cx);
 }
 
 /// Sorts again after the sort's preferences changed.

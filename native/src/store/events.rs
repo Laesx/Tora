@@ -10,7 +10,7 @@ use tora_core::sync::SyncSummary;
 use super::activity::{self, End};
 use super::{list, nav, session, toast, Tone};
 use crate::model::dates::now_unix;
-use crate::model::format::duration_ms;
+use crate::model::format::{duration_ms, unreachable};
 use crate::model::scores::ScoreFormat;
 
 pub fn listen(mut events: UnboundedReceiver<CoreEvent>, cx: &mut App) {
@@ -48,15 +48,19 @@ fn handle(event: CoreEvent, cx: &mut App) {
         CoreEvent::ListSynced(summary) => synced(summary, cx),
         CoreEvent::SyncFailed { message, .. } => {
             session::edit(cx, |s| s.syncing = false);
-            if activity::sync_end(Err(message.clone()), cx) != End::Held {
+            let lost = unreachable(&message);
+            if activity::sync_end(Err(lost.clone().unwrap_or_else(|| message.clone())), cx) != End::Held {
                 let name = super::session(cx).tracker_name();
-                toast(cx, Tone::Error, format!("{name} sync failed: {message}"));
+                toast(cx, Tone::Error, lost.unwrap_or_else(|| format!("{name} sync failed: {message}")));
             }
         }
         CoreEvent::SyncError(info) => {
             let name = super::session(cx).tracker_name();
             let what = if info.title.is_empty() { String::new() } else { format!(" for {}", info.title) };
-            toast(cx, Tone::Error, format!("{name} sync failed{what}: {}. It is tried again later", info.message));
+            toast(cx, Tone::Error, match unreachable(&info.message) {
+                Some(lost) => format!("{lost}. The change{what} is sent later"),
+                None => format!("{name} sync failed{what}: {}. It is tried again later", info.message),
+            });
         }
         CoreEvent::AuthInvalid { message } => {
             let name = super::session(cx).tracker_name();

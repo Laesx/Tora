@@ -1,13 +1,16 @@
 //! Writes a synthetic data folder for smoke tests (no one's real list): `cargo run --release --example
-//! fixture -- <empty folder> [count] [--distinct] [--library <empty folder>]`, then
+//! fixture -- <empty folder> [count] [--distinct] [--library <empty folder>] [--accounts]`, then
 //! `tora-native --data <folder>`. `--library` also writes tiny made-up video files there. With
 //! `--distinct` every cover URL differs (`?n=<i>`), so each one is downloaded and decoded on its own, as a
 //! real list's covers are (memory of the cover cache). Ids start at 9,000,000
-//! (anime-relations has rules for small real ids). Covers point at a few AniList CDN pictures, repeated.
+//! (anime-relations has rules for small real ids).
+//! `--accounts` adds two made-up signed-in accounts: only run such a folder with the network blocked, or their
+//! sign-in fails at once.
+//! Covers point at a few AniList CDN pictures, repeated.
 
 use std::collections::HashMap;
 
-use tora_core::db::{AnimeEntry, Database};
+use tora_core::db::{AnimeEntry, Database, ListOwner, TrackerAccount};
 use tora_core::trackers::{MediaMetadata, MediaRelation, RemoteListMembership, SeasonalAnime};
 
 const COVERS: &[&str] = &[
@@ -156,6 +159,22 @@ fn main() {
         }
         db.add_library_folder(&library.to_string_lossy(), None).expect("add the library folder");
         db.scan_all_library_folders().expect("scan the library folder");
+    }
+    if args.iter().any(|a| a == "--accounts") {
+        // The last one is in use, and the first to sign in takes over the list
+        for (tracker, user_id, username) in [("anilist", 1, "tester"), ("mal", 2, "someone_else"), ("anilist", 1, "tester")] {
+            db.switch_account(&ListOwner::new(tracker, user_id)).expect("switch the account");
+            db.set_tracker_account(&TrackerAccount {
+                tracker: tracker.into(),
+                user_id,
+                username: username.into(),
+                avatar_url: None,
+                access_token: "made-up".into(),
+                refresh_token: None,
+                expires_at: None,
+            })
+            .expect("write the account");
+        }
     }
     println!("{} synthetic entries in {}", entries.len(), dir.display());
 }

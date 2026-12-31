@@ -56,11 +56,6 @@ impl UndoStack {
         self.0.pop()
     }
 
-    /// Another account's list: nothing here belongs to it
-    pub fn clear(&mut self) {
-        self.0.clear();
-    }
-
     pub fn last(&self) -> Option<&Undo> {
         self.0.last()
     }

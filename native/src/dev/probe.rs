@@ -1,4 +1,4 @@
-//! Frame probe (`TORA_FRAME_PROBE=1`, or `--tour`): CPU time of each frame the window draws, from the
+//! Frame probe (`TORA_FRAME_PROBE=1`): CPU time of each frame the window draws, from the
 //! start of the root view's render to the paint of the last element (a `canvas` placed last), so render
 //! + layout + prepaint + paint, without the GPU's present.
 //!
@@ -37,6 +37,8 @@ pub fn enabled() -> bool {
     PROBE.with(|p| p.borrow().enabled)
 }
 
+/// For `tour.rs` (phase 4)
+#[allow(dead_code)]
 pub fn start_tour() {
     PROBE.with(|p| {
         let mut p = p.borrow_mut();
@@ -62,6 +64,8 @@ pub fn drawer_rendered() {
     PROBE.with(|p| p.borrow_mut().drawer_renders += 1);
 }
 
+/// For the saga (phase 4)
+#[allow(dead_code)]
 pub fn saga_rendered() {
     PROBE.with(|p| p.borrow_mut().saga_renders += 1);
 }

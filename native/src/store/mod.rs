@@ -1,7 +1,8 @@
 //! Shared state: entities that every screen reads, fed by the engine's events and by the user's edits.
 //!
-//! A view reads them while it renders (`list(cx)`, `session(cx)`…), which also makes GPUI redraw it when they
-//! change. Edits go through the stores' methods; the engine's work runs on its own threads ([`run`]).
+//! A view reads them while it renders (`list(cx)`, `session(cx)`…) and calls [`follow`] when it is made, or it
+//! isn't drawn again when they change. Edits go through the stores' methods; the engine's work runs on its own
+//! threads ([`run`]).
 
 pub mod actions;
 pub mod activity;
@@ -30,7 +31,6 @@ use session::Session;
 
 pub struct Stores {
     pub core: Arc<AppCore>,
-    pub dirs: Dirs,
     pub list: Entity<ListStore>,
     pub session: Entity<Session>,
     pub activity: Entity<Activity>,
@@ -58,10 +58,9 @@ pub fn init_prefs(dirs: &Dirs, cx: &mut App) {
 }
 
 /// Once the engine runs: the stores, their first load and the event loop.
-pub fn init(core: Arc<AppCore>, events: UnboundedReceiver<CoreEvent>, dirs: Dirs, cx: &mut App) {
+pub fn init(core: Arc<AppCore>, events: UnboundedReceiver<CoreEvent>, cx: &mut App) {
     let stores = Stores {
         core,
-        dirs,
         list: cx.new(|_| ListStore::default()),
         session: cx.new(|_| Session::default()),
         activity: cx.new(|_| Activity::default()),
@@ -189,7 +188,7 @@ pub fn toast(cx: &mut App, tone: Tone, text: impl Into<gpui::SharedString>) {
     push(cx, move || match tone {
         Tone::Info => Notification::info(text),
         Tone::Success => Notification::success(text),
-        Tone::Error => Notification::error(text),
+        Tone::Error => Notification::error(crate::model::format::unreachable(&text).map_or(text, Into::into)),
     });
 }
 
