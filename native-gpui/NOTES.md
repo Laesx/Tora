@@ -226,9 +226,8 @@ cargo run --release --example fixture -- /tmp/tora-fixture 600 --distinct   # a 
 - **Data:** a made-up list as above, or a copy of a match lab snapshot (`.match-lab/snapshots/<name>.db`, not
   in git) passed to `--data`. A snapshot can hold the tracker sign-in token: copy it directly between your own
   computers, never commit or share it.
-- **No filename parser.** Anitomy uses C++23 views that Apple's C++ library lacks, so `src-tauri/build.rs`
-  leaves it out on macOS (with a warning). `TORA_ANITOMY=1` tries it anyway. The prototype never parses a
-  filename; a real Mac version of Tora needs this solved.
+- **Filename parser:** builds and passes its corpus test here since 31 December 2026 (it was left out of the
+  measurements below; the prototype never parses a filename).
 - **Shortcuts:** Cmd+Q quits, Cmd+G opens the made-up saga of 120 (F2 needs fn).
 - **To look at:** a trackpad sends exact scroll distances, so the grid follows it directly and only a mouse wheel
   glides; two fingers up / down on the saga board zoom, and pinching does nothing yet.
@@ -240,7 +239,7 @@ cargo run --release --example fixture -- /tmp/tora-fixture 600 --distinct   # a 
 - `cargo build --release` from nothing (sources downloaded too): 160 s. The binary is 36.4 MB (36,396,240 bytes).
 - Rust 1.100.1 through rustup's minimal profile and the Command Line Tools were enough. The Metal compiler was
   not installed, so `runtime_shaders` is doing its job.
-- Warnings only: the expected one about Anitomy, two in Anisthesia, and unused code in the engine whose callers
+- Warnings only: one about Anitomy (gone since), two in Anisthesia, and unused code in the engine whose callers
   are Windows only (`scanner.rs`, `memory.rs`, `db/mod.rs`).
 - At startup GPUI warns that `gpui-kit-font-that-is-not-installed` has no font. Text draws correctly, Japanese in
   the drawer included.

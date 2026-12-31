@@ -34,7 +34,7 @@ The plan and its state: a box is ticked in the commit that finishes it.
 
 **Blocks a real app**
 - The engine crate depends on Tauri, and `lib.rs` (2,574 lines) holds logic no other front-end can call: playback polling, scrobbling, sign-in listener, playing files, startup.
-- Mac: filenames aren't parsed, folders aren't watched, players aren't detected, drive space reads 0.
+- Mac: folders aren't watched, players aren't detected, drive space reads 0.
 - GPUI has no tray, single instance, autostart or updater.
 
 ## Target structure
@@ -62,9 +62,10 @@ Every phase ends in a build you can try on both systems. Sizes are relative.
 ### Phase 0: Groundwork (S)
 - [x] Merge the updated master into `feat/native-ui`.
 - [x] This roadmap and `media-detection.md` in the repo; the recommendation in `native-gpui/NOTES.md` updated.
-- [ ] Spike, both systems: `tray-icon` next to GPUI's event loop, hide / show window, single instance, custom title bar.
-- [ ] Mac parsing: two small fixes in the Anitomy fork, then sync. Replace `enumerate` (`parser/episode.hpp:255`) and the float `std::from_chars` (`util.hpp:65`, needs macOS 26). A compile check shows these are the only two errors when targeting macOS 13.3, the proposed minimum. The corpus test must pass on both systems; then drop the prototype's `TORA_NO_ANITOMY` switch.
-- [ ] Settle the Mac app identifier, since it decides the data folder. Proposed: `io.github.laesx.tora`, with `.preview` for the preview; Windows keeps `Tora`.
+- [x] Spike on the Mac (`native-gpui/examples/shell_spike.rs`): `tray-icon` on GPUI's event loop, one instance, custom title bar. GPUI can't hide one window, so "hide to tray" closes it and opens it again from state kept outside it, which should also free its graphics memory.
+- [ ] The same spike on Windows, by hand.
+- [x] Mac parsing: Anitomy builds with Apple's compiler (`fix/apple-clang` in the fork, merged into `tora`) and passes the same corpus test as on Windows. Minimum macOS 13.3 (`.cargo/config.toml`).
+- [x] Mac app identifier: `io.github.laesx.tora`, and `io.github.laesx.tora.preview` for the preview. Windows keeps `Tora`.
 
 ### Phase 1: Engine split (L), lands on master by itself
 - [ ] Move the engine to `crates/tora-core`; remove Tauri from `logging`, `torrents/mod.rs` and `torrents/client.rs`. WebView parts of `memory.rs` and `tray.rs` stay in `src-tauri`.
@@ -88,7 +89,7 @@ Every phase ends in a build you can try on both systems. Sizes are relative.
 - [ ] Full drawer: status, progress, score, dates, notes, aliases, folder, episodes and releases, relations.
 - [ ] Command palette with anime actions.
 - [ ] Basic settings: Appearance, Tracker, Library folders.
-- [ ] Mac library: shared path helpers (today some code looks for `\` and would leave a removed folder's episodes listed; decomposed accented names don't match), then the folder watcher (`notify` crate, reusing the offline-folder logic), drive space and hidden files.
+- [ ] Mac library: shared path helpers (today some code looks for `\` and would leave a removed folder's episodes listed; decomposed accented names don't match; three scanner tests with `C:\` paths fail on the Mac until then), then the folder watcher (`notify` crate, reusing the offline-folder logic), drive space and hidden files.
 - **Checkpoint:** the Windows memory table in `native-gpui/NOTES.md` gets filled in by hand; tune covers and caches from it.
 
 ### Phase 4: Anime page, saga, Now Playing (L)
@@ -156,7 +157,7 @@ The real feature stays **out of this roadmap** and follows `media-detection.md`,
 | Risk | Handling |
 |---|---|
 | Phase 1 touches everything and conflicts with work on master | Do it first, in one go, with no feature work beside it |
-| Tray and GPUI may not share an event loop | Phase 0 spike, before anything depends on it |
+| Tray and GPUI may not share an event loop | They do on the Mac (phase 0 spike); Windows still to try |
 | Text at many zoom sizes caused 17 to 30 ms saga frames on the Mac | Tune in Phase 4 with the existing `--tour` |
 | Memory ends up no better than now | Known and accepted; measured in Phase 3 |
 

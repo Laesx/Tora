@@ -38,3 +38,7 @@ debug = false
 
 [dev-dependencies]
 chrono = "0.4"
+# The app shell spike (examples/shell_spike.rs)
+image = { version = "0.25", default-features = false, features = ["png"] }
+# On Linux without its default features: they need GTK, `ksni` talks to the desktop over D-Bus
+tray-icon = { version = "0.25", default-features = false, features = ["ksni"] }
