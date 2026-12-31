@@ -69,6 +69,10 @@ impl ListStore {
         self.index.get(&id).map(|i| &self.entries[*i])
     }
 
+    pub fn index_of(&self, id: i64) -> Option<usize> {
+        self.index.get(&id).copied()
+    }
+
     pub fn records(&self) -> &[Record] {
         &self.records
     }

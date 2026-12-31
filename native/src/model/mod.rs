@@ -11,6 +11,7 @@ pub mod format;
 pub mod fuzzy;
 pub mod navigation;
 pub mod releases;
+pub mod rows;
 pub mod scores;
 pub mod seasons;
 pub mod selection;

@@ -55,6 +55,17 @@ impl ScoreFormat {
         ScoreScale { max, step, suffix, numeric, presets }
     }
 
+    /// The values a menu offers, best first: all of them, or steps of 10 for the 100 points.
+    pub fn choices(self) -> Vec<f64> {
+        let (from, step) = match self {
+            Self::Point100 => (10, 10.),
+            Self::Point10Decimal | Self::Point10 => (10, 1.),
+            Self::Point5 => (5, 1.),
+            Self::Point3 => (3, 1.),
+        };
+        (1..=from).rev().map(|n| n as f64 * step).collect()
+    }
+
     /// Stored 0–100 → the format's value (0 = unscored; a scored entry never rounds down to 0).
     pub fn value(self, score: f64) -> f64 {
         if score.is_nan() || score <= 0. {

@@ -7,11 +7,11 @@ use gpui_component::Sizable as _;
 use tora_core::trackers::TrackerFeature;
 
 use super::keymap;
-use super::shell::ask;
 use crate::model::navigation::Tab;
 use crate::store::nav::{self, Held};
 use crate::store::session::{self, account_name, tracker_label};
 use crate::store::{self, Store};
+use crate::ui::dialogs::ask;
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, keys, mark, open_link};
 
@@ -89,7 +89,7 @@ pub fn confirm_sign_out(window: &mut Window, cx: &mut App) {
     let name = store::session(cx).tracker_name();
     ask(
         format!("Sign out of {name}?"),
-        "Your list stays on this computer. Changes you make while signed out are sent when you sign in again.".into(),
+        "Your list stays on this computer. Changes you make while signed out are sent when you sign in again.",
         "Sign out",
         false,
         session::sign_out,

@@ -9,18 +9,23 @@ use gpui::{
     div, prelude::*, px, relative, App, ClipboardItem, Context, Entity, FocusHandle, Focusable, FontWeight,
     SharedString, StyleRefinement, Task, Window,
 };
-use gpui_component::button::ButtonVariant;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{TitleBar, WindowExt as _};
 
 use super::activity_cards::ActivityCards;
 use super::keymap::{self, *};
 use super::sidebar::{self, Sidebar};
+use crate::features::anime_menu;
+use crate::features::watchlist::list_view::{set_mode, ListView};
+use crate::features::watchlist::toolbar::{self, Toolbar};
 use crate::model::navigation::{Direction, Tab};
+use crate::model::rows::Mode;
+use crate::model::selection::Move;
 use crate::model::watchlist::Scope;
 use crate::store::nav::{self, Held};
-use crate::store::{self, list, session, Store};
+use crate::store::{self, actions, list, session, Store};
 use crate::ui::covers::CoverCache;
+use crate::ui::popup::{self, PopupHost};
 use crate::ui::theme::*;
 use crate::ui::widgets::{empty, heading, icon, keys};
 
@@ -31,31 +36,13 @@ pub struct Shell {
     sidebar: Entity<Sidebar>,
     cards: Entity<ActivityCards>,
     covers: Entity<CoverCache>,
+    list: Entity<ListView>,
+    toolbar: Entity<Toolbar>,
+    popups: Entity<PopupHost>,
     focus: FocusHandle,
     hint: Option<Task<()>>,
-}
-
-/// Asks before doing something, with the button that does it.
-pub fn ask(
-    title: String,
-    text: SharedString,
-    ok: &'static str,
-    danger: bool,
-    act: impl Fn(&mut App) + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let act = std::rc::Rc::new(act);
-    window.open_alert_dialog(cx, move |dialog, _, _| {
-        let act = act.clone();
-        let variant = if danger { ButtonVariant::Danger } else { ButtonVariant::Primary };
-        dialog.confirm().title(title.clone()).description(text.clone()).ok_text(ok).ok_variant(variant).on_ok(
-            move |_, _, cx| {
-                act(cx);
-                true
-            },
-        )
-    });
+    /// The search field was focused by typing and isn't drawn yet: it can't take letters itself
+    search_waits: bool,
 }
 
 pub fn show_shortcuts(window: &mut Window, cx: &mut App) {
@@ -110,14 +97,18 @@ pub fn show_shortcuts(window: &mut Window, cx: &mut App) {
 }
 
 impl Shell {
-    pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         store::follow(&[Store::Nav, Store::Prefs, Store::Session], cx);
         Self {
             sidebar: cx.new(Sidebar::new),
             cards: cx.new(ActivityCards::new),
             covers: cx.new(|cx| CoverCache::new(96, cx)),
+            list: cx.new(ListView::new),
+            toolbar: cx.new(|cx| Toolbar::new(window, cx)),
+            popups: popup::host(cx),
             focus: cx.focus_handle(),
             hint: None,
+            search_waits: false,
         }
     }
 
@@ -181,7 +172,7 @@ impl Shell {
         )
     }
 
-    fn page(&self, cx: &App) -> gpui::AnyElement {
+    fn page(&self, window: &Window, cx: &App) -> gpui::AnyElement {
         let tab = store::nav(cx).tab;
         match tab.arrives_in() {
             Some(phase) => empty(
@@ -190,11 +181,76 @@ impl Shell {
                 format!("It arrives in phase {phase} of the native interface. Until then it is in the Tora you know."),
             )
             .into_any_element(),
-            None => div().size_full().into_any_element(),
+            None => {
+                let mut bar = region(None);
+                bar.size.width = Some(relative(1.).into());
+                bar.size.height = Some(px(toolbar::height(page_width(window, cx))).into());
+                bar.flex_grow = Some(0.);
+                bar.flex_shrink = Some(0.);
+                bar.flex_basis = None;
+                let mut rest = region(None);
+                rest.size.width = Some(relative(1.).into());
+                rest.min_size.height = Some(px(0.).into());
+                rest.size.height = Some(px(0.).into());
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(self.toolbar.clone().cached(bar))
+                    .child(self.list.clone().cached(rest))
+                    .into_any_element()
+            }
         }
     }
 
-    fn dismiss(&mut self, cx: &mut Context<Self>) {
+    /// The anime the shortcuts act on: the selection, else the one in the details.
+    fn targets(&self, cx: &App) -> Vec<i64> {
+        let ids = store::list(cx).selection.ids().to_vec();
+        if ids.is_empty() { store::nav(cx).drawer.into_iter().collect() } else { ids }
+    }
+
+    fn step_selected(&self, delta: i32, cx: &mut App) {
+        match self.targets(cx)[..] {
+            [] => {}
+            [id] => list::step(id, delta, cx),
+            ref ids => {
+                let patch = tora_core::db::BatchAnimeUpdatePatch { progress_delta: Some(delta), ..list::patch(ids.to_vec()) };
+                list::batch(patch, if delta > 0 { "one more episode" } else { "one episode back" }, cx);
+            }
+        }
+    }
+
+    /// Typing over the list searches it.
+    fn typed(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let nav = store::nav(cx);
+        let key = &event.keystroke;
+        let m = key.modifiers;
+        let plain = !(m.control || m.platform || m.alt || m.function);
+        let Some(text) = key.key_char.as_deref().filter(|t| !t.trim().is_empty() && !t.chars().any(char::is_control)) else {
+            return;
+        };
+        // Letters typed into a field are the field's
+        let on_page = [Some(self.focus.clone()), Some(self.list.focus_handle(cx)), None].contains(&window.focused(cx));
+        if !(on_page || self.search_waits) {
+            return;
+        }
+        if !plain || !nav.on_list() || nav.palette || window.has_active_dialog(cx) || self.popups.read(cx).is_open() {
+            return;
+        }
+        cx.stop_propagation();
+        let more = self.search_waits;
+        self.toolbar.update(cx, |bar, cx| bar.type_search(text, more, window, cx));
+        if !more {
+            self.search_waits = true;
+            cx.on_next_frame(window, |this, _, _| this.search_waits = false);
+        }
+    }
+
+    fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Only the drag, not what is behind it
+        if cx.stop_active_drag(window) {
+            return self.list.update(cx, |_, cx| cx.notify());
+        }
         let nav = store::nav(cx);
         if nav.palette {
             nav::set_palette(false, cx);
@@ -206,7 +262,16 @@ impl Shell {
             list::select(cx, |s| s.clear());
         } else if !store::list(cx).view.search.is_empty() {
             list::show(cx, |v| v.search.clear());
+        } else {
+            window.focus(&self.list.focus_handle(cx), cx);
         }
+    }
+
+    fn arrow(&mut self, to: Move, extend: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.list.update(cx, |list, cx| {
+            // Down from the search field goes into its results
+            if list.focus_handle(cx).is_focused(window) { list.step(to, extend, cx) } else { list.enter(window, cx) }
+        });
     }
 
     fn open_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
@@ -216,7 +281,7 @@ impl Shell {
     }
 
     fn actions(&self, el: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        el.on_action(cx.listener(|this, _: &Dismiss, _, cx| this.dismiss(cx)))
+        el.on_action(cx.listener(|this, _: &Dismiss, window, cx| this.dismiss(window, cx)))
             .on_action(cx.listener(|this, OpenTab(i): &OpenTab, _, cx| this.open_tab(Tab::ALL[*i], cx)))
             .on_action(|OpenListTab(i): &OpenListTab, _, cx| {
                 nav::open_tab(Tab::Watchlist, cx);
@@ -234,7 +299,48 @@ impl Shell {
             .on_action(|_: &ToggleFullscreen, window, _| window.toggle_fullscreen())
             .on_action(|_: &ShowShortcuts, window, cx| show_shortcuts(window, cx))
             .on_action(|_: &Undo, _, cx| list::undo(cx))
+            .on_action(cx.listener(|this, _: &FindInList, window, cx| {
+                nav::open_tab(Tab::Watchlist, cx);
+                this.toolbar.update(cx, |bar, cx| bar.focus_search(window, cx));
+            }))
+            .on_action(|_: &GridView, _, cx| set_mode(Mode::Grid, cx))
+            .on_action(|_: &CompactView, _, cx| set_mode(Mode::Compact, cx))
+            .on_action(|_: &TableView, _, cx| set_mode(Mode::Table, cx))
+            .on_action(|_: &SelectAll, _, cx| {
+                if store::nav(cx).on_list() {
+                    let ids = store::list(cx).shown_ids();
+                    list::select(cx, |s| s.all(&ids));
+                }
+            })
+            .on_action(|_: &OpenSelected, _, cx| {
+                if let Some(id) = store::list(cx).selection.cursor() {
+                    nav::open_drawer(id, cx);
+                }
+            })
+            .on_action(cx.listener(|this, _: &PlayNext, _, cx| {
+                if let Some(id) = this.targets(cx).first() {
+                    actions::play_next(*id, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &NextEpisode, _, cx| this.step_selected(1, cx)))
+            .on_action(cx.listener(|this, _: &PreviousEpisode, _, cx| this.step_selected(-1, cx)))
+            .on_action(cx.listener(|this, _: &DeleteSelected, window, cx| {
+                anime_menu::confirm_delete(this.targets(cx), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &MoveLeft, window, cx| this.arrow(Move::Left, false, window, cx)))
+            .on_action(cx.listener(|this, _: &MoveRight, window, cx| this.arrow(Move::Right, false, window, cx)))
+            .on_action(cx.listener(|this, _: &MoveUp, window, cx| this.arrow(Move::Up, false, window, cx)))
+            .on_action(cx.listener(|this, _: &MoveDown, window, cx| this.arrow(Move::Down, false, window, cx)))
+            .on_action(cx.listener(|this, _: &ExtendLeft, window, cx| this.arrow(Move::Left, true, window, cx)))
+            .on_action(cx.listener(|this, _: &ExtendRight, window, cx| this.arrow(Move::Right, true, window, cx)))
+            .on_action(cx.listener(|this, _: &ExtendUp, window, cx| this.arrow(Move::Up, true, window, cx)))
+            .on_action(cx.listener(|this, _: &ExtendDown, window, cx| this.arrow(Move::Down, true, window, cx)))
     }
+}
+
+/// How wide the page beside the sidebar is.
+pub fn page_width(window: &Window, _cx: &App) -> f32 {
+    f32::from(window.viewport_size().width) - sidebar::WIDTH
 }
 
 /// The size of a cached region: `None` fills the rest of its row or column.
@@ -262,7 +368,7 @@ impl Focusable for Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::dev::probe::frame_start();
         let shell = div()
             .image_cache(self.covers.clone())
@@ -280,6 +386,7 @@ impl Render for Shell {
             .on_mouse_down(gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward), |_, _, cx| {
                 nav::go(Direction::Forward, cx)
             });
+        let shell = shell.on_key_down(cx.listener(|this, event, window, cx| this.typed(event, window, cx)));
         self.actions(shell, cx)
             .child(self.title_bar(cx))
             .child(
@@ -288,9 +395,10 @@ impl Render for Shell {
                     .min_h_0()
                     .flex()
                     .child(self.sidebar.clone().cached(region(Some(sidebar::WIDTH))))
-                    .child(div().flex_1().min_w_0().h_full().child(self.page(cx))),
+                    .child(div().flex_1().min_w_0().h_full().child(self.page(window, cx))),
             )
             .child(div().absolute().left(px(sidebar::WIDTH + 16.)).bottom(px(16.)).child(self.cards.clone()))
+            .child(self.popups.clone())
             .when(crate::dev::probe::enabled(), |el| el.child(crate::dev::probe::frame_end_marker()))
     }
 }

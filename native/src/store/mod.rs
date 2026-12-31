@@ -3,6 +3,7 @@
 //! A view reads them while it renders (`list(cx)`, `session(cx)`…), which also makes GPUI redraw it when they
 //! change. Edits go through the stores' methods; the engine's work runs on its own threads ([`run`]).
 
+pub mod actions;
 pub mod activity;
 pub mod events;
 pub mod list;

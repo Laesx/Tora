@@ -1,0 +1,416 @@
+//! Everything that can be done with one anime or a selection: the right-click menu of every list. The
+//! palette offers the same actions.
+
+use gpui::prelude::FluentBuilder as _;
+use gpui::{App, Context, SharedString, Window};
+use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use tora_core::db::BatchAnimeUpdatePatch;
+
+use crate::app::keymap;
+use crate::model::dates::today_iso;
+use crate::model::format::plural;
+use crate::model::status::Status;
+use crate::store::{actions, list, nav, session};
+use crate::ui::dialogs::{ask, prompt, Prompt};
+use crate::ui::widgets::icon;
+
+/// The icon of a list status.
+pub fn status_icon(status: Status) -> &'static str {
+    match status {
+        Status::Current => "play",
+        Status::Repeating => "repeat",
+        Status::Planning => "calendar-clock",
+        Status::Completed => "circle-check-big",
+        Status::Paused => "pause",
+        Status::Dropped => "circle-x",
+    }
+}
+
+fn item(
+    name: &'static str,
+    label: impl Into<SharedString>,
+    act: impl Fn(&mut Window, &mut App) + 'static,
+) -> PopupMenuItem {
+    PopupMenuItem::new(label).icon(icon(name)).on_click(move |_, window, cx| act(window, cx))
+}
+
+/// A line with what it concerns or its keys on the right: "Play next episode   Ep 5 · on disk".
+fn item_with(
+    name: &'static str,
+    label: &'static str,
+    hint: String,
+    act: impl Fn(&mut Window, &mut App) + 'static,
+) -> PopupMenuItem {
+    use crate::ui::theme::*;
+    use gpui::{div, prelude::*, px};
+    PopupMenuItem::element(move |_, _| {
+        div()
+            .flex()
+            .flex_1()
+            .items_center()
+            .justify_between()
+            .gap(px(18.))
+            .child(label)
+            .child(div().text_size(px(11.)).text_color(c(TEXT_MUTED)).child(hint.clone()))
+    })
+    .icon(icon(name))
+    .accessibility_label(label)
+    .on_click(move |_, window, cx| act(window, cx))
+}
+
+fn hint(id: &str, cx: &App) -> String {
+    keymap::hint(id, cx).unwrap_or_default()
+}
+
+/// The menu for `ids`: one anime, or the selection.
+pub fn build(ids: Vec<i64>, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
+    let menu = menu.min_w(gpui::px(230.)).max_h(gpui::px(620.));
+    match ids[..] {
+        [] => menu,
+        [id] => single(id, menu, window, cx),
+        _ => several(ids, menu, window, cx),
+    }
+}
+
+fn single(id: i64, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
+    let Some(a) = crate::store::list(cx).get(id).cloned() else { return menu };
+    let next = actions::next_episode(id, cx).unwrap_or(1);
+    let on_disk = a.available_episodes.contains(&next);
+    let last = a.available_episodes.iter().max().copied();
+    let tracker = session(cx).tracker_name();
+    let finished = a.episodes.is_some_and(|total| a.user_progress >= total);
+    let mut menu = menu
+        .label(actions::title(id, cx))
+        .item(
+            item_with(
+                "play",
+                "Play Next Episode",
+                format!("Ep {next} · {}", if on_disk { "on disk" } else { "not on disk" }),
+                move |_, cx| actions::play_episode(id, next, cx),
+            )
+            .disabled(!on_disk && a.local_episode_count == 0),
+        )
+        .when_some(last.filter(|last| *last != next), |menu, last| {
+            menu.item(item_with("skip-forward", "Play Last Episode", format!("Ep {last}"), move |_, cx| {
+                actions::play_episode(id, last, cx)
+            }))
+        })
+        .item(
+            item_with("plus", "Watched One More", hint("plus_one", cx), move |_, cx| list::step(id, 1, cx))
+                .disabled(finished),
+        )
+        .item(
+            item_with("minus", "One Episode Back", hint("minus_one", cx), move |_, cx| list::step(id, -1, cx))
+                .disabled(a.user_progress == 0),
+        );
+    if a.user_status == Status::Completed.id() {
+        menu = menu.item(item("repeat", "Start Rewatch", move |_, cx| {
+            list::set_status(vec![id], Status::Repeating.id(), cx)
+        }));
+    }
+    menu = edits(vec![id], menu.separator(), window, cx);
+    menu.separator()
+        .item(item_with("panel-right-open", "Details and Editing", hint("open", cx), move |_, cx| {
+            nav::open_drawer(id, cx)
+        }))
+        .item(
+            item("folder-open", actions::OPEN_FOLDER, move |_, cx| actions::open_folder(id, cx))
+                .disabled(a.local_episode_count == 0 && a.custom_folder.is_none()),
+        )
+        .item(item("external-link", format!("Open on {tracker}"), move |_, cx| actions::open_page(id, cx)))
+        .item(item("copy", "Copy Title", move |_, cx| actions::copy_titles(&[id], cx)))
+        .separator()
+        .item(delete_item(vec![id]))
+}
+
+fn several(ids: Vec<i64>, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
+    let step = |delta: i32| {
+        let ids = ids.clone();
+        move |_: &mut Window, cx: &mut App| {
+            let label = if delta > 0 { "one more episode" } else { "one episode back" };
+            list::batch(BatchAnimeUpdatePatch { progress_delta: Some(delta), ..list::patch(ids.clone()) }, label, cx)
+        }
+    };
+    let all = ids.clone();
+    let menu = menu
+        .label(list::selection_summary(&ids, cx))
+        .item(item("plus", "Watched One More", step(1)))
+        .item(item("minus", "One Episode Back", step(-1)))
+        .item(item("circle-check-big", "Watched All Episodes", move |_, cx| {
+            let patch = BatchAnimeUpdatePatch {
+                user_status: Some(Status::Completed.id().into()),
+                mark_completed_progress: Some(true),
+                ..list::patch(all.clone())
+            };
+            list::batch(patch, "completed", cx)
+        }));
+    let copied = ids.clone();
+    edits(ids.clone(), menu.separator(), window, cx)
+        .separator()
+        .item(item("copy", "Copy Titles", move |_, cx| actions::copy_titles(&copied, cx)))
+        .separator()
+        .item(delete_item(ids))
+}
+
+fn delete_item(ids: Vec<i64>) -> PopupMenuItem {
+    item("trash", "Delete from List…", move |window, cx| confirm_delete(ids.clone(), window, cx)).danger()
+}
+
+pub fn confirm_delete(ids: Vec<i64>, window: &mut Window, cx: &mut App) {
+    if ids.is_empty() {
+        return;
+    }
+    let what = if let [id] = ids[..] { actions::title(id, cx) } else { format!("{} anime", ids.len()) };
+    let where_ = match session(cx).tracker_name().as_str() {
+        tracker if session(cx).signed_in() => format!("your list here and on {tracker}"),
+        _ => "your list".to_string(),
+    };
+    ask(
+        format!("Delete {what}?"),
+        format!("This removes the progress, score, dates and notes from {where_}. Files on this computer stay."),
+        "Delete",
+        true,
+        move |cx| list::delete(ids.clone(), cx),
+        window,
+        cx,
+    );
+}
+
+/// What applies to one anime or many: status, lists, score, dates, notes.
+fn edits(ids: Vec<i64>, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
+    let to = ids.clone();
+    let scored = ids.clone();
+    let mut menu = menu
+        .submenu_with_icon(Some(icon("arrow-right-left")), "Move to", window, cx, move |menu, _, cx| {
+            statuses(&to, menu, cx)
+        })
+        .submenu_with_icon(Some(icon("star")), "Score", window, cx, move |menu, _, cx| scores(&scored, menu, cx));
+    if session(cx).supports(tora_core::trackers::TrackerFeature::CustomLists) {
+        let listed = ids.clone();
+        menu = menu.submenu_with_icon(Some(icon("list-checks")), "Custom Lists", window, cx, move |menu, _, cx| {
+            custom_lists(&listed, menu, cx)
+        });
+    }
+    let (progress, started, completed, notes) = (ids.clone(), ids.clone(), ids.clone(), ids);
+    menu.submenu_with_icon(Some(icon("calendar")), "Dates", window, cx, move |menu, _, _| {
+        let (from, to) = (started.clone(), completed.clone());
+        let (from_today, to_today) = (started.clone(), completed.clone());
+        menu.item(PopupMenuItem::new("Started Today").on_click(move |_, _, cx| {
+            set_date(&from_today, Date::Started, today_iso(), cx)
+        }))
+        .item(PopupMenuItem::new("Started on…").on_click(move |_, window, cx| ask_date(from.clone(), Date::Started, window, cx)))
+        .separator()
+        .item(PopupMenuItem::new("Completed Today").on_click(move |_, _, cx| {
+            set_date(&to_today, Date::Completed, today_iso(), cx)
+        }))
+        .item(PopupMenuItem::new("Completed on…").on_click(move |_, window, cx| {
+            ask_date(to.clone(), Date::Completed, window, cx)
+        }))
+    })
+    .item(item("list-ordered", "Set Episode…", move |window, cx| ask_progress(progress.clone(), window, cx)))
+    .item(item("sticky-note", "Notes…", move |window, cx| ask_notes(notes.clone(), window, cx)))
+}
+
+fn statuses(ids: &[i64], mut menu: PopupMenu, cx: &App) -> PopupMenu {
+    let l = crate::store::list(cx);
+    for status in Status::ALL {
+        let all_there = ids.iter().filter_map(|id| l.get(*id)).all(|a| a.user_status == status.id());
+        let ids = ids.to_vec();
+        menu = menu.item(
+            item(status_icon(status), status.label(), move |_, cx| list::set_status(ids.clone(), status.id(), cx))
+                .disabled(all_there),
+        );
+    }
+    menu
+}
+
+pub fn scores(ids: &[i64], mut menu: PopupMenu, cx: &App) -> PopupMenu {
+    let format = session(cx).score_format;
+    let l = crate::store::list(cx);
+    let mut current = ids.iter().filter_map(|id| l.get(*id)).map(|a| a.user_score);
+    let first = current.next().unwrap_or(0.);
+    let shared = current.all(|s| s == first).then_some(first);
+    let picked = shared.filter(|s| *s > 0.).map(|s| format.value(s));
+    for value in format.choices() {
+        let ids = ids.to_vec();
+        menu = menu.item(
+            PopupMenuItem::new(format!("{}{}", format.value_label(value), format.scale().suffix))
+                .checked(picked == Some(value))
+                .on_click(move |_, _, cx| list::set_score(ids.clone(), format.stored(value), cx)),
+        );
+    }
+    let (other, clear) = (ids.to_vec(), ids.to_vec());
+    menu = menu.separator();
+    if format.scale().numeric {
+        menu = menu.item(PopupMenuItem::new("Other…").on_click(move |_, window, cx| ask_score(other.clone(), window, cx)));
+    }
+    menu.item(
+        PopupMenuItem::new("No Score")
+            .disabled(shared == Some(0.))
+            .on_click(move |_, _, cx| list::set_score(clear.clone(), 0., cx)),
+    )
+}
+
+fn custom_lists(ids: &[i64], mut menu: PopupMenu, cx: &App) -> PopupMenu {
+    let l = crate::store::list(cx);
+    let members: Vec<_> = ids.iter().map(|id| l.membership(*id)).collect();
+    if l.list_names.is_empty() {
+        menu = menu.label("No custom lists yet");
+    }
+    for name in l.list_names.clone() {
+        let on = members.iter().all(|m| m.lists.contains(&name));
+        let ids = ids.to_vec();
+        menu = menu.item(
+            PopupMenuItem::new(name.clone())
+                .checked(on)
+                .on_click(move |_, _, cx| list::toggle_list(&ids, &name, !on, cx)),
+        );
+    }
+    let hidden = members.iter().all(|m| m.hidden);
+    let ids = ids.to_vec();
+    menu.separator().item(
+        PopupMenuItem::new("Hide from Status Lists")
+            .checked(hidden)
+            .on_click(move |_, _, cx| list::set_hidden(&ids, !hidden, cx)),
+    )
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Values that are typed
+
+/// "Frieren" or "12 anime", for a prompt's title.
+fn who(ids: &[i64], cx: &App) -> String {
+    if let [id] = ids { actions::title(*id, cx) } else { format!("{} anime", ids.len()) }
+}
+
+fn ask_score(ids: Vec<i64>, window: &mut Window, cx: &mut App) {
+    let format = session(cx).score_format;
+    let max = format.scale().max;
+    let now = ids.first().and_then(|id| crate::store::list(cx).get(*id)).map_or(0., |a| a.user_score);
+    let question = Prompt {
+        value: if now > 0. && ids.len() == 1 { format.value_label(format.value(now)) } else { String::new() },
+        placeholder: format!("0 to {max}").into(),
+        ..Prompt::new(format!("Score for {}", who(&ids, cx)), "Save")
+    };
+    prompt(
+        question,
+        move |text, _, cx| {
+            let value: f64 = text.trim().replace(',', ".").parse().map_err(|_| format!("Type a number from 0 to {max}"))?;
+            if !(0. ..=max).contains(&value) {
+                return Err(format!("Type a number from 0 to {max}"));
+            }
+            list::set_score(ids.clone(), format.stored(value), cx);
+            Ok(())
+        },
+        window,
+        cx,
+    );
+}
+
+fn ask_progress(ids: Vec<i64>, window: &mut Window, cx: &mut App) {
+    let one = if let [id] = ids[..] { crate::store::list(cx).get(id).cloned() } else { None };
+    let total = one.as_ref().and_then(|a| a.episodes);
+    let question = Prompt {
+        value: one.as_ref().map(|a| a.user_progress.to_string()).unwrap_or_default(),
+        hint: match total {
+            Some(total) => format!("Of {}.", plural(total as usize, "episode")),
+            None if one.is_none() => "Anime with fewer episodes are set to their last one.".into(),
+            None => String::new(),
+        }
+        .into(),
+        ..Prompt::new(format!("Last watched episode of {}", who(&ids, cx)), "Save")
+    };
+    prompt(
+        question,
+        move |text, _, cx| {
+            let episode: u32 = text.trim().parse().map_err(|_| "Type an episode number".to_string())?;
+            if let Some(total) = total.filter(|total| episode > *total) {
+                return Err(format!("It has {}", plural(total as usize, "episode")));
+            }
+            let patch = BatchAnimeUpdatePatch { user_progress: Some(episode), ..list::patch(ids.clone()) };
+            list::batch(patch, &format!("episode {episode}"), cx);
+            Ok(())
+        },
+        window,
+        cx,
+    );
+}
+
+fn ask_notes(ids: Vec<i64>, window: &mut Window, cx: &mut App) {
+    let one = if let [id] = ids[..] { crate::store::list(cx).get(id).map(|a| a.user_notes.clone()) } else { None };
+    let several = ids.len() > 1;
+    let question = Prompt {
+        value: one.unwrap_or_default(),
+        multi_line: true,
+        other: several.then_some("Add to the notes"),
+        ..Prompt::new(format!("Notes for {}", who(&ids, cx)), if several { "Replace the notes" } else { "Save" })
+    };
+    prompt(
+        question,
+        move |text, append, cx| {
+            if append && text.trim().is_empty() {
+                return Err("There is nothing to add".into());
+            }
+            let patch = BatchAnimeUpdatePatch {
+                user_notes: Some(text.trim().to_string()),
+                notes_mode: Some(if append { "append" } else { "replace" }.into()),
+                ..list::patch(ids.clone())
+            };
+            list::batch(patch, "notes saved", cx);
+            Ok(())
+        },
+        window,
+        cx,
+    );
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Date {
+    Started,
+    Completed,
+}
+
+fn set_date(ids: &[i64], which: Date, iso: String, cx: &mut App) {
+    let shown = session(cx).dates().iso(&iso);
+    let mut patch = list::patch(ids.to_vec());
+    let label = match (which, iso.is_empty()) {
+        (Date::Started, true) => "start date cleared".to_string(),
+        (Date::Completed, true) => "completion date cleared".to_string(),
+        (Date::Started, false) => format!("started on {shown}"),
+        (Date::Completed, false) => format!("completed on {shown}"),
+    };
+    match which {
+        Date::Started => patch.user_started_at = Some(iso),
+        Date::Completed => patch.user_completed_at = Some(iso),
+    }
+    list::batch(patch, &label, cx);
+}
+
+fn ask_date(ids: Vec<i64>, which: Date, window: &mut Window, cx: &mut App) {
+    let style = session(cx).dates();
+    let now = if let [id] = ids[..] {
+        crate::store::list(cx).get(id).and_then(|a| match which {
+            Date::Started => a.user_started_at.clone(),
+            Date::Completed => a.user_completed_at.clone(),
+        })
+    } else {
+        None
+    };
+    let verb = if which == Date::Started { "Started" } else { "Completed" };
+    let question = Prompt {
+        value: now.map(|iso| style.iso(&iso)).unwrap_or_default(),
+        placeholder: style.placeholder().into(),
+        hint: "Leave it empty to clear the date.".into(),
+        ..Prompt::new(format!("{verb} {} on", who(&ids, cx)), "Save")
+    };
+    prompt(
+        question,
+        move |text, _, cx| {
+            let iso = style.parse_field(text).ok_or_else(|| format!("Type a date like {}", style.iso(&today_iso())))?;
+            set_date(&ids, which, iso, cx);
+            Ok(())
+        },
+        window,
+        cx,
+    );
+}
