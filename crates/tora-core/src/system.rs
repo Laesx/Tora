@@ -154,9 +154,45 @@ pub fn locale() -> String {
     String::new()
 }
 
+/// The memory this process uses, as the system's own monitor shows it (macOS: Activity Monitor's "Memory",
+/// Windows: Task Manager's, Linux: what only this process holds). `None` when it can't be read.
+pub fn memory_used() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut info: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
+        let into = (&mut info as *mut libc::rusage_info_v4).cast();
+        let read = unsafe { libc::proc_pid_rusage(std::process::id() as i32, libc::RUSAGE_INFO_V4, into) };
+        (read == 0).then_some(info.ri_phys_footprint)
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::ProcessStatus::{
+            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
+        };
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        let mut counters: PROCESS_MEMORY_COUNTERS_EX2 = unsafe { std::mem::zeroed() };
+        counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32;
+        let into = &mut counters as *mut _ as *mut PROCESS_MEMORY_COUNTERS;
+        let read = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), into, counters.cb) };
+        (read != 0).then_some(counters.PrivateWorkingSetSize as u64)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        let line = status.lines().find_map(|l| l.strip_prefix("RssAnon:"))?;
+        line.trim().trim_end_matches("kB").trim().parse::<u64>().ok().map(|kb| kb * 1024)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_its_own_memory() {
+        let used = memory_used().unwrap_or(0);
+        assert!((1 << 20..1 << 34).contains(&used), "{used}");
+    }
 
     #[test]
     fn missing_files_are_errors() {
