@@ -3,7 +3,13 @@
 Three Tora screens (watchlist poster grid, read-only anime drawer, saga board) in GPUI, to judge it for a native
 front-end: Linux support, and less RAM than WebView2. Throwaway code, not a port. December 2026.
 
-## Recommendation: conditional go
+## Decision: go (30 December 2026)
+
+The port goes ahead, planned in `docs/native-ui-roadmap.md`: for how it feels, the lower memory peaks and running
+on every system. The memory condition below no longer decides it; Windows is still to be measured, for tuning.
+What follows is the recommendation as it stood before that.
+
+### The recommendation then: conditional go
 
 GPUI can draw these screens well, the hardest one included (the saga board, which pans and zooms), and
 nothing met here rules it out. Two things have to be true
