@@ -1,0 +1,4 @@
+# The oldest macOS Tora runs on: Anitomy needs parts of the C++ library that came with 13.3
+# (Rust's own default is older). No effect on other systems.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "13.3"

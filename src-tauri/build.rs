@@ -19,17 +19,6 @@ fn main() {
         .file("vendor/anisthesia/src/util.cpp")
         .file("cpp/tora_ffi.cpp");
 
-    // Apple's C++ library has no `std::views::adjacent` / `enumerate`, which Anitomy needs. A macOS build
-    // leaves the parser out: filenames then parse to nothing. Enough for the native UI prototype, which
-    // never parses one; not for a release. TORA_ANITOMY=1 / 0 forces it in / out.
-    let macos = std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "macos");
-    let anitomy = std::env::var("TORA_ANITOMY").map_or(!macos, |v| v != "0");
-    if !anitomy {
-        build.define("TORA_NO_ANITOMY", None);
-        println!("cargo:warning=built without Anitomy: filenames are not parsed (TORA_ANITOMY=1 to include it)");
-    }
-    println!("cargo:rerun-if-env-changed=TORA_ANITOMY");
-
     #[cfg(target_os = "windows")]
     {
         build

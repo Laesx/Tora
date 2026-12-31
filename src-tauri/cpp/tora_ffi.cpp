@@ -5,9 +5,7 @@
 #include <string_view>
 #include <vector>
 
-#ifndef TORA_NO_ANITOMY
 #include <anitomy.hpp>
-#endif
 #include <anisthesia.hpp>
 
 #ifdef _WIN32
@@ -37,13 +35,11 @@ bool has_video_file_extension(std::string_view path) noexcept {
   }
   const std::string_view ext = path.substr(dot_pos + 1);
 
-#ifndef TORA_NO_ANITOMY
   for (const char* known_ext : anitomy::detail::file_extensions) {
     if (equals_ignore_case(ext, known_ext)) {
       return true;
     }
   }
-#endif
   if (equals_ignore_case(ext, "mpeg") || equals_ignore_case(ext, "ts") ||
       equals_ignore_case(ext, "m2ts") || equals_ignore_case(ext, "iso")) {
     return true;
@@ -66,11 +62,6 @@ void tora_anitomy_parse(
     return;
   }
 
-#ifdef TORA_NO_ANITOMY
-  // Left out of this build (build.rs): no elements
-  (void)flags;
-  (void)user_data;
-#else
   try {
     const std::string_view input(input_ptr, input_len);
     anitomy::Options options;
@@ -92,7 +83,6 @@ void tora_anitomy_parse(
   } catch (...) {
     // Prevent any C++ exceptions from crossing FFI boundary
   }
-#endif
 }
 
 bool tora_anisthesia_parse_players(

@@ -248,13 +248,11 @@ inline std::vector<Element> parse_episode(std::span<Token> tokens) noexcept {
       return std::regex_match(token.value, pattern);
     };
 
-    static constexpr auto _ = [](auto pred) {
-      return [pred](const auto& tuple) { return pred(std::get<1>(tuple)); };
-    };
+    // Not `enumerate`: libc++ doesn't have it
+    for (size_t i = 0; i < tokens.size(); ++i) {
+      auto& token = tokens[i];
+      if (!is_free_token(token) || !is_partial_episode(token)) continue;
 
-    auto view = tokens | enumerate | filter(_(is_free_token)) | filter(_(is_partial_episode));
-
-    for (auto [i, token] : view) {
       if (i > 1 && tokens[i - 2].value == "Ver1" && token.value == "1a") {
         continue;  // `NieR:Automata Ver1.1a`
       }

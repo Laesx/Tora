@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstdlib>
 #include <fstream>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -61,9 +63,8 @@ constexpr int to_int(const std::string_view str) noexcept {
 }
 
 inline float to_float(const std::string_view str) noexcept {
-  float value{.0f};
-  std::from_chars(str.data(), str.data() + str.size(), value);
-  return value;
+  // Not `std::from_chars`: its floating-point overloads need macOS 26
+  return std::strtof(std::string{str}.c_str(), nullptr);
 }
 
 template <typename Char>
