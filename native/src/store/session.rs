@@ -238,12 +238,16 @@ pub fn switch_account(account: &StoredAccount, cx: &mut App) {
     let (tracker, user_id) = (account.tracker.clone(), account.user_id);
     edit(cx, |s| s.switching = Some((tracker.clone(), user_id)));
     super::list::save_steps(cx);
-    run(cx, |core| async move { core.switch_account(&tracker, user_id).await }, |switched, cx| {
-        edit(cx, |s| s.switching = None);
-        if let Err(e) = switched {
-            toast(cx, Tone::Error, format!("The account could not be switched: {e}"));
-        }
-        reload_accounts(cx);
+    // The details save what was typed in them when they close, still in this account
+    super::nav::close_drawer(cx);
+    cx.defer(move |cx| {
+        run(cx, |core| async move { core.switch_account(&tracker, user_id).await }, |switched, cx| {
+            edit(cx, |s| s.switching = None);
+            if let Err(e) = switched {
+                toast(cx, Tone::Error, format!("The account could not be switched: {e}"));
+            }
+            reload_accounts(cx);
+        })
     });
 }
 

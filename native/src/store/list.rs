@@ -38,6 +38,8 @@ pub struct ListStore {
     records: Vec<Record>,
     snapshots: HashMap<i64, Snapshot>,
     steps: HashMap<i64, Step>,
+    /// Typed in the details and not saved yet
+    draft: Option<UserStateChange>,
     /// The tracker's custom lists, in its order
     pub list_names: Vec<String>,
     membership: HashMap<i64, Membership>,
@@ -403,12 +405,18 @@ pub fn save_steps_blocking(cx: &mut App) {
         let steps: Vec<i64> = l.steps.drain().map(|(id, _)| id).collect();
         steps.into_iter().filter_map(|id| Some((id, l.get(id)?.user_progress))).collect()
     });
+    let draft = update(cx, |l, _| l.draft.take());
     let sync = core.sync.clone();
     core.runtime().block_on(async move {
         for (id, progress) in waiting {
             let change = UserStateChange { progress: Some(progress), ..UserStateChange::new(id, ChangeSource::Step) };
             if let Err(e) = sync.apply_local_update(change).await {
                 log::warn!(target: "sync", "a step could not be saved on exit: {e}");
+            }
+        }
+        if let Some(draft) = draft {
+            if let Err(e) = sync.apply_local_update(draft).await {
+                log::warn!(target: "sync", "an edit could not be saved on exit: {e}");
             }
         }
     });
@@ -439,6 +447,31 @@ pub fn change(change: UserStateChange, label: String, cx: &mut App) {
         Ok(entry) => edited(label, before, vec![entry], cx),
         Err(e) => toast(cx, Tone::Error, format!("The change could not be saved: {e}")),
     });
+}
+
+/// Something is being typed and isn't saved: if Tora is closed now, it still is.
+pub fn set_draft(change: Option<UserStateChange>, cx: &mut App) {
+    list_entity(cx).update(cx, |l, _| l.draft = change);
+}
+
+/// Puts an anime that isn't on the list on it.
+pub fn add(id: i64, status: crate::model::status::Status, cx: &mut App) {
+    run(
+        cx,
+        move |core| async move {
+            let found = core.sync.media_metadata(id).await?.ok_or("the tracker doesn't know it")?;
+            let mut entry = found.entry;
+            entry.user_status = status.id().into();
+            core.sync.add_entry(entry).await
+        },
+        move |added, cx| match added {
+            Ok(entry) => {
+                apply(vec![entry], &[], cx);
+                toast(cx, Tone::Success, format!("{} added to {}", title(id, cx), status.label()));
+            }
+            Err(e) => toast(cx, Tone::Error, format!("The anime could not be added: {e}")),
+        },
+    );
 }
 
 pub fn patch(ids: Vec<i64>) -> BatchAnimeUpdatePatch {

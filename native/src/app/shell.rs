@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use gpui::{
     div, prelude::*, px, relative, App, ClipboardItem, Context, Entity, FocusHandle, Focusable, FontWeight,
-    SharedString, StyleRefinement, Task, Window,
+    SharedString, StyleRefinement, Subscription, Task, Window,
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{TitleBar, WindowExt as _};
@@ -16,6 +16,7 @@ use super::activity_cards::ActivityCards;
 use super::keymap::{self, *};
 use super::sidebar::{self, Sidebar};
 use crate::features::anime_menu;
+use crate::features::detail::{self, Drawer};
 use crate::features::watchlist::list_view::{set_mode, ListView};
 use crate::features::watchlist::toolbar::{self, Toolbar};
 use crate::model::navigation::{Direction, Tab};
@@ -23,7 +24,7 @@ use crate::model::rows::Mode;
 use crate::model::selection::Move;
 use crate::model::watchlist::Scope;
 use crate::store::nav::{self, Held};
-use crate::store::{self, actions, list, session, Store};
+use crate::store::{self, actions, list, prefs, session, Store};
 use crate::ui::covers::CoverCache;
 use crate::ui::popup::{self, PopupHost};
 use crate::ui::theme::*;
@@ -38,11 +39,13 @@ pub struct Shell {
     covers: Entity<CoverCache>,
     list: Entity<ListView>,
     toolbar: Entity<Toolbar>,
+    drawer: Entity<Drawer>,
     popups: Entity<PopupHost>,
     focus: FocusHandle,
     hint: Option<Task<()>>,
     /// The search field was focused by typing and isn't drawn yet: it can't take letters itself
     search_waits: bool,
+    _focus_lost: Subscription,
 }
 
 pub fn show_shortcuts(window: &mut Window, cx: &mut App) {
@@ -105,10 +108,13 @@ impl Shell {
             covers: cx.new(|cx| CoverCache::new(96, cx)),
             list: cx.new(ListView::new),
             toolbar: cx.new(|cx| Toolbar::new(window, cx)),
+            drawer: cx.new(|cx| Drawer::new(window, cx)),
             popups: popup::host(cx),
             focus: cx.focus_handle(),
             hint: None,
             search_waits: false,
+            // What had the keyboard is gone (a closed panel): the page gets it
+            _focus_lost: cx.on_focus_lost(window, |this, window, cx| this.focus_page(window, cx)),
         }
     }
 
@@ -251,20 +257,33 @@ impl Shell {
         if cx.stop_active_drag(window) {
             return self.list.update(cx, |_, cx| cx.notify());
         }
+        let behind = store::nav(cx).palette || store::nav(cx).settings;
+        if !behind && self.drawer.update(cx, |d, cx| d.close_calendar(cx)) {
+            return self.focus_page(window, cx);
+        }
         let nav = store::nav(cx);
         if nav.palette {
             nav::set_palette(false, cx);
         } else if nav.settings {
             nav::close_settings(cx);
+        } else if self.drawer.read(cx).typing(window, cx) {
+            // Out of the field first; leaving it saves it
+            self.focus_page(window, cx);
         } else if nav.drawer.is_some() {
             nav::close_drawer(cx);
+            self.focus_page(window, cx);
         } else if !store::list(cx).selection.is_empty() {
             list::select(cx, |s| s.clear());
         } else if !store::list(cx).view.search.is_empty() {
             list::show(cx, |v| v.search.clear());
         } else {
-            window.focus(&self.list.focus_handle(cx), cx);
+            self.focus_page(window, cx);
         }
+    }
+
+    fn focus_page(&self, window: &mut Window, cx: &mut App) {
+        let page = if store::nav(cx).on_list() { self.list.focus_handle(cx) } else { self.focus.clone() };
+        window.focus(&page, cx);
     }
 
     fn arrow(&mut self, to: Move, extend: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -317,6 +336,7 @@ impl Shell {
                     nav::open_drawer(id, cx);
                 }
             })
+            .on_action(|_: &ToggleDock, _, cx| prefs::edit(cx, |p| p.drawer_docked = !p.drawer_docked))
             .on_action(cx.listener(|this, _: &PlayNext, _, cx| {
                 if let Some(id) = this.targets(cx).first() {
                     actions::play_next(*id, cx);
@@ -339,8 +359,19 @@ impl Shell {
 }
 
 /// How wide the page beside the sidebar is.
-pub fn page_width(window: &Window, _cx: &App) -> f32 {
-    f32::from(window.viewport_size().width) - sidebar::WIDTH
+pub fn page_width(window: &Window, cx: &App) -> f32 {
+    f32::from(window.viewport_size().width) - sidebar::WIDTH - docked_width(window, cx)
+}
+
+/// What the docked details take of it.
+fn docked_width(window: &Window, cx: &App) -> f32 {
+    let nav = store::nav(cx);
+    if nav.drawer.is_some() && nav.tab == Tab::Watchlist && detail::docked(window, cx) { detail::WIDTH } else { 0. }
+}
+
+/// A cached region over the right edge of the page.
+fn sheet(width: f32) -> StyleRefinement {
+    StyleRefinement::default().absolute().top_0().bottom_0().right_0().w(px(width))
 }
 
 /// The size of a cached region: `None` fills the rest of its row or column.
@@ -395,7 +426,17 @@ impl Render for Shell {
                     .min_h_0()
                     .flex()
                     .child(self.sidebar.clone().cached(region(Some(sidebar::WIDTH))))
-                    .child(div().flex_1().min_w_0().h_full().child(self.page(window, cx))),
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .overflow_hidden()
+                            .pr(px(docked_width(window, cx)))
+                            .child(self.page(window, cx))
+                            .child(self.drawer.clone().cached(sheet(detail::WIDTH))),
+                    ),
             )
             .child(div().absolute().left(px(sidebar::WIDTH + 16.)).bottom(px(16.)).child(self.cards.clone()))
             .child(self.popups.clone())

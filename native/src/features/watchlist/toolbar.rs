@@ -25,12 +25,29 @@ use crate::ui::popup;
 use crate::ui::theme::*;
 use crate::ui::widgets::{chip, heading, icon, keys};
 
-/// Wide enough for one line
-const ONE_LINE: f32 = 1470.;
+/// How much room the bar has, by the page's width.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+enum Room {
+    /// Short names without counts, no poster size, no random or sync button (they have shortcuts or menus)
+    Tight,
+    /// Short names without counts
+    Narrow,
+    TwoLines,
+    OneLine,
+}
+
+fn room(width: f32) -> Room {
+    match width {
+        w if w >= 1470. => Room::OneLine,
+        w if w >= 1050. => Room::TwoLines,
+        w if w >= 760. => Room::Narrow,
+        _ => Room::Tight,
+    }
+}
 
 /// The bar's height on a page `width` wide.
 pub fn height(width: f32) -> f32 {
-    if width >= ONE_LINE { 62. } else { 104. }
+    if room(width) == Room::OneLine { 62. } else { 104. }
 }
 
 pub struct Toolbar {
@@ -118,7 +135,7 @@ impl Toolbar {
     // -----------------------------------------------------------------------------------------------
     // Which part of the list
 
-    fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn tabs(&self, short: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let l = store::list(cx);
         let searching = !l.view.search.trim().is_empty();
         let hints = store::nav(cx).held == Some(Held::Alt);
@@ -136,14 +153,21 @@ impl Toolbar {
             .border_color(c(BORDER_SUBTLE));
         for (i, scope) in Scope::TABS.into_iter().enumerate() {
             let on = !searching && l.view.scope == scope;
-            let count = if hints { None } else { Some(l.counts[i]) };
+            let count = if hints || short { None } else { Some(l.counts[i]) };
             let label = scope.label().to_string();
+            let shown = match label.as_str() {
+                "Plan to Watch" if short => "Planned".to_string(),
+                "All Anime" if short => "All".to_string(),
+                _ => label.clone(),
+            };
+            let all = format!("{label}: {}", l.counts[i]);
             bar = bar.child(
                 segment(("scope", i), on)
                     .role(gpui::Role::Tab)
                     .aria_label(label.clone())
                     .aria_selected(on)
-                    .child(label)
+                    .child(shown)
+                    .when(short, |el| el.tooltip(move |window, cx| Tooltip::new(all.clone()).build(window, cx)))
                     .children(count.map(|n| badge(n, on)))
                     .when(hints, |el| el.child(keys(keymap::hint(LIST_IDS[i], cx).unwrap_or_default())))
                     .on_click(move |_, _, cx| pick(scope.clone(), cx)),
@@ -192,7 +216,7 @@ impl Toolbar {
     // Search, filters, sort
 
     fn search_field(&self) -> impl IntoElement {
-        div().key_context("ListSearch").w(px(230.)).flex_none().child(
+        div().key_context("ListSearch").w(px(230.)).min_w(px(110.)).flex_shrink(1.).child(
             Input::new(&self.search)
                 .aria_label("Search every list")
                 .prefix(icon("search").size(px(14.)).text_color(c(TEXT_MUTED)))
@@ -249,7 +273,7 @@ impl Toolbar {
             })
     }
 
-    fn sort(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn sort(&self, tight: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let sort = store::prefs(cx).sort;
         let up = sort.dir == SortDir::Asc;
         let groups = can_group(&store::list(cx).view);
@@ -263,7 +287,7 @@ impl Toolbar {
                     .role(gpui::Role::Button)
                     .aria_label(format!("Sorted by {}", sort.key.label()))
                     .h(px(32.))
-                    .w(px(160.))
+                    .w(px(if tight { 128. } else { 160. }))
                     .justify_between()
                     .child(icon("chevron-down").size(px(12.)))
                     .on_mouse_down(gpui::MouseButton::Left, |event, window, cx| {
@@ -830,7 +854,8 @@ fn save_smart(window: &mut Window, cx: &mut App) {
 
 impl Render for Toolbar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let one_line = crate::app::shell::page_width(window, cx) >= ONE_LINE;
+        let room = room(crate::app::shell::page_width(window, cx));
+        let (short, tight) = (room <= Room::Narrow, room == Room::Tight);
         let table = mode(cx) == Mode::Table;
         let bar = div()
             .size_full()
@@ -839,15 +864,15 @@ impl Render for Toolbar {
             .bg(c(BG_PRIMARY))
             // In the table its header is the line below
             .when(!table, |el| el.border_b_1().border_color(c(BORDER_SUBTLE)));
-        if one_line {
+        if room == Room::OneLine {
             return bar
                 .items_center()
                 .gap(px(10.))
-                .child(self.tabs(cx))
+                .child(self.tabs(short, cx))
                 .child(div().flex_1())
                 .child(self.search_field())
                 .child(self.filters(cx))
-                .child(self.sort(cx))
+                .child(self.sort(tight, cx))
                 .child(self.looks(cx))
                 .child(self.random())
                 .child(self.sync(cx));
@@ -855,7 +880,7 @@ impl Render for Toolbar {
         bar.flex_col()
             .justify_center()
             .gap(px(8.))
-            .child(div().flex().items_center().justify_between().child(self.tabs(cx)).child(self.looks(cx)))
+            .child(div().flex().items_center().justify_between().child(self.tabs(short, cx)).when(!tight, |el| el.child(self.looks(cx))))
             .child(
                 div()
                     .flex()
@@ -864,9 +889,14 @@ impl Render for Toolbar {
                     .child(self.search_field())
                     .child(self.filters(cx))
                     .child(div().flex_1())
-                    .child(self.sort(cx))
-                    .child(self.random())
-                    .child(self.sync(cx)),
+                    .child(self.sort(tight, cx))
+                    .map(|el| {
+                        if tight {
+                            el.child(self.views(cx))
+                        } else {
+                            el.child(self.random()).child(self.sync(cx))
+                        }
+                    }),
             )
     }
 }

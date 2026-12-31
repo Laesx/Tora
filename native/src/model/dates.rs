@@ -56,6 +56,11 @@ pub fn today_iso() -> String {
     Local::now().date_naive().to_string()
 }
 
+/// Calendars start on Sunday where dates put the month first, else on Monday.
+pub fn week_starts_monday(style: &DateStyle) -> bool {
+    style.order != Order::Mdy
+}
+
 pub fn parse_iso(iso: &str) -> Option<NaiveDate> {
     (iso.len() == 10).then(|| NaiveDate::parse_from_str(iso, "%Y-%m-%d").ok()).flatten()
 }

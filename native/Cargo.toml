@@ -38,6 +38,8 @@ serde_json = "1"
 # Where data folders are, and the regional format
 dirs = "6"
 sys-locale = "0.3"
+# The kit's calendar speaks its dates
+jiff = "1"
 # NFKD for the search (compiled data; already in GPUI's tree)
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 

@@ -4,6 +4,7 @@
 pub mod anime;
 pub mod columns;
 pub mod dates;
+pub mod details;
 pub mod edits;
 pub mod episodes;
 pub mod filters;
