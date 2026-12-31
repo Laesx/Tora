@@ -22,12 +22,17 @@ use crate::ui::theme::*;
 use crate::ui::widgets::{chip, empty, heading, icon, text_button, tip};
 
 const GAP: f32 = 14.;
+const MAX_WIDTH: f32 = 1240.;
 /// Rows of Ready to watch until "Show all"
 const READY: usize = 8;
 const PLAYERS: usize = 6;
 /// A day of the heatmap, and the gap to the next
 const DAY: f32 = 12.;
 const SPACE: f32 = 2.;
+/// The names of the weekdays and the space after them
+const NAMES: f32 = 32.;
+/// A card's padding and borders
+const CARD: f32 = 34.;
 const BARS: f32 = 130.;
 
 pub struct Stats {
@@ -168,7 +173,7 @@ impl Stats {
         });
     }
 
-    fn overview(&self, s: &ListStats, cx: &App) -> Div {
+    fn overview(&self, s: &ListStats, wide: bool, cx: &App) -> Div {
         let of = |id: &str| s.status_counts.get(id).copied().unwrap_or(0);
         let (completed, dropped) = (of("COMPLETED"), of("DROPPED"));
         let ended = completed + dropped;
@@ -177,8 +182,11 @@ impl Stats {
             Some(score) => session(cx).score_format.label_of(score),
             None => "–".into(),
         };
+        // Three in a row when it is narrow
+        let tile = |name, value, label, note| tile(name, value, label, note).when(!wide, |el| el.min_w(gpui::relative(0.3)));
         div()
             .flex()
+            .flex_wrap()
             .gap(px(GAP))
             .child(tile("library", grouped(s.total_entries as u64), "Anime in the list", None))
             .child(tile("film", grouped(s.episodes_watched as u64), "Episodes watched", Some("Rewatches included".into())))
@@ -253,10 +261,12 @@ impl Stats {
             })))
     }
 
-    fn heatmap(&self, cx: &App) -> Div {
+    /// The newest weeks that fit in `room`, at most a year.
+    fn heatmap(&self, room: f32, cx: &App) -> Div {
         let dates = session(cx).dates();
         let monday = week_starts_monday(&dates);
-        let first = first_day(self.today, monday);
+        let shown = (((room - NAMES + SPACE) / (DAY + SPACE)) as usize).clamp(1, WEEKS);
+        let first = first_day(self.today, monday) + Days::new(((WEEKS - shown) * 7) as u64);
         let a = &self.activity;
         let fill = |level: usize| if level == 0 { c(BG_TERTIARY) } else { ca(ACCENT, HEAT[level]) };
         let small = |text: SharedString| div().text_size(px(10.)).text_color(c(TEXT_MUTED)).child(text);
@@ -266,7 +276,7 @@ impl Stats {
             let name = if row % 2 == usize::from(!monday) { day_of(0, row).format("%a").to_string() } else { String::new() };
             small(name.into()).h(px(DAY + SPACE)).line_height(px(DAY))
         });
-        let weeks = (0..WEEKS).map(|week| {
+        let weeks = (0..shown).map(|week| {
             div().flex().flex_col().gap(px(SPACE)).children((0..7).filter_map(move |row| {
                 let day = day_of(week, row);
                 (day <= self.today).then(|| {
@@ -287,7 +297,7 @@ impl Stats {
                 })
             }))
         });
-        let marks = month_marks(first)
+        let marks = month_marks(first, shown)
             .into_iter()
             .map(|(week, name)| small(name.into()).absolute().top_0().left(px(week as f32 * (DAY + SPACE))));
         div()
@@ -306,7 +316,7 @@ impl Stats {
                     .flex()
                     .items_center()
                     .gap(px(3.))
-                    .pl(px(32.))
+                    .pl(px(NAMES))
                     .child(small("Less".into()).pr(px(3.)))
                     .children((0..HEAT.len()).map(|level| div().size(px(DAY - 2.)).rounded(px(3.)).bg(fill(level))))
                     .child(small("More".into()).pl(px(3.))),
@@ -387,7 +397,7 @@ impl Stats {
         }))
     }
 
-    fn activity(&self, s: &ListStats, wide: bool, cx: &App) -> Div {
+    fn activity(&self, s: &ListStats, width: f32, wide: bool, cx: &App) -> Div {
         let a = &self.activity;
         let note = s.first_logged_at.map(|at| {
             format!("{} logged since {}", plural(s.logged_episodes as usize, "episode"), session(cx).dates().date(local(at).date()))
@@ -406,8 +416,11 @@ impl Stats {
         });
         let day = a.weekday.map(|d| (self.today + Days::new(((d as u64) + 7 - self.weekday()) % 7)).format("%A").to_string());
         let days = |n: u32| plural(n as usize, "day");
+        // Two in a row when it is narrow
+        let number = |value, label, note| number(value, label, note).when(!wide, |el| el.min_w(gpui::relative(0.4)));
         let numbers = div()
             .flex()
+            .flex_wrap()
             .gap(px(GAP))
             .child(number(days(a.streak), "Current streak", None))
             .child(number(days(a.longest), "Longest streak", None))
@@ -416,7 +429,7 @@ impl Stats {
         let half = |title: &'static str, el: Div| {
             div().flex_1().min_w_0().flex().flex_col().gap(px(10.)).child(heading(title)).child(el)
         };
-        card.child(self.heatmap(cx)).child(numbers).child(
+        card.child(self.heatmap(width.min(MAX_WIDTH) - 2. * PAD - CARD, cx)).child(numbers).child(
             div()
                 .flex()
                 .gap(px(28.))
@@ -598,7 +611,8 @@ impl Render for Stats {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure(cx);
         self.scroller.frame(Some(Tab::Stats), window, cx);
-        let wide = page_width(window, cx) >= 1000.;
+        let width = page_width(window, cx);
+        let wide = width >= 1000.;
         let root = div()
             .id("stats")
             .key_context("List")
@@ -627,14 +641,14 @@ impl Render for Stats {
             .flex()
             .flex_col()
             .gap(px(GAP))
-            .max_w(px(1240.))
+            .max_w(px(MAX_WIDTH))
             .mx_auto()
             .px(px(PAD))
             .py(px(16.))
             .children(choice)
-            .child(self.overview(&s, cx))
+            .child(self.overview(&s, wide, cx))
             .child(self.statuses(&s))
-            .child(self.activity(&s, wide, cx))
+            .child(self.activity(&s, width, wide, cx))
             .child(self.backlog(&s, library))
             .when(library, |el| {
                 let row = div().flex().items_start().gap(px(GAP)).when(!wide, |el| el.flex_col().items_stretch());

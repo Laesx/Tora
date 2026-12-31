@@ -109,7 +109,7 @@ impl Dashboard {
         });
     }
 
-    fn tiles(&self, cx: &App) -> Div {
+    fn tiles(&self, narrow: bool, cx: &App) -> Div {
         let t = totals(list(cx).all());
         let s = self.stats.as_ref();
         let dash = || "–".to_string();
@@ -119,8 +119,11 @@ impl Dashboard {
                 n => format!("{n:+} than the week before"),
             }
         });
+        // Two in a row when it is narrow
+        let tile = |name, value, label, note| tile(name, value, label, note).when(narrow, |el| el.min_w(gpui::relative(0.4)));
         div()
             .flex()
+            .flex_wrap()
             .gap(px(GAP))
             .child(tile("film", s.map_or_else(dash, |s| s.episodes_last_week.to_string()), "Episodes in 7 days", change))
             .child(tile("clock", s.map_or_else(dash, |s| minutes(s.minutes_last_week as u64)), "Watched in 7 days", None))
@@ -357,7 +360,7 @@ impl Render for Dashboard {
                         .flex_col()
                         .gap(px(GAP))
                         .child(head)
-                        .child(self.tiles(cx))
+                        .child(self.tiles(width < 700., cx))
                         .child(next)
                         .child(
                             div()

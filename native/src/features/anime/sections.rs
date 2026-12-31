@@ -312,6 +312,7 @@ impl AnimePage {
                     .children(all.into_iter().map(|x| {
                         div()
                             .id(("studio", x.id as u64))
+                            .max_w_full()
                             .text_color(if main { c(ACCENT) } else { c(TEXT_SECONDARY) })
                             .child(x.name.clone())
                             .when_some(link(studio.clone(), x.id), |el, url| {

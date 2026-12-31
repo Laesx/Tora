@@ -86,9 +86,9 @@ pub fn first_day(today: NaiveDate, monday_first: bool) -> NaiveDate {
     today - Days::new(into_week as u64 + (WEEKS as u64 - 1) * 7)
 }
 
-/// The columns where a month starts, with its short name; one too close to the edge is left out.
-pub fn month_marks(first: NaiveDate) -> Vec<(usize, String)> {
-    (0..WEEKS - 1)
+/// The columns of `weeks` where a month starts, with its short name; one too close to the edge is left out.
+pub fn month_marks(first: NaiveDate, weeks: usize) -> Vec<(usize, String)> {
+    (0..weeks.saturating_sub(1))
         .map(|w| (w, first + Days::new(w as u64 * 7)))
         .filter(|(_, d)| d.day() <= 7)
         .map(|(w, d)| (w, d.format("%b").to_string()))
@@ -149,7 +149,7 @@ mod tests {
         assert_eq!(first.weekday(), Weekday::Mon);
         assert_eq!(first + Days::new(52 * 7 + 2), TODAY);
         assert_eq!(first_day(TODAY, false).weekday(), Weekday::Sun);
-        assert_eq!(month_marks(first).len(), 12);
+        assert_eq!(month_marks(first, WEEKS).len(), 12);
         assert_eq!([hours(45), hours(450), hours(72_240)], ["45 min", "7.5 h", "1,204 h"]);
     }
 }

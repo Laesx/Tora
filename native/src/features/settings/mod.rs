@@ -373,7 +373,14 @@ impl Settings {
             let el = if row.wide {
                 el.flex().flex_col().gap(px(10.)).child(text).child(row.control)
             } else {
-                el.flex().items_center().justify_between().gap(px(20.)).child(text).child(row.control)
+                // A wide control goes under the text when there is no room
+                el.flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_x(px(20.))
+                    .gap_y(px(10.))
+                    .child(text.min_w(px(200.))).child(row.control)
             };
             // Over the control: it can't be changed now
             el.when(row.under == Some(false), |el| el.child(div().absolute().inset_0().block_mouse_except_scroll()))
