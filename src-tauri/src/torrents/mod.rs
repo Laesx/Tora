@@ -8,6 +8,7 @@ pub mod client;
 pub mod config;
 pub mod feed;
 pub mod query;
+pub mod remote;
 pub mod traits;
 
 use crate::db::{AnimeEntry, Database};
@@ -343,8 +344,18 @@ fn episode_dirs(db: &Database, anime_id: i64) -> Vec<String> {
         .collect()
 }
 
+/// One download's plan: the save folder, the folder as a remote qBittorrent sees it, a note for the result,
+/// and an error that stops it.
+struct DownloadPlan {
+    target: client::SaveTarget,
+    remote_dir: Option<String>,
+    note: Option<String>,
+    error: Option<String>,
+}
+
 /// Resolves folders (creating / binding new per-anime folders), fetches `.torrent` files (magnet fallback)
-/// and launches the torrent application once per folder.
+/// and hands them to the torrent application (launched once per folder) or to a remote qBittorrent
+/// (`torrent_send_to = remote`: its Web API, folders through `torrent_path_mappings`).
 pub async fn download_releases(
     db: Arc<Database>,
     cache: Arc<TorrentCache>,
@@ -352,8 +363,13 @@ pub async fn download_releases(
 ) -> Result<DownloadSummary, String> {
     let db_c = db.clone();
     let reqs = requests.clone();
-    let (settings, plans) = tokio::task::spawn_blocking(move || -> Result<_, String> {
+    let (settings, remote_client, plans) = tokio::task::spawn_blocking(move || -> Result<_, String> {
         let settings = db_c.get_settings()?;
+        let remote_client: Option<remote::RemoteClient> = if settings.torrent_send_to == "remote" {
+            Some(db_c.get_config_json(remote::TORRENT_REMOTE_KEY)?.unwrap_or_default())
+        } else {
+            None
+        };
         let mut entries: HashMap<i64, Option<AnimeEntry>> = HashMap::new();
         let mut plans = Vec::new();
         for r in &reqs {
@@ -365,7 +381,25 @@ pub async fn download_releases(
                 None => None,
             };
             let dirs = anime.as_ref().map(|a| episode_dirs(&db_c, a.id)).unwrap_or_default();
-            let mut target = client::resolve_save_target(anime.as_ref(), &dirs, &r.parsed_title, &settings);
+            // A remote client only gets folders a path mapping reaches (never this PC's own disks)
+            let mappings = &settings.torrent_path_mappings;
+            let remote_mode = remote_client.is_some();
+            let mut target = client::resolve_save_target(anime.as_ref(), &dirs, &r.parsed_title, &settings, |d| {
+                !remote_mode || remote::map_to_remote(d, mappings).is_some()
+            });
+            let mut remote_dir = None;
+            let mut note = None;
+            if remote_mode {
+                remote_dir = target.dir.as_deref().and_then(|d| remote::map_to_remote(d, mappings));
+                if target.dir.is_none() {
+                    let folder = settings.torrent_download_folder.trim();
+                    note = Some(if folder.is_empty() {
+                        "no download folder is set, so qBittorrent chose the folder".to_string()
+                    } else {
+                        format!("no path mapping covers {}, so qBittorrent chose the folder", folder)
+                    });
+                }
+            }
             let mut error = None;
             if let (true, Some(dir)) = (target.create, target.dir.as_ref()) {
                 if let Err(e) = std::fs::create_dir_all(dir) {
@@ -384,20 +418,25 @@ pub async fn download_releases(
                     }
                 }
             }
-            plans.push((target, error));
+            plans.push(DownloadPlan { target, remote_dir, note, error });
         }
-        Ok((settings, plans))
+        Ok((settings, remote_client, plans))
     })
     .await
     .map_err(|e| e.to_string())??;
+
+    if let Some(remote_client) = remote_client {
+        return send_to_remote(&cache, &settings, &remote_client, &requests, plans).await;
+    }
 
     let app = client::detect_app(&settings.torrent_app_path);
     let mut results = Vec::new();
     let mut groups: Vec<(Option<String>, Vec<String>)> = Vec::new();
     let mut launched_keys: Vec<(usize, String)> = Vec::new();
     let mut bound = Vec::new();
-    for (req, (target, error)) in requests.iter().zip(plans) {
-        if let Some(e) = error {
+    for (req, plan) in requests.iter().zip(plans) {
+        let target = plan.target;
+        if let Some(e) = plan.error {
             results.push(DownloadResult { key: req.key.clone(), ok: false, message: e, folder: target.dir });
             continue;
         }
@@ -460,6 +499,244 @@ pub async fn download_releases(
         app.source
     );
     Ok(DownloadSummary { results, app, bound_anime_ids: bound })
+}
+
+/// Adds each release to the remote qBittorrent, one request each, so each gets its own result.
+async fn send_to_remote(
+    cache: &TorrentCache,
+    settings: &crate::db::AppSettings,
+    remote_client: &remote::RemoteClient,
+    requests: &[DownloadRequest],
+    plans: Vec<DownloadPlan>,
+) -> Result<DownloadSummary, String> {
+    let connection = remote::Remote::new(remote_client);
+    let label = connection.as_ref().map(|r| r.label()).unwrap_or_else(|_| "qBittorrent Web UI".to_string());
+    let app = client::DetectedApp {
+        path: String::new(),
+        kind: client::ClientKind::Qbittorrent,
+        label: label.clone(),
+        source: "remote".into(),
+    };
+    let mut results = Vec::new();
+    let mut bound = Vec::new();
+    for (req, plan) in requests.iter().zip(plans) {
+        let folder = plan.target.dir.clone();
+        let fail = |message: String| DownloadResult { key: req.key.clone(), ok: false, message, folder: folder.clone() };
+        if let Some(e) = plan.error {
+            results.push(fail(e));
+            continue;
+        }
+        let remote = match &connection {
+            Ok(remote) => remote,
+            Err(e) => {
+                results.push(fail(e.clone()));
+                continue;
+            }
+        };
+        if let Some(aid) = plan.target.bind_anime {
+            bound.push(aid);
+        }
+        let file = if req.torrent_url.trim().is_empty() {
+            Err("no .torrent link".to_string())
+        } else {
+            client::download_torrent_file(&req.torrent_url, &req.title, &cache.torrent_dir).await
+        };
+        let item = match file {
+            Ok(path) => match tokio::fs::read(&path).await {
+                Ok(bytes) => remote::AddItem::File {
+                    name: path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+                    bytes,
+                },
+                Err(e) => {
+                    results.push(fail(format!("Couldn't read the .torrent: {}", e)));
+                    continue;
+                }
+            },
+            Err(_) if !req.magnet_url.trim().is_empty() => remote::AddItem::Magnet(req.magnet_url.clone()),
+            Err(e) => {
+                results.push(fail(e));
+                continue;
+            }
+        };
+        match remote.add(&item, plan.remote_dir.as_deref(), &settings.torrent_category).await {
+            Ok(already) => {
+                let mut message = if already { format!("Already in {}", label) } else { format!("Sent to {}", label) };
+                if let Some(note) = &plan.note {
+                    message.push_str(&format!(" ({})", note));
+                }
+                if let Ok(mut sent) = cache.sent.lock() {
+                    sent.insert(req.key.clone());
+                }
+                results.push(DownloadResult { key: req.key.clone(), ok: true, message, folder: plan.target.dir });
+            }
+            Err(e) => results.push(fail(e)),
+        }
+    }
+    bound.sort();
+    bound.dedup();
+    for r in results.iter().filter(|r| !r.ok) {
+        log::warn!(target: "torrents", "download {} failed: {}", r.key, r.message);
+    }
+    log::info!(
+        target: "torrents",
+        "sent {}/{} releases to {}",
+        results.iter().filter(|r| r.ok).count(),
+        results.len(),
+        label
+    );
+    Ok(DownloadSummary { results, app, bound_anime_ids: bound })
+}
+
+/// How many minutes a finished download's path is looked for on this PC (a mount such as rclone can take
+/// minutes to show a new file) before it is left to the periodic rescan.
+const FINISHED_LOOKUP_MINUTES: u32 = 15;
+
+#[cfg(test)]
+mod finished_tests {
+    use super::*;
+
+    fn finished(name: &str, at: i64) -> remote::RemoteTorrent {
+        remote::RemoteTorrent { name: name.into(), completion_on: at, ..Default::default() }
+    }
+
+    #[test]
+    fn only_torrents_that_finished_since_the_last_check_are_new() {
+        // The first check only remembers where the list is
+        let (at, new) = newly_finished(vec![finished("b", 200), finished("a", 100)], None);
+        assert_eq!((at, new.len()), (200, 0));
+        let (at, new) = newly_finished(vec![finished("c", 300), finished("b", 200)], Some(at));
+        assert_eq!(at, 300);
+        assert_eq!(new.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), vec!["c"]);
+        // Nothing finished, or the newest one was removed: nothing new, nothing forgotten
+        assert_eq!(newly_finished(vec![finished("b", 200)], Some(300)).0, 300);
+        assert_eq!(newly_finished(vec![], Some(300)).0, 300);
+        assert_eq!(newly_finished(vec![], None).0, 0);
+    }
+}
+
+/// The torrents in `newest` (newest first) that finished after `after`, and the newest finish time to
+/// remember. With no `after` (the first check), nothing counts as new: the startup scan saw those files.
+fn newly_finished(newest: Vec<remote::RemoteTorrent>, after: Option<i64>) -> (i64, Vec<remote::RemoteTorrent>) {
+    let top = newest.iter().map(|t| t.completion_on).max().unwrap_or(0);
+    match after {
+        None => (top, vec![]),
+        Some(after) => (top.max(after), newest.into_iter().filter(|t| t.completion_on > after).collect()),
+    }
+}
+
+/// Downloads that finished on a remote qBittorrent: a mount (rclone) reports no change made on its server,
+/// so while `torrent_send_to` is `remote`, every minute asks for the newest finished torrent with Tora's tag
+/// (and, when that changed, the last 20). Each one that finished since the last check is translated through
+/// the path mappings and handed to `found` once this PC shows it (the library adds it as the watcher
+/// would; `found` returns how many paths are in a library folder).
+pub fn spawn_finished_watch(db: Arc<Database>, found: Arc<dyn Fn(Vec<PathBuf>) -> usize + Send + Sync>) {
+    tauri::async_runtime::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+        // (the connection's address, the newest finish time seen on it)
+        let mut seen: Option<(String, i64)> = None;
+        let mut waiting: Vec<(PathBuf, u32)> = Vec::new();
+        let mut failing = false;
+        loop {
+            tick.tick().await;
+            let db_c = db.clone();
+            let Ok(Ok((mappings, connection))) = tokio::task::spawn_blocking(move || -> Result<_, String> {
+                let settings = db_c.get_settings()?;
+                let connection: Option<remote::RemoteClient> = if settings.torrent_send_to == "remote" {
+                    db_c.get_config_json(remote::TORRENT_REMOTE_KEY)?
+                } else {
+                    None
+                };
+                Ok((settings.torrent_path_mappings, connection))
+            })
+            .await
+            else {
+                continue;
+            };
+            let Some(connection) = connection.filter(|c| !c.url.trim().is_empty()) else {
+                seen = None;
+                waiting.clear();
+                continue;
+            };
+            let Ok(server) = remote::Remote::new(&connection) else {
+                continue;
+            };
+            let label = server.label();
+            let after = seen.as_ref().filter(|(url, _)| *url == connection.url).map(|(_, at)| *at);
+            // One small request a minute; the last 20 only when the newest finished torrent changed
+            let result = match server.finished(1).await {
+                Ok(top) if after.is_none() || top.first().map_or(true, |t| Some(t.completion_on) <= after) => {
+                    Ok(newly_finished(top, after))
+                }
+                Ok(_) => server.finished(20).await.map(|list| newly_finished(list, after)),
+                Err(e) => Err(e),
+            };
+            match result {
+                Ok((newest, finished)) => {
+                    if failing {
+                        log::info!(target: "torrents", "{}: reachable again", label);
+                        failing = false;
+                    }
+                    seen = Some((connection.url.clone(), newest));
+                    for t in finished {
+                        match remote::map_to_local(&t.content(), &mappings) {
+                            Some(local) => {
+                                log::info!(target: "torrents", "{}: \"{}\" finished", label, t.name);
+                                waiting.push((PathBuf::from(local), 0));
+                            }
+                            None => log::info!(
+                                target: "torrents",
+                                "{}: \"{}\" finished, but no path mapping covers its folder",
+                                label,
+                                t.name
+                            ),
+                        }
+                    }
+                }
+                Err(e) => {
+                    if !failing {
+                        log::warn!(target: "torrents", "checking finished downloads: {}", e);
+                        failing = true;
+                    }
+                }
+            }
+            if waiting.is_empty() {
+                continue;
+            }
+            let batch = std::mem::take(&mut waiting);
+            let found = found.clone();
+            let Ok(still) = tokio::task::spawn_blocking(move || {
+                let (shown, still): (Vec<_>, Vec<_>) = batch.into_iter().partition(|(path, _)| path.exists());
+                if !shown.is_empty() {
+                    let paths: Vec<PathBuf> = shown.into_iter().map(|(path, _)| path).collect();
+                    let count = paths.len();
+                    let added = found(paths);
+                    log::info!(
+                        target: "torrents",
+                        "finished downloads: {} on this PC, {} in a library folder",
+                        count,
+                        added
+                    );
+                }
+                still
+            })
+            .await
+            else {
+                continue;
+            };
+            for (path, tries) in still {
+                if tries + 1 >= FINISHED_LOOKUP_MINUTES {
+                    log::info!(
+                        target: "torrents",
+                        "{} isn't on this PC after {} minutes: left to the periodic rescan",
+                        path.display(),
+                        FINISHED_LOOKUP_MINUTES
+                    );
+                } else {
+                    waiting.push((path, tries + 1));
+                }
+            }
+        }
+    });
 }
 
 /// Background refresh: every minute, fetches enabled feeds older than `torrent_refresh_minutes` (0 = never),

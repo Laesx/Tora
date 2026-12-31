@@ -70,5 +70,12 @@ export function formatExactTime(unixSec: number): string {
   return formatDateTime(new Date(unixSec * 1000), { dateStyle: "full", timeStyle: "short" });
 }
 
+/** A short duration: "0.8 s", "12 s", "2 min 5 s" */
+export function formatDuration(ms: number): string {
+  if (ms < 9950) return `${(ms / 1000).toFixed(1)} s`;
+  const sec = Math.round(ms / 1000);
+  return sec < 60 ? `${sec} s` : `${Math.floor(sec / 60)} min ${sec % 60} s`;
+}
+
 /** "1 episode" / "3 episodes" */
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;

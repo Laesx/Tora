@@ -203,16 +203,19 @@ pub struct SaveTarget {
 
 /// Save folder order: the anime's `custom_folder` (if it exists) → the folder its local episodes are in (if
 /// they're all in one) → `<default folder>\<title>` (created; bound to the anime) → the client's default.
+/// `usable`: folders the client can save to (a remote client: the ones a path mapping covers); the others are
+/// skipped.
 pub fn resolve_save_target(
     anime: Option<&AnimeEntry>,
     episode_dirs: &[String],
     parsed_title: &str,
     settings: &AppSettings,
+    usable: impl Fn(&str) -> bool,
 ) -> SaveTarget {
     if let Some(cf) = anime
         .and_then(|a| a.custom_folder.as_deref())
         .map(str::trim)
-        .filter(|cf| !cf.is_empty() && Path::new(cf).is_dir())
+        .filter(|cf| !cf.is_empty() && usable(cf) && Path::new(cf).is_dir())
     {
         return SaveTarget { dir: Some(clean_dir(cf)), create: false, bind_anime: None };
     }
@@ -221,13 +224,13 @@ pub fn resolve_save_target(
         dirs.sort();
         dirs.dedup();
         if dirs.len() == 1 {
-            if let Some(d) = episode_dirs.first().filter(|d| Path::new(d.as_str()).is_dir()) {
+            if let Some(d) = episode_dirs.first().filter(|d| usable(d) && Path::new(d.as_str()).is_dir()) {
                 return SaveTarget { dir: Some(clean_dir(d)), create: false, bind_anime: None };
             }
         }
     }
     let root = clean_dir(&settings.torrent_download_folder);
-    if root.is_empty() {
+    if root.is_empty() || !usable(&root) {
         return SaveTarget { dir: None, create: false, bind_anime: None };
     }
     if !settings.torrent_create_subfolder {
@@ -742,30 +745,60 @@ mod tests {
         let mut anime = test_entry(1, "Kusuriya no Hitorigoto 3rd Season");
         // 1. existing custom folder
         anime.custom_folder = Some(existing.to_string_lossy().to_string());
-        let t = resolve_save_target(Some(&anime), &[], "", &settings);
+        let t = resolve_save_target(Some(&anime), &[], "", &settings, |_| true);
         assert_eq!(t.dir.as_deref(), Some(existing.to_string_lossy().as_ref()));
         assert_eq!(t.bind_anime, None);
         // 2. the single folder its episodes are in
         anime.custom_folder = Some(base.join("Gone").to_string_lossy().to_string());
         let eps = [existing.to_string_lossy().to_string()];
-        let t = resolve_save_target(Some(&anime), &eps, "", &settings);
+        let t = resolve_save_target(Some(&anime), &eps, "", &settings, |_| true);
         assert_eq!(t.dir.as_deref(), Some(existing.to_string_lossy().as_ref()));
         // 3. a new subfolder, bound only when custom_folder is empty
         anime.custom_folder = None;
-        let t = resolve_save_target(Some(&anime), &[], "", &settings);
+        let t = resolve_save_target(Some(&anime), &[], "", &settings, |_| true);
         let want = base.join("Downloads").join("Kusuriya no Hitorigoto 3rd Season");
         assert_eq!(t.dir.as_deref(), Some(want.to_string_lossy().as_ref()));
         assert!(t.create);
         assert_eq!(t.bind_anime, Some(1));
         anime.custom_folder = Some(base.join("Gone").to_string_lossy().to_string());
-        assert_eq!(resolve_save_target(Some(&anime), &[], "", &settings).bind_anime, None);
+        assert_eq!(resolve_save_target(Some(&anime), &[], "", &settings, |_| true).bind_anime, None);
         // unmatched: folder named after the parsed title, never bound
-        let t = resolve_save_target(None, &[], "Some Show", &settings);
+        let t = resolve_save_target(None, &[], "Some Show", &settings, |_| true);
         assert!(t.dir.unwrap().ends_with("Some Show"));
         assert_eq!(t.bind_anime, None);
         // 4. no default folder
         settings.torrent_download_folder.clear();
-        assert_eq!(resolve_save_target(None, &[], "Some Show", &settings).dir, None);
+        assert_eq!(resolve_save_target(None, &[], "Some Show", &settings, |_| true).dir, None);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A remote client can only save where a path mapping reaches: folders on this PC's own disks are skipped.
+    #[test]
+    fn save_target_skips_folders_the_client_cant_reach() {
+        let base = std::env::temp_dir().join(format!("tora-save-remote-{}", std::process::id()));
+        let local = base.join("Local").join("Show");
+        let share = base.join("Share");
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::create_dir_all(share.join("Show")).unwrap();
+        let share_key = share.to_string_lossy().to_lowercase();
+        let usable = |d: &str| d.to_lowercase().starts_with(&share_key);
+        let mut settings = AppSettings::default();
+        settings.torrent_download_folder = share.to_string_lossy().to_string();
+
+        let mut anime = test_entry(1, "Show");
+        anime.custom_folder = Some(local.to_string_lossy().to_string());
+        let eps = [local.to_string_lossy().to_string()];
+        // The linked folder and the episodes' folder are local: the download folder on the share wins, unbound
+        let t = resolve_save_target(Some(&anime), &eps, "", &settings, usable);
+        assert_eq!(t.dir.as_deref(), Some(share.join("Show").to_string_lossy().as_ref()));
+        assert_eq!(t.bind_anime, None);
+        // A linked folder on the share is kept
+        anime.custom_folder = Some(share.join("Show").to_string_lossy().to_string());
+        assert_eq!(resolve_save_target(Some(&anime), &eps, "", &settings, usable).create, false);
+        // No reachable download folder: the client decides
+        settings.torrent_download_folder = base.join("Local").to_string_lossy().to_string();
+        anime.custom_folder = None;
+        assert_eq!(resolve_save_target(Some(&anime), &eps, "", &settings, usable).dir, None);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

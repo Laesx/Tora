@@ -3,10 +3,11 @@ use crate::db::{
     TitleCandidates,
 };
 use crate::detection::anitomy::{directory_title, extra_kind, normalize_anime_title, parse_filename, AnitomyElements};
+use crate::library::progress::{FolderState, ScanJob, ScanKind, ScanStep};
 use rayon::prelude::*;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
@@ -101,6 +102,61 @@ pub fn query_drive_space(_path: &str) -> (u64, u64) {
     (0, 0)
 }
 
+/// The form of an absolute path that Windows takes literally (`\\?\`). A normal path loses the spaces and dots
+/// at its end, so a folder named "Oshi no Ko " can be listed but not looked up. Only for our own disk access:
+/// stored and shown paths stay normal.
+#[cfg(windows)]
+pub(crate) fn exact_path(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy().replace('/', "\\");
+    let (prefix, rest) = match text.strip_prefix(r"\\") {
+        Some(rest) if !rest.starts_with(['?', '.']) => (r"\\?\UNC\", rest),
+        None if path.is_absolute() => (r"\\?\", text.as_str()),
+        _ => return path.to_path_buf(),
+    };
+    let parts: Vec<&str> = rest.split('\\').filter(|part| !part.is_empty()).collect();
+    // Windows would no longer resolve these
+    if parts.iter().any(|part| matches!(*part, "." | "..")) {
+        return path.to_path_buf();
+    }
+    // A drive's own root needs its backslash
+    let end = if parts.len() == 1 { "\\" } else { "" };
+    PathBuf::from(format!("{prefix}{}{end}", parts.join("\\")))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn exact_path(path: &Path) -> PathBuf {
+    path.to_path_buf()
+}
+
+/// Walks a folder by its [`exact_path`], skipping hidden and system entries.
+struct LibraryWalk {
+    root: PathBuf,
+    exact_root: PathBuf,
+}
+
+impl LibraryWalk {
+    fn new(root: &Path) -> Self {
+        LibraryWalk { root: root.to_path_buf(), exact_root: exact_path(root) }
+    }
+
+    fn entries(&self, max_depth: usize) -> impl Iterator<Item = walkdir::Result<DirEntry>> {
+        WalkDir::new(&self.exact_root)
+            .follow_links(true)
+            .max_depth(max_depth)
+            .into_iter()
+            .filter_entry(|e| !is_hidden_or_system(e))
+    }
+
+    /// The normal path of something the walk found: the one to store
+    fn normal_path(&self, found: &Path) -> PathBuf {
+        match found.strip_prefix(&self.exact_root) {
+            Ok(rest) if rest.as_os_str().is_empty() => self.root.clone(),
+            Ok(rest) => self.root.join(rest),
+            Err(_) => found.to_path_buf(),
+        }
+    }
+}
+
 /// Whether folder roots can be read, probed once per root for the duration of one scan or call: an
 /// unreachable network share blocks for ~20 s on every probe.
 #[derive(Default)]
@@ -115,6 +171,156 @@ impl Reachability {
         let key = normalize_dir_key(root);
         *self.0.entry(key).or_insert_with(|| Path::new(root).is_dir())
     }
+
+    /// Records what a scan's read of `root` just found, so nothing probes it again.
+    fn record(&mut self, root: &str, reachable: bool) {
+        self.0.insert(normalize_dir_key(root), reachable);
+    }
+}
+
+/// An indexed file as a scan knows it: (row id, folder id, mtime, size, matched anime id).
+type IndexedFile = (i64, i64, i64, u64, Option<i64>);
+
+/// A file on disk that isn't indexed yet, or changed since.
+struct NewFile {
+    path: PathBuf,
+    size: u64,
+    mtime: i64,
+    /// The anime the file was matched to before
+    prev_anime_id: Option<i64>,
+}
+
+/// What reading one library folder found.
+#[derive(Default)]
+struct FolderRead {
+    /// False: the folder can't be read (offline), or stopped being readable on the way. Its rows are kept.
+    readable: bool,
+    files: u32,
+    bytes: u64,
+    /// Rows whose file is still there
+    seen_ids: Vec<i64>,
+    /// Matched anime of the files that didn't change
+    unchanged_anime_ids: Vec<i64>,
+    new_files: Vec<NewFile>,
+    /// Directories (or files) that couldn't be read: their stored files are kept, not taken as gone
+    error_keys: Vec<String>,
+}
+
+/// Walks one library folder (`index`: its place in the scan) and compares it with the index. Only reads the
+/// disk: nothing is parsed.
+fn read_library_folder(
+    index: usize,
+    folder: &LibraryFolder,
+    indexed: &HashMap<String, IndexedFile>,
+    job: &ScanJob,
+) -> FolderRead {
+    let mut read = FolderRead::default();
+    let root = Path::new(&folder.path);
+    job.folder(index, FolderState::Checking, 0);
+    if !Reachability::default().is_reachable(&folder.path) {
+        job.folder(index, FolderState::Offline, 0);
+        return read;
+    }
+    job.folder(index, FolderState::Reading, 0);
+
+    let mut errors = 0usize;
+    let walk = LibraryWalk::new(root);
+    for entry in walk.entries(6) {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(err) => {
+                errors += 1;
+                read.error_keys
+                    .extend(err.path().map(|p| normalize_dir_key(&walk.normal_path(p).to_string_lossy())));
+                continue;
+            }
+        };
+        if !entry.file_type().is_file() || !is_video_file(entry.path()) {
+            continue;
+        }
+        let path = walk.normal_path(entry.path());
+        let Ok(meta) = entry.metadata() else {
+            errors += 1;
+            read.error_keys.push(normalize_dir_key(&path.to_string_lossy()));
+            continue;
+        };
+        let size = meta.len();
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        read.files += 1;
+        read.bytes += size;
+        job.file_found(index);
+
+        let mut prev_anime_id = None;
+        if let Some(&(row_id, old_fid, old_mtime, old_size, prev)) = indexed.get(path.to_string_lossy().as_ref()) {
+            read.seen_ids.push(row_id);
+            // An unchanged file is not parsed again: a full scan rematches every row anyway
+            if old_fid == folder.id && old_mtime == mtime && old_size == size {
+                read.unchanged_anime_ids.extend(prev);
+                continue;
+            }
+            prev_anime_id = prev;
+        }
+        read.new_files.push(NewFile {
+            path,
+            size,
+            mtime,
+            prev_anime_id,
+        });
+    }
+
+    // The connection dropped during the walk: what wasn't seen can't be told apart from what's gone
+    read.readable = errors == 0 || root.is_dir();
+    if !read.readable {
+        log::warn!(
+            target: "library",
+            "{} stopped being readable during the scan: its files are kept",
+            folder.path
+        );
+    } else if errors > 0 {
+        log::info!(target: "library", "{}: {} paths couldn't be read, their files are kept", folder.path, errors);
+    }
+    let state = if read.readable { FolderState::Done } else { FolderState::Lost };
+    job.folder(index, state, errors);
+    read
+}
+
+/// Reads the library folders, one thread per drive: drives don't slow each other down (an offline share
+/// takes ~20 s to say so), while two folders of one hard disk read at once would. Results are in the order of
+/// `folders`.
+fn read_library_folders(
+    folders: &[LibraryFolder],
+    indexed: &HashMap<String, IndexedFile>,
+    job: &ScanJob,
+) -> Result<Vec<FolderRead>, String> {
+    let mut drives: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (i, folder) in folders.iter().enumerate() {
+        drives.entry(normalize_dir_key(&folder.drive_root)).or_default().push(i);
+    }
+    let mut reads: Vec<(usize, FolderRead)> = std::thread::scope(|scope| {
+        let threads: Vec<_> = drives
+            .into_values()
+            .map(|drive| {
+                scope.spawn(move || {
+                    drive
+                        .into_iter()
+                        .map(|i| (i, read_library_folder(i, &folders[i], indexed, job)))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let mut all = Vec::with_capacity(folders.len());
+        for thread in threads {
+            all.extend(thread.join().map_err(|_| "Reading a library folder failed".to_string())?);
+        }
+        Ok::<_, String>(all)
+    })?;
+    reads.sort_by_key(|(i, _)| *i);
+    Ok(reads.into_iter().map(|(_, read)| read).collect())
 }
 
 /// The root whose reachability says whether `path` can be checked: the deepest library folder containing it,
@@ -433,11 +639,22 @@ fn compute_rematch_outcomes(
     matcher: &AnimeMatcherIndex,
     episodes: &[RematchRow],
     targets: Option<&HashSet<i64>>,
+    job: Option<&ScanJob>,
 ) -> Vec<RematchOutcome> {
     let parsed: Vec<AnitomyElements> = episodes
         .par_iter()
-        .map(|row| parse_library_file(Path::new(&row.root_path), Path::new(&row.file_path)))
+        .map(|row| {
+            let elements = parse_library_file(Path::new(&row.root_path), Path::new(&row.file_path));
+            if let Some(job) = job {
+                job.tick();
+            }
+            elements
+        })
         .collect();
+    // What follows goes by title, not by file: no count
+    if let Some(job) = job {
+        job.step(ScanStep::Matching, None);
+    }
 
     let distinct_titles: HashSet<&str> = parsed.iter().map(|e| e.normalized_title.as_str()).collect();
     let title_memo: HashMap<&str, TitleCandidates> = distinct_titles
@@ -722,7 +939,7 @@ impl Database {
             let anchor = anchor_of(&path, library_roots);
             if !reach.is_reachable(&anchor) {
                 *kept.entry(anchor).or_default() += 1;
-            } else if !Path::new(&path).is_dir() {
+            } else if !exact_path(Path::new(&path)).is_dir() {
                 stale.push(id);
             }
         }
@@ -744,7 +961,21 @@ impl Database {
 
     /// Full library scan across all enabled library root folders.
     pub fn scan_all_library_folders(&self) -> Result<ScanSummary, String> {
-        self.scan_library_internal(false, None)
+        self.run_scan(ScanKind::Full, |job| self.scan_library_internal(false, None, job))
+    }
+
+    /// Runs a scan and reports its progress (`library-scan-progress`). A scan started while another runs
+    /// waits for it: two at once would read the same folders and write over each other's results.
+    fn run_scan(
+        &self,
+        kind: ScanKind,
+        scan: impl FnOnce(&mut ScanJob) -> Result<ScanSummary, String>,
+    ) -> Result<ScanSummary, String> {
+        let _one = self.scan_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut job = self.scan_progress.start(kind);
+        let result = scan(&mut job);
+        job.finish(&result);
+        result
     }
 
     /// Startup quick scan:
@@ -753,12 +984,12 @@ impl Database {
         if self.library_match_version() < LIBRARY_MATCH_VERSION {
             return self.repair_library_matches();
         }
-        self.scan_library_internal(true, None)
+        self.run_scan(ScanKind::Quick, |job| self.scan_library_internal(true, None, job))
     }
 
     /// Quick scan of some library folders only (the watcher, after it lost changes or got a folder back).
     pub fn quick_scan_folders(&self, folder_ids: &HashSet<i64>) -> Result<ScanSummary, String> {
-        self.scan_library_internal(true, Some(folder_ids))
+        self.run_scan(ScanKind::Folders, |job| self.scan_library_internal(true, Some(folder_ids), job))
     }
 
     /// Version of the matching rules the stored matches were made with (0 before versions existed).
@@ -785,8 +1016,11 @@ impl Database {
         );
         self.renormalize_titles()?;
         // A full scan ends with a rematch of every indexed file
-        let mut summary = self.scan_library_internal(false, None)?;
-        self.clear_links_and_rematch(&mut summary)?;
+        let summary = self.run_scan(ScanKind::Repair, |job| {
+            let mut summary = self.scan_library_internal(false, None, job)?;
+            self.clear_links_and_rematch(&mut summary, Some(&*job))?;
+            Ok(summary)
+        })?;
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute(
             "INSERT OR REPLACE INTO app_settings (key, value_json) VALUES (?1, ?2)",
@@ -802,14 +1036,14 @@ impl Database {
     pub fn rematch_from_index(&self) -> Result<ScanSummary, String> {
         let start = std::time::Instant::now();
         self.renormalize_titles()?;
-        let rematch = self.rematch_episodes_internal(None)?;
+        let rematch = self.rematch_episodes_internal(None, None)?;
         let mut summary = ScanSummary {
             total_files_indexed: rematch.files,
             matched_files: rematch.matched,
             changed_anime_ids: rematch.changed_anime_ids,
             ..Default::default()
         };
-        self.clear_links_and_rematch(&mut summary)?;
+        self.clear_links_and_rematch(&mut summary, None)?;
         summary.elapsed_ms = start.elapsed().as_millis();
         Ok(summary)
     }
@@ -824,12 +1058,12 @@ impl Database {
 
     /// Last step of a repair, after every file was matched: clear the folder links the files contradict,
     /// then match again without them.
-    fn clear_links_and_rematch(&self, summary: &mut ScanSummary) -> Result<(), String> {
+    fn clear_links_and_rematch(&self, summary: &mut ScanSummary, job: Option<&ScanJob>) -> Result<(), String> {
         let cleared = self.clear_contradicted_folder_links()?;
         if cleared.is_empty() {
             return Ok(());
         }
-        let rematch = self.rematch_episodes_internal(None)?;
+        let rematch = self.rematch_episodes_internal(None, job)?;
         summary.matched_files = rematch.matched;
         let mut changed: HashSet<i64> = summary.changed_anime_ids.iter().copied().collect();
         changed.extend(cleared);
@@ -914,12 +1148,16 @@ impl Database {
 
     /// Unified scanner implementation.
     /// `only`: scan these library folders, leave the rows of the others as they are.
-    fn scan_library_internal(&self, quick_mode: bool, only: Option<&HashSet<i64>>) -> Result<ScanSummary, String> {
+    fn scan_library_internal(
+        &self,
+        quick_mode: bool,
+        only: Option<&HashSet<i64>>,
+        job: &mut ScanJob,
+    ) -> Result<ScanSummary, String> {
         let start = std::time::Instant::now();
         let all_folders = self.library_folder_rows()?;
         let library_roots: Vec<String> = all_folders.iter().map(|f| f.path.clone()).collect();
         let mut reach = Reachability::default();
-        let _ = self.validate_anime_folders(&library_roots, &mut reach);
 
         let folders: Vec<LibraryFolder> = all_folders
             .into_iter()
@@ -927,11 +1165,14 @@ impl Database {
             .collect();
 
         if folders.is_empty() {
+            let _ = self.validate_anime_folders(&library_roots, &mut reach);
             return Ok(ScanSummary::default());
         }
 
-        // Load existing indexed episodes cache: file_path -> (id, folder_id, mtime, size, matched_anime_id)
-        let existing_cache: HashMap<String, (i64, i64, i64, u64, Option<i64>)> = {
+        job.set_folders(&folders);
+
+        // The files indexed so far, by path
+        let existing_cache: HashMap<String, IndexedFile> = {
             let conn = self.conn.lock().map_err(|e| e.to_string())?;
             let mut stmt = conn
                 .prepare(
@@ -956,119 +1197,40 @@ impl Database {
             rows.flatten().collect()
         };
 
+        let reads = read_library_folders(&folders, &existing_cache, job)?;
+        job.step(ScanStep::Parsing, None);
+
+        // The folder links are checked once the folders were read, on what that found: before, each offline
+        // folder would be probed one after another
+        for (folder, read) in folders.iter().zip(&reads) {
+            reach.record(&folder.path, read.readable);
+        }
+        let _ = self.validate_anime_folders(&library_roots, &mut reach);
+
         let matcher = self.matcher_index()?;
+        let known = |id: &i64| matcher.by_id.contains_key(id);
         let mut seen_ids: HashSet<i64> = HashSet::with_capacity(existing_cache.len());
-        let mut to_parse: Vec<(i64, String, PathBuf, PathBuf, u64, i64, Option<i64>)> = Vec::new();
+        let mut to_parse: Vec<(&LibraryFolder, NewFile)> = Vec::new();
         let mut folder_stats: Vec<(i64, u32, u64)> = Vec::with_capacity(folders.len());
         let mut total_files_indexed = 0usize;
         let mut unchanged_matched = 0usize;
-
         // Folders that could be read: an unplugged drive or an offline share must not drop its files from
         // the index
         let mut scanned_folder_ids: HashSet<i64> = HashSet::new();
-        // Directories (or files) the walk couldn't read: their stored files are kept, not taken as gone
         let mut error_keys: Vec<String> = Vec::new();
-        for folder in &folders {
-            let root_path = PathBuf::from(&folder.path);
-            if !reach.is_reachable(&folder.path) {
-                continue;
+        for (folder, read) in folders.iter().zip(reads) {
+            total_files_indexed += read.files as usize;
+            unchanged_matched += read.unchanged_anime_ids.iter().filter(|id| known(id)).count();
+            seen_ids.extend(read.seen_ids);
+            error_keys.extend(read.error_keys);
+            to_parse.extend(read.new_files.into_iter().map(|mut file| {
+                file.prev_anime_id = file.prev_anime_id.filter(known);
+                (folder, file)
+            }));
+            if read.readable {
+                scanned_folder_ids.insert(folder.id);
+                folder_stats.push((folder.id, read.files, read.bytes));
             }
-
-            let mut f_count = 0u32;
-            let mut f_bytes = 0u64;
-            let mut walk_errors = 0usize;
-
-            for entry in WalkDir::new(&root_path)
-                .follow_links(true)
-                .max_depth(6)
-                .into_iter()
-                .filter_entry(|e| !is_hidden_or_system(e))
-            {
-                let entry = match entry {
-                    Ok(entry) => entry,
-                    Err(err) => {
-                        walk_errors += 1;
-                        if let Some(p) = err.path() {
-                            error_keys.push(normalize_dir_key(&p.to_string_lossy()));
-                        }
-                        continue;
-                    }
-                };
-                let path = entry.path();
-                if entry.file_type().is_dir() {
-                    continue;
-                }
-
-                if !entry.file_type().is_file() || !is_video_file(path) {
-                    continue;
-                }
-
-                let Ok(meta) = entry.metadata() else {
-                    walk_errors += 1;
-                    error_keys.push(normalize_dir_key(&path.to_string_lossy()));
-                    continue;
-                };
-                let size = meta.len();
-                let mtime = meta
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                    .map(|d| d.as_secs() as i64)
-                    .unwrap_or(0);
-
-                f_count += 1;
-                f_bytes += size;
-                total_files_indexed += 1;
-
-                let full_str = path.to_string_lossy();
-                if let Some(&(row_id, old_fid, old_mtime, old_size, prev_aid)) =
-                    existing_cache.get(full_str.as_ref())
-                {
-                    seen_ids.insert(row_id);
-                    let valid_prev = prev_aid.filter(|id| matcher.by_id.contains_key(id));
-                    // An unchanged file is not parsed again here: a full scan rematches every row below
-                    if old_fid == folder.id && old_mtime == mtime && old_size == size {
-                        if valid_prev.is_some() {
-                            unchanged_matched += 1;
-                        }
-                        continue;
-                    }
-                    to_parse.push((
-                        folder.id,
-                        folder.drive_root.clone(),
-                        root_path.clone(),
-                        path.to_path_buf(),
-                        size,
-                        mtime,
-                        valid_prev,
-                    ));
-                } else {
-                    to_parse.push((
-                        folder.id,
-                        folder.drive_root.clone(),
-                        root_path.clone(),
-                        path.to_path_buf(),
-                        size,
-                        mtime,
-                        None,
-                    ));
-                }
-            }
-
-            // The connection dropped during the walk: what wasn't seen can't be told apart from what's gone
-            if walk_errors > 0 && !root_path.is_dir() {
-                log::warn!(
-                    target: "library",
-                    "{} stopped being readable during the scan: its files are kept",
-                    folder.path
-                );
-                continue;
-            }
-            if walk_errors > 0 {
-                log::info!(target: "library", "{}: {} paths couldn't be read, their files are kept", folder.path, walk_errors);
-            }
-            scanned_folder_ids.insert(folder.id);
-            folder_stats.push((folder.id, f_count, f_bytes));
         }
 
         let stale_ids: Vec<i64> = existing_cache
@@ -1092,10 +1254,22 @@ impl Database {
             });
         }
 
+        job.step(ScanStep::Parsing, Some(to_parse.len()));
+        let progress: &ScanJob = job;
         let parsed_rows: Vec<ParsedEpisodeRow> = to_parse
             .par_iter()
-            .map(|(fid, droot, rpath, fpath, size, mtime, _prev_aid)| {
-                parse_and_match_video_file(*fid, droot, rpath, fpath, *size, *mtime, &matcher)
+            .map(|(folder, file)| {
+                let row = parse_and_match_video_file(
+                    folder.id,
+                    &folder.drive_root,
+                    Path::new(&folder.path),
+                    &file.path,
+                    file.size,
+                    file.mtime,
+                    &matcher,
+                );
+                progress.tick();
+                row
             })
             .collect();
 
@@ -1116,9 +1290,10 @@ impl Database {
             .filter(|(row_id, ..)| stale_set.contains(row_id))
             .filter_map(|&(.., aid)| aid)
             .collect();
-        changed_ids.extend(to_parse.iter().filter_map(|t| t.6));
+        changed_ids.extend(to_parse.iter().filter_map(|(_, file)| file.prev_anime_id));
         changed_ids.extend(parsed_rows.iter().filter_map(|r| r.matched_anime_id));
 
+        job.step(ScanStep::Saving, None);
         {
             let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
             let tx = conn.transaction().map_err(|e| e.to_string())?;
@@ -1159,13 +1334,13 @@ impl Database {
         let mut matched_files = unchanged_matched + newly_matched;
         if !quick_mode {
             // A full scan matches every indexed file again, so "Rescan" repairs wrong matches
-            let rematch = self.rematch_episodes_internal(None)?;
+            let rematch = self.rematch_episodes_internal(None, Some(&*job))?;
             matched_files = rematch.matched;
             changed_ids.extend(rematch.changed_anime_ids);
         } else if !linked.is_empty() {
             // Other files in a folder that was just linked may now belong to its anime
             let targets: HashSet<i64> = linked.iter().copied().collect();
-            let rematch = self.rematch_episodes_internal(Some(&targets))?;
+            let rematch = self.rematch_episodes_internal(Some(&targets), Some(&*job))?;
             changed_ids.extend(rematch.changed_anime_ids);
         }
 
@@ -1209,7 +1384,7 @@ impl Database {
                 DirectoryChangeAction::Renamed { old_path, new_path } => {
                     let old_str = old_path.to_string_lossy().to_string();
                     removed_paths.push(old_str.clone());
-                    if new_path.is_dir() {
+                    if exact_path(new_path).is_dir() {
                         let new_str = new_path.to_string_lossy().to_string();
                         folder_renames.push((old_str, Some(new_str)));
                         self.collect_files_in_path(
@@ -1234,7 +1409,7 @@ impl Database {
                     }
                 }
                 DirectoryChangeAction::Added(path) => {
-                    if path.is_dir() {
+                    if exact_path(path).is_dir() {
                         self.collect_files_in_path(
                             ev.folder_id,
                             &ev.drive_root,
@@ -1341,7 +1516,7 @@ impl Database {
         // Other files in a folder that was just linked may now belong to its anime
         if !linked.is_empty() {
             let targets: HashSet<i64> = linked.iter().copied().collect();
-            let rematch = self.rematch_episodes_internal(Some(&targets))?;
+            let rematch = self.rematch_episodes_internal(Some(&targets), None)?;
             changed_ids.extend(rematch.changed_anime_ids);
         }
 
@@ -1371,7 +1546,7 @@ impl Database {
         out_rows: &mut Vec<ParsedEpisodeRow>,
         folder_evidence: &mut Vec<(i64, String)>,
     ) {
-        let Ok(meta) = std::fs::metadata(file_path) else {
+        let Ok(meta) = std::fs::metadata(exact_path(file_path)) else {
             return;
         };
         let size = meta.len();
@@ -1398,11 +1573,9 @@ impl Database {
         out_rows: &mut Vec<ParsedEpisodeRow>,
         folder_evidence: &mut Vec<(i64, String)>,
     ) {
-        for entry in WalkDir::new(dir_path)
-            .follow_links(true)
-            .max_depth(4)
-            .into_iter()
-            .filter_entry(|e| !is_hidden_or_system(e))
+        let walk = LibraryWalk::new(dir_path);
+        for entry in walk
+            .entries(4)
             .filter_map(|e| e.ok())
             .filter(|e| e.file_type().is_file() && is_video_file(e.path()))
         {
@@ -1410,7 +1583,7 @@ impl Database {
                 folder_id,
                 drive_root,
                 root_path,
-                entry.path(),
+                &walk.normal_path(entry.path()),
                 matcher,
                 out_rows,
                 folder_evidence,
@@ -1421,7 +1594,7 @@ impl Database {
     /// Parse and match every indexed file again with the cached `AnimeMatcherIndex`. A file's match depends
     /// only on its path and the index, so this also repairs matches that an earlier version got wrong.
     pub fn rematch_all_local_episodes(&self) -> Result<usize, String> {
-        self.rematch_episodes_internal(None).map(|r| r.matched)
+        self.rematch_episodes_internal(None, None).map(|r| r.matched)
     }
 
     /// Targeted matching for a single newly added anime entry.
@@ -1437,10 +1610,15 @@ impl Database {
             return Ok(0);
         }
         let targets: HashSet<i64> = ids.iter().copied().collect();
-        self.rematch_episodes_internal(Some(&targets)).map(|r| r.updated)
+        self.rematch_episodes_internal(Some(&targets), None).map(|r| r.updated)
     }
 
-    fn rematch_episodes_internal(&self, targets: Option<&HashSet<i64>>) -> Result<RematchSummary, String> {
+    /// `job`: the scan this is part of, for its progress.
+    fn rematch_episodes_internal(
+        &self,
+        targets: Option<&HashSet<i64>>,
+        job: Option<&ScanJob>,
+    ) -> Result<RematchSummary, String> {
         let start = std::time::Instant::now();
         let mut summary = RematchSummary::default();
         let mut changed_ids: HashSet<i64> = HashSet::new();
@@ -1483,8 +1661,11 @@ impl Database {
                 rows.flatten().collect()
             };
             files = episodes.len();
+            if let Some(job) = job {
+                job.step(ScanStep::Matching, Some(files));
+            }
 
-            let outcomes = compute_rematch_outcomes(&matcher, &episodes, targets);
+            let outcomes = compute_rematch_outcomes(&matcher, &episodes, targets, job);
             summary.matched = outcomes.iter().filter(|o| o.matched).count();
             let updates: Vec<(&RematchRow, &RematchUpdate)> = episodes
                 .iter()
@@ -2352,6 +2533,142 @@ impl Database {
         offline.sort_by_key(|f| f.folder_id);
         LibraryStatus { offline, changed_anime_ids: vec![] }
     }
+
+    /// Enabled library folders on a network drive that can be read: what the periodic rescan lists, since
+    /// a mount (rclone) often reports no change made on its server.
+    pub fn network_folder_ids(&self) -> Result<Vec<i64>, String> {
+        let offline = self.offline_folders();
+        Ok(self
+            .library_folder_rows()?
+            .into_iter()
+            .filter(|f| f.enabled && !offline.contains_key(&f.id) && is_network_folder(&f.path))
+            .map(|f| f.id)
+            .collect())
+    }
+
+    /// `paths` (files or folders) as the watcher's "added" events, each under the deepest enabled library
+    /// folder that holds it or is it and can be read; paths in no library folder are left out.
+    pub fn appeared_events(&self, paths: &[PathBuf]) -> Result<Vec<DirectoryChangeEvent>, String> {
+        let offline = self.offline_folders();
+        let folders: Vec<(String, LibraryFolder)> = self
+            .library_folder_rows()?
+            .into_iter()
+            .filter(|f| f.enabled && !offline.contains_key(&f.id))
+            .map(|f| (normalize_dir_key(f.path.trim()), f))
+            .collect();
+        Ok(paths
+            .iter()
+            .filter_map(|path| {
+                let key = normalize_dir_key(&path.to_string_lossy());
+                let (_, folder) = folders
+                    .iter()
+                    .filter(|(k, _)| !k.is_empty() && (*k == key || key_within(&key, k)))
+                    .max_by_key(|(k, _)| k.len())?;
+                Some(DirectoryChangeEvent {
+                    folder_id: folder.id,
+                    root_path: PathBuf::from(&folder.path),
+                    drive_root: folder.drive_root.clone(),
+                    action: DirectoryChangeAction::Added(path.clone()),
+                })
+            })
+            .collect())
+    }
+}
+
+/// `path` (`\\server\share\…`) under each drive letter mapped to the share it is on: Windows reports a
+/// player's open file by its network address, while the library has it under the drive letter. `drives`:
+/// drive letter → the network address it is mapped to. Empty for any other path.
+pub fn drive_forms_for(path: &str, drives: &[(char, String)]) -> Vec<String> {
+    let path = path.trim();
+    if !path.starts_with(r"\\") || path.starts_with(r"\\?\") || path.starts_with(r"\\.\") {
+        return Vec::new();
+    }
+    let key = normalize_dir_key(path);
+    let parts: Vec<&str> = path.split(['\\', '/']).filter(|s| !s.is_empty()).collect();
+    drives
+        .iter()
+        .filter_map(|(letter, remote)| {
+            let remote_key = normalize_dir_key(remote.trim());
+            if remote_key.len() < 3 || !(key == remote_key || key_within(&key, &remote_key)) {
+                return None;
+            }
+            // Segments rather than bytes: lowercasing can change a name's length
+            let skip = remote_key.split('\\').filter(|s| !s.is_empty()).count();
+            let mut out = format!("{}:", letter);
+            for part in parts.iter().skip(skip) {
+                out.push('\\');
+                out.push_str(part);
+            }
+            if out.len() == 2 {
+                out.push('\\');
+            }
+            Some(out)
+        })
+        .collect()
+}
+
+/// [`drive_forms_for`] with this session's mapped network drives (read at most once a minute; Windows
+/// answers from its own table, without reaching the server).
+pub fn mapped_drive_forms(path: &str) -> Vec<String> {
+    if !path.trim().starts_with(r"\\") {
+        return Vec::new();
+    }
+    #[cfg(windows)]
+    {
+        static DRIVES: Mutex<Option<(std::time::Instant, Vec<(char, String)>)>> = Mutex::new(None);
+        let Ok(mut cached) = DRIVES.lock() else { return Vec::new() };
+        if cached.as_ref().map_or(true, |(at, _)| at.elapsed() > std::time::Duration::from_secs(60)) {
+            *cached = Some((std::time::Instant::now(), mapped_network_drives()));
+        }
+        cached.as_ref().map(|(_, drives)| drive_forms_for(path, drives)).unwrap_or_default()
+    }
+    #[cfg(not(windows))]
+    Vec::new()
+}
+
+/// Drive letters mapped to a network address (`Z:` → `\\server\share`): SMB shares, and network mounts
+/// such as rclone's (WinFsp has a network provider).
+#[cfg(windows)]
+fn mapped_network_drives() -> Vec<(char, String)> {
+    use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
+    #[link(name = "mpr")]
+    extern "system" {
+        fn WNetGetConnectionW(local_name: *const u16, remote_name: *mut u16, length: *mut u32) -> u32;
+    }
+    const DRIVE_REMOTE: u32 = 4;
+    let mask = unsafe { GetLogicalDrives() };
+    (0..26u8)
+        .filter(|i| mask & (1 << i) != 0)
+        .filter_map(|i| {
+            let letter = (b'A' + i) as char;
+            let root: Vec<u16> = format!("{}:\\", letter).encode_utf16().chain(std::iter::once(0)).collect();
+            if unsafe { GetDriveTypeW(root.as_ptr()) } != DRIVE_REMOTE {
+                return None;
+            }
+            let local: Vec<u16> = format!("{}:", letter).encode_utf16().chain(std::iter::once(0)).collect();
+            let mut buffer = vec![0u16; 1024];
+            let mut length = buffer.len() as u32;
+            if unsafe { WNetGetConnectionW(local.as_ptr(), buffer.as_mut_ptr(), &mut length) } != 0 {
+                return None;
+            }
+            let end = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+            let remote = String::from_utf16_lossy(&buffer[..end]);
+            remote.starts_with(r"\\").then_some((letter, remote))
+        })
+        .collect()
+}
+
+/// A UNC path or a folder on a network drive (an rclone / WinFsp mount counts), never a local disk.
+pub fn is_network_folder(path: &str) -> bool {
+    #[cfg(windows)]
+    {
+        win32_monitor::is_network_folder(path)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        false
+    }
 }
 
 /// How often a library folder that can't be read is checked again.
@@ -2362,6 +2679,10 @@ const RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 pub struct LibraryMonitorHandle {
     #[cfg(windows)]
     port_slot: Arc<Mutex<isize>>,
+    /// The worker's queue: rescans and files found outside the watcher go through it, so they never run
+    /// alongside a watcher batch.
+    #[cfg(windows)]
+    events: Arc<Mutex<Option<mpsc::Sender<MonitorMsg>>>>,
 }
 
 impl LibraryMonitorHandle {
@@ -2395,6 +2716,7 @@ impl LibraryMonitorHandle {
             let port_slot = Arc::new(Mutex::new(0isize));
             let port_clone = port_slot.clone();
             let (tx, rx) = mpsc::channel::<MonitorMsg>();
+            let events = Arc::new(Mutex::new(Some(tx.clone())));
 
             let db_iocp = db.clone();
             let _ = std::thread::Builder::new()
@@ -2481,7 +2803,7 @@ impl LibraryMonitorHandle {
                     }
                 });
 
-            Self { port_slot }
+            Self { port_slot, events }
         }
         #[cfg(not(windows))]
         {
@@ -2501,6 +2823,33 @@ impl LibraryMonitorHandle {
     pub fn retry_now(&self) {
         #[cfg(windows)]
         win32_monitor::signal(&self.port_slot, win32_monitor::RETRY_KEY);
+    }
+
+    /// Quick-scans these library folders on the watcher's worker (the periodic rescan of network folders).
+    pub fn rescan_folders(&self, folder_ids: &[i64]) {
+        for &id in folder_ids {
+            self.send(MonitorMsg::Rescan(id));
+        }
+    }
+
+    /// Adds files or folders that appeared without a change notification (a download that finished on a
+    /// server) as if the watcher had seen them. Returns how many are in a library folder.
+    pub fn paths_appeared(&self, db: &Database, paths: &[PathBuf]) -> Result<usize, String> {
+        let events = db.appeared_events(paths)?;
+        let count = events.len();
+        if count > 0 {
+            self.send(MonitorMsg::Changes(events));
+        }
+        Ok(count)
+    }
+
+    fn send(&self, message: MonitorMsg) {
+        #[cfg(windows)]
+        if let Some(tx) = self.events.lock().ok().and_then(|t| t.clone()) {
+            let _ = tx.send(message);
+        }
+        #[cfg(not(windows))]
+        let _ = message;
     }
 }
 
@@ -2766,10 +3115,10 @@ mod tests {
         let rows = load_rematch_rows(&db);
         let matcher = db.matcher_index().unwrap();
         let expected = reference_rematch_outcomes(&matcher, &rows, None);
-        assert_eq!(compute_rematch_outcomes(&matcher, &rows, None), expected);
+        assert_eq!(compute_rematch_outcomes(&matcher, &rows, None, None), expected);
         let targets: HashSet<i64> = [176301, 171018, 4224].into_iter().collect();
         assert_eq!(
-            compute_rematch_outcomes(&matcher, &rows, Some(&targets)),
+            compute_rematch_outcomes(&matcher, &rows, Some(&targets), None),
             reference_rematch_outcomes(&matcher, &rows, Some(&targets))
         );
 
@@ -2806,7 +3155,7 @@ mod tests {
         // A second run is a no-op: a match depends only on the path and the index
         let rows = load_rematch_rows(&db);
         let matcher = db.matcher_index().unwrap();
-        assert!(compute_rematch_outcomes(&matcher, &rows, None)
+        assert!(compute_rematch_outcomes(&matcher, &rows, None, None)
             .iter()
             .all(|o| o.update.is_none()));
 
@@ -3208,6 +3557,148 @@ mod tests {
     }
 
     #[test]
+    fn folders_of_several_drives_are_read_in_order() {
+        let tmp_dir = std::env::temp_dir().join("tora_test_drive_reads");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let folder = |id: i64, name: &str, drive: &str| LibraryFolder {
+            id,
+            path: tmp_dir.join(name).to_string_lossy().to_string(),
+            label: name.into(),
+            drive_root: drive.into(),
+            enabled: true,
+            file_count: 0,
+            total_bytes: 0,
+            last_scanned_at: None,
+            drive_total_bytes: 0,
+            drive_free_bytes: 0,
+        };
+        // Two folders share a drive, one is offline (missing)
+        let folders = [folder(1, "a", "Z:\\"), folder(2, "gone", "Y:\\"), folder(3, "b", "X:\\"), folder(4, "c", "z:\\")];
+        for (name, files) in [("a", 1), ("b", 2), ("c", 3)] {
+            std::fs::create_dir_all(tmp_dir.join(name)).unwrap();
+            for n in 0..files {
+                std::fs::write(tmp_dir.join(name).join(format!("Show - {n:02}.mkv")), b"x").unwrap();
+            }
+        }
+        let hub: Arc<crate::library::progress::ScanProgressHub> = Arc::default();
+        let mut job = hub.start(ScanKind::Full);
+        job.set_folders(&folders);
+        let reads = read_library_folders(&folders, &HashMap::new(), &job).unwrap();
+        let found: Vec<(bool, u32)> = reads.iter().map(|r| (r.readable, r.files)).collect();
+        assert_eq!(found, vec![(true, 1), (false, 0), (true, 2), (true, 3)]);
+        let shown: Vec<(FolderState, u32)> =
+            hub.running().unwrap().folders.iter().map(|f| (f.state, f.files)).collect();
+        assert_eq!(
+            shown,
+            vec![(FolderState::Done, 1), (FolderState::Offline, 0), (FolderState::Done, 2), (FolderState::Done, 3)]
+        );
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn exact_paths_keep_every_name() {
+        let exact = |p: &str| exact_path(Path::new(p)).to_string_lossy().to_string();
+        assert_eq!(exact(r"G:\Anime\Oshi no "), r"\\?\G:\Anime\Oshi no ");
+        assert_eq!(exact(r"G:/Anime\\Frieren\"), r"\\?\G:\Anime\Frieren");
+        assert_eq!(exact(r"G:\"), r"\\?\G:\");
+        assert_eq!(exact(r"\\nas\media\Anime"), r"\\?\UNC\nas\media\Anime");
+        // Left alone: relative, to be resolved by Windows, or exact already
+        for same in ["G:", r"Anime\x", r"G:\Anime\..\x", r"\\?\G:\Anime", r"\\.\pipe\x"] {
+            assert_eq!(exact(same), same);
+        }
+    }
+
+    /// Windows drops the space at the end of a normal path: such folders were skipped as unreadable
+    #[cfg(windows)]
+    #[test]
+    fn folders_ending_in_a_space_are_scanned() {
+        let tmp_dir = std::env::temp_dir().join("tora_test_trailing_space");
+        let _ = std::fs::remove_dir_all(exact_path(&tmp_dir));
+        let media_dir = tmp_dir.join("media");
+        let show_dir = media_dir.join("Sousou no Frieren ");
+        std::fs::create_dir_all(exact_path(&show_dir)).unwrap();
+        let file = |n: u32| show_dir.join(format!("[SubsPlease] Sousou no Frieren - {n:02} (1080p).mkv"));
+        std::fs::write(file(1), b"x").unwrap();
+
+        let db = Database::open(&tmp_dir.join("test.db")).unwrap();
+        db.upsert_anime_entries_batch(&crate::db::test_fixture_entries()).unwrap();
+        let folder = db.add_library_folder(&media_dir.to_string_lossy(), None).unwrap();
+        let stored = |db: &Database| {
+            let conn = db.conn.lock().unwrap();
+            let mut stmt = conn.prepare("SELECT file_path FROM local_episodes ORDER BY file_path").unwrap();
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap();
+            rows.flatten().collect::<Vec<_>>()
+        };
+        let links = |db: &Database| {
+            let entries = db.list_anime_entries().unwrap();
+            entries.into_iter().filter_map(|a| a.custom_folder).collect::<Vec<_>>()
+        };
+        let path_of = |n: u32| file(n).to_string_lossy().to_string();
+        let show = show_dir.to_string_lossy().to_string();
+
+        let first = db.scan_all_library_folders().unwrap();
+        assert_eq!((first.total_files_indexed, first.matched_files), (1, 1));
+        assert_eq!(stored(&db), vec![path_of(1)]);
+        assert_eq!(links(&db), vec![show.clone()]);
+
+        // Nothing is parsed again, and the link to the folder stays
+        let again = db.quick_scan_library_folders().unwrap();
+        assert_eq!((again.newly_parsed, again.removed_files), (0, 0));
+        assert_eq!(links(&db), vec![show]);
+
+        // The watcher sees the folder appear
+        std::fs::write(file(2), b"x").unwrap();
+        db.handle_directory_change_events(&[DirectoryChangeEvent {
+            folder_id: folder.id,
+            root_path: media_dir.clone(),
+            drive_root: folder.drive_root.clone(),
+            action: DirectoryChangeAction::Added(show_dir.clone()),
+        }])
+        .unwrap();
+        assert_eq!(stored(&db), vec![path_of(1), path_of(2)]);
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(exact_path(&tmp_dir));
+    }
+
+    #[test]
+    fn a_scan_reports_its_steps_in_order_and_its_result() {
+        let tmp_dir = std::env::temp_dir().join("tora_test_scan_progress");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let media_dir = tmp_dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        std::fs::write(media_dir.join("[SubsPlease] Dandadan - 05 (1080p).mkv"), b"x").unwrap();
+        let db = Database::open(&tmp_dir.join("test.db")).unwrap();
+        db.upsert_anime_entries_batch(&crate::db::test_fixture_entries()).unwrap();
+        db.add_library_folder(&media_dir.to_string_lossy(), None).unwrap();
+
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let sink = sent.clone();
+        db.scan_progress.set_emitter(Box::new(move |p| sink.lock().unwrap().push(p.clone())));
+        db.scan_all_library_folders().unwrap();
+        let first = std::mem::take(&mut *sent.lock().unwrap());
+        let mut steps: Vec<ScanStep> = first.iter().map(|p| p.step).collect();
+        steps.dedup();
+        assert_eq!(steps, vec![ScanStep::Reading, ScanStep::Parsing, ScanStep::Saving, ScanStep::Matching]);
+        // Only the last event has the result, and nothing runs after it
+        assert!(first[..first.len() - 1].iter().all(|p| p.result.is_none()));
+        let result = first.last().unwrap().result.clone().unwrap();
+        assert_eq!((result.files, result.new_files, result.error), (1, 1, None));
+        assert!(db.scan_progress.running().is_none());
+
+        // Nothing new: a quick scan ends after comparing, and knows how many files there were
+        db.quick_scan_library_folders().unwrap();
+        let second = sent.lock().unwrap();
+        assert!(second.iter().all(|p| p.id != first[0].id && p.folders.iter().all(|f| f.last_files == 1)));
+        assert!(second.last().unwrap().result.is_some());
+
+        drop(second);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
     fn folder_rescan_only_touches_that_folder() {
         let tmp_dir = std::env::temp_dir().join("tora_test_folder_rescan");
         let _ = std::fs::remove_dir_all(&tmp_dir);
@@ -3324,6 +3815,76 @@ mod tests {
         monitor.retry_now();
         let status = status_rx.recv_timeout(TEST_WAIT).expect("online after Retry now");
         assert!(status.offline.is_empty());
+    }
+
+    /// Files no change notification announced (a mount's server wrote them) come in through a rescan or as
+    /// appeared paths, both on the watcher's worker.
+    #[cfg(windows)]
+    #[test]
+    fn rescans_and_appeared_paths_add_unannounced_files() {
+        let tmp_dir = std::env::temp_dir().join("tora_test_watcher_unannounced");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let media_dir = tmp_dir.join("media");
+        let show_dir = media_dir.join("Dandadan");
+        std::fs::create_dir_all(&show_dir).unwrap();
+        let db = Arc::new(Database::open(&tmp_dir.join("test.db")).unwrap());
+        let folder = db.add_library_folder(&media_dir.to_string_lossy(), None).unwrap();
+        // Written before the watcher starts: nothing announces them
+        std::fs::write(media_dir.join("[SubsPlease] Frieren - 05 (1080p).mkv"), b"x").unwrap();
+        std::fs::write(show_dir.join("[SubsPlease] Dandadan - 05 (1080p).mkv"), b"x").unwrap();
+        std::fs::write(show_dir.join("[SubsPlease] Dandadan - 06 (1080p).mkv"), b"x").unwrap();
+
+        let (monitor, rx, _status_rx) = start_test_monitor(db.clone(), std::time::Duration::from_secs(3600), |_| false);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let outside = tmp_dir.join("elsewhere.mkv");
+        assert_eq!(monitor.paths_appeared(&db, &[show_dir.clone(), outside]).unwrap(), 1);
+        assert_eq!(rx.recv_timeout(TEST_WAIT).expect("the folder's files").newly_parsed, 2);
+
+        monitor.rescan_folders(&[folder.id]);
+        let summary = rx.recv_timeout(TEST_WAIT).expect("a rescan");
+        assert_eq!(summary.newly_parsed, 1);
+        assert_eq!(summary.total_files_indexed, 3);
+    }
+
+    #[test]
+    fn share_paths_map_to_the_drive_letters_of_that_share() {
+        let drives = vec![
+            ('Y', r"\\server\TrueNAS-Main".to_string()),
+            ('Z', r"\\server\TrueNAS-Main\Anime".to_string()),
+            ('W', r"\\other\Media".to_string()),
+        ];
+        let path = r"\\SERVER\truenas-main\Anime\Airing Anime\[G] Show - 01.mkv";
+        assert_eq!(
+            drive_forms_for(path, &drives),
+            vec![r"Y:\Anime\Airing Anime\[G] Show - 01.mkv".to_string(), r"Z:\Airing Anime\[G] Show - 01.mkv".to_string()]
+        );
+        assert_eq!(drive_forms_for(r"\\server\TrueNAS-Main", &drives), vec![r"Y:\".to_string()]);
+        // Whole names only, and paths that aren't on a share stay as they are
+        assert!(drive_forms_for(r"\\server\TrueNAS-MainX\a.mkv", &drives).is_empty());
+        assert!(drive_forms_for(r"G:\Anime\a.mkv", &drives).is_empty());
+        assert!(drive_forms_for(r"\\?\C:\a.mkv", &drives).is_empty());
+    }
+
+    #[test]
+    fn appeared_paths_go_to_the_deepest_library_folder_that_can_be_read() {
+        let tmp_dir = std::env::temp_dir().join("tora_test_appeared_events");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let outer = tmp_dir.join("media");
+        let inner = outer.join("Airing");
+        std::fs::create_dir_all(&inner).unwrap();
+        let db = Database::open(&tmp_dir.join("test.db")).unwrap();
+        let outer_folder = db.add_library_folder(&outer.to_string_lossy(), None).unwrap();
+        let inner_folder = db.add_library_folder(&inner.to_string_lossy(), None).unwrap();
+
+        let file = inner.join("Show").join("Show - 01.mkv");
+        let folders = |paths: &[PathBuf]| -> Vec<i64> {
+            db.appeared_events(paths).unwrap().iter().map(|e| e.folder_id).collect()
+        };
+        assert_eq!(folders(&[file.clone(), outer.join("Other"), inner.clone()]), vec![inner_folder.id, outer_folder.id, inner_folder.id]);
+        assert!(folders(&[tmp_dir.join("mediaX").join("a.mkv")]).is_empty());
+
+        db.set_folder_offline(inner_folder.id, true);
+        assert_eq!(folders(&[file]), vec![outer_folder.id]);
     }
 
     /// A network drive can stay mounted while its server is gone: the folder's read never fails. Renaming

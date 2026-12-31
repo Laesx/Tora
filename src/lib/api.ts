@@ -16,6 +16,7 @@ import {
   FilenameTestResult,
   LibraryFolder,
   LibraryStatus,
+  ScanProgress,
   ListStats,
   LocalEpisodeFile,
   RelationsInfo,
@@ -29,6 +30,8 @@ import {
   BoardOptions,
   BoardSource,
   DetectedTorrentApp,
+  RemoteClientInfo,
+  RemoteClientInput,
   DownloadRequest,
   DownloadSummary,
   FansubOverride,
@@ -209,6 +212,9 @@ export const toraApi = {
 
   quickScanLibrary: () => invoke<ScanSummary>("quick_scan_library"),
 
+  /** The library scan running right now, if any (`library-scan-progress` sends the rest) */
+  getScanProgress: () => invoke<ScanProgress | null>("get_scan_progress"),
+
   getLibraryStatus: () => invoke<LibraryStatus>("get_library_status"),
 
   /** Checks the offline library folders now; one that is back arrives as `library-status-changed` */
@@ -346,6 +352,13 @@ export const toraApi = {
 
   detectTorrentApp: (customPath?: string) =>
     invoke<DetectedTorrentApp>("detect_torrent_app", { customPath: customPath ?? null }),
+
+  getTorrentRemote: () => invoke<RemoteClientInfo>("get_torrent_remote"),
+
+  saveTorrentRemote: (input: RemoteClientInput) => invoke<RemoteClientInfo>("save_torrent_remote", { input }),
+
+  /** qBittorrent's version, or the reason it can't be reached */
+  testTorrentRemote: () => invoke<string>("test_torrent_remote"),
 
   listSettingsBackups: () => invoke<SettingsBackupInfo[]>("list_settings_backups"),
 

@@ -52,7 +52,10 @@ pub use saga::{
     build_saga, link_kind, SagaColumn, SagaEdge, SagaGraph, SagaLine, SagaLineLink, SagaLinkKind, SagaNode, SagaRequest,
 };
 mod history;
+mod progress;
 pub use history::{EVENT_HISTORY_PROGRESS, EVENT_HISTORY_UPDATED};
+use progress::{PullProgress, SyncStep};
+pub use progress::{SyncProgress, EVENT_SYNC_PROGRESS};
 
 /// Event sink, decoupled from Tauri so the service is testable. In the app:
 /// `Arc::new(move |name, payload| { let _ = app.emit(name, payload); })`.
@@ -95,6 +98,8 @@ pub struct RateLimiter {
     name: String,
     min_interval: Duration,
     last_request: tokio::sync::Mutex<Option<Instant>>,
+    /// Told when a wait the tracker asked for starts (unix ms it ends) and when it is over
+    on_wait: Option<Box<dyn Fn(Option<i64>) + Send + Sync>>,
 }
 
 impl RateLimiter {
@@ -103,6 +108,18 @@ impl RateLimiter {
             name: name.into(),
             min_interval,
             last_request: tokio::sync::Mutex::new(None),
+            on_wait: None,
+        }
+    }
+
+    fn with_wait_notice(mut self, on_wait: impl Fn(Option<i64>) + Send + Sync + 'static) -> Self {
+        self.on_wait = Some(Box::new(on_wait));
+        self
+    }
+
+    fn notify_wait(&self, until_ms: Option<i64>) {
+        if let Some(on_wait) = &self.on_wait {
+            on_wait(until_ms);
         }
     }
 
@@ -129,8 +146,10 @@ impl RateLimiter {
             Err(TrackerError::RateLimited { retry_after_secs }) => {
                 let wait = retry_after_secs.clamp(1, MAX_RETRY_AFTER_SECS);
                 log::warn!(target: "sync", "{} rate limited, retrying in {}s", self.name, wait);
+                self.notify_wait(Some(chrono::Utc::now().timestamp_millis() + wait as i64 * 1000));
                 tokio::time::sleep(Duration::from_secs(wait)).await;
                 self.wait_turn().await;
+                self.notify_wait(None);
                 op().await
             }
             other => other,
@@ -391,7 +410,12 @@ pub fn normalize_change(
     }
 
     let custom_folder = match &change.custom_folder {
-        Some(v) => clean_opt(v.as_deref()),
+        Some(v) => {
+            let new = clean_opt(v.as_deref());
+            // Every save sends the folder back: one whose name ends in a space keeps it
+            let unchanged = new.as_deref() == current.custom_folder.as_deref().map(str::trim);
+            if unchanged { current.custom_folder.clone() } else { new }
+        }
         None => current.custom_folder.clone(),
     };
 
@@ -537,12 +561,14 @@ pub struct SyncSummary {
     pub score_format: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct SyncStatus {
     pub in_progress: bool,
     pub last_synced_at: Option<i64>,
     pub pending_count: usize,
     pub pending_deletions: usize,
+    /// What the running pull is doing
+    pub progress: Option<SyncProgress>,
 }
 
 /// Result of [`TrackerSyncService::sign_in`].
@@ -581,10 +607,11 @@ struct PullFailure {
     auth_reported: bool,
 }
 
-struct InProgressGuard<'a>(&'a AtomicBool);
+struct InProgressGuard<'a>(&'a AtomicBool, &'a PullProgress);
 
 impl Drop for InProgressGuard<'_> {
     fn drop(&mut self) {
+        self.1.end();
         self.0.store(false, Ordering::SeqCst);
     }
 }
@@ -616,6 +643,7 @@ pub struct TrackerSyncService {
     /// Tests: every limiter uses this spacing instead
     min_interval_override: Option<Duration>,
     in_progress: AtomicBool,
+    pull_progress: Arc<PullProgress>,
     last_synced_at: Mutex<Option<i64>>,
     /// An AniList history import or refresh is running (one at a time).
     history_running: AtomicBool,
@@ -648,6 +676,7 @@ impl TrackerSyncService {
         Self {
             db,
             trackers,
+            pull_progress: Arc::new(PullProgress::new(emit.clone())),
             emit,
             active_session,
             op_lock: tokio::sync::Mutex::new(()),
@@ -696,7 +725,10 @@ impl TrackerSyncService {
             .entry(descriptor.id)
             .or_insert_with(|| {
                 let interval = self.min_interval_override.unwrap_or_else(|| tracker.min_request_interval());
-                Arc::new(RateLimiter::new(descriptor.name, interval))
+                let progress = self.pull_progress.clone();
+                Arc::new(
+                    RateLimiter::new(descriptor.name, interval).with_wait_notice(move |until| progress.waiting(until)),
+                )
             })
             .clone()
     }
@@ -1335,6 +1367,7 @@ impl TrackerSyncService {
                 }
                 Err(_) => out.failed += 1,
             }
+            self.pull_progress.sent_one();
         }
         out
     }
@@ -1382,6 +1415,7 @@ impl TrackerSyncService {
                     out.failed += 1;
                 }
             }
+            self.pull_progress.sent_one();
         }
         out
     }
@@ -1621,8 +1655,9 @@ impl TrackerSyncService {
             let _op = self.op_lock.lock().await;
             return Ok(SyncSummary::default());
         }
-        let progress_guard = InProgressGuard(&self.in_progress);
+        let progress_guard = InProgressGuard(&self.in_progress, &self.pull_progress);
         self.emit(EVENT_SYNC_STARTED, json!({ "reason": reason }));
+        self.pull_progress.start(reason);
         // Refreshes a token about to expire, so the account read under the lock below has a working one
         let _ = self.current_account().await;
 
@@ -1723,6 +1758,13 @@ impl TrackerSyncService {
                 .map_err(|m| fail(TrackerError::Api(m)))?;
         }
 
+        let queued = self
+            .blocking(|db| Ok(db.count_pending()? + db.count_pending_deletions()?))
+            .await
+            .unwrap_or(0);
+        if queued > 0 {
+            self.pull_progress.step(SyncStep::Sending, Some(queued));
+        }
         let phase = Instant::now();
         let deletions = self.flush_deletions_inner(token).await;
         let flush_del_ms = phase.elapsed().as_millis();
@@ -1743,9 +1785,11 @@ impl TrackerSyncService {
         }
 
         let phase = Instant::now();
+        self.pull_progress.step(SyncStep::Fetching, None);
+        let on_page = |entries: usize| self.pull_progress.count(SyncStep::Fetching, entries);
         let snapshot = self
             .limiter(&tracker)
-            .run(|| tracker.list().fetch_user_list(token))
+            .run(|| tracker.list().fetch_user_list(token, &on_page))
             .await
             .map_err(fail)?;
         let fetch_ms = phase.elapsed().as_millis();
@@ -1763,6 +1807,7 @@ impl TrackerSyncService {
         let memberships = snapshot.memberships;
         let remote_score_format = snapshot.score_format;
         let phase = Instant::now();
+        self.pull_progress.step(SyncStep::Merging, Some(fetched));
         let (stats, custom_lists_changed, score_format) = self
             .blocking(move |db| {
                 let skip: HashSet<i64> = db
@@ -1791,6 +1836,7 @@ impl TrackerSyncService {
         let phase = Instant::now();
         let mut details_written = 0usize;
         if !stats.new_ids.is_empty() && !tracker.list().list_has_details() {
+            self.pull_progress.step(SyncStep::Details, Some(stats.new_ids.len()));
             let mut details: Vec<AnimeEntry> = Vec::with_capacity(stats.new_ids.len());
             for chunk in stats.new_ids.chunks(MEDIA_DETAILS_CHUNK) {
                 match self
@@ -1798,7 +1844,10 @@ impl TrackerSyncService {
                     .run(|| tracker.catalog().fetch_media_details(chunk))
                     .await
                 {
-                    Ok(mut part) => details.append(&mut part),
+                    Ok(mut part) => {
+                        details.append(&mut part);
+                        self.pull_progress.count(SyncStep::Details, details.len());
+                    }
                     Err(e) => {
                         log::warn!(
                             target: "sync",
@@ -1938,6 +1987,7 @@ impl TrackerSyncService {
             last_synced_at: self.last_synced_at.lock().ok().and_then(|g| *g),
             pending_count: self.db.count_pending().unwrap_or(0),
             pending_deletions: self.db.count_pending_deletions().unwrap_or(0),
+            progress: self.pull_progress.running(),
         }
     }
 }
@@ -2275,6 +2325,19 @@ mod tests {
         assert_eq!(st.user_progress, 1);
         assert_eq!(st.user_started_at.as_deref(), Some(TODAY));
         assert_eq!(st.user_completed_at, None);
+    }
+
+    #[test]
+    fn a_linked_folder_ending_in_a_space_is_kept_on_save() {
+        let mut cur = entry("CURRENT", 1, Some(12));
+        cur.custom_folder = Some("G:\\Anime\\Yome ".into());
+        let save = |folder: Option<&str>| {
+            let change = UserStateChange { custom_folder: Some(folder.map(Into::into)), ..step(2) };
+            normalize_change(&cur, &change, TODAY).unwrap().custom_folder
+        };
+        assert_eq!(save(Some("G:\\Anime\\Yome")), cur.custom_folder);
+        assert_eq!(save(Some(" G:\\Anime\\Other ")).as_deref(), Some("G:\\Anime\\Other"));
+        assert_eq!(save(None), None);
     }
 
     #[test]
@@ -2723,6 +2786,7 @@ mod tests {
         fn fetch_user_list<'a>(
             &'a self,
             _token: &'a str,
+            _on_page: crate::trackers::OnListPage<'a>,
         ) -> BoxFuture<'a, Result<RemoteListSnapshot, TrackerError>> {
             Box::pin(async move {
                 if let Some(e) = self.fetch_error.lock().unwrap().clone() {
@@ -3631,6 +3695,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pull_progress_counts_sent_changes_and_rate_limit_waits() {
+        let events: Events = Arc::new(Mutex::new(Vec::new()));
+        let sink = events.clone();
+        let progress = PullProgress::new(Arc::new(move |name: &str, payload: Value| {
+            sink.lock().unwrap().push((name.to_string(), payload));
+        }));
+        // A flush outside a pull reports nothing
+        progress.sent_one();
+        assert!(events.lock().unwrap().is_empty());
+
+        progress.start("manual");
+        progress.sent_one(); // not sending yet: not counted
+        progress.step(SyncStep::Sending, Some(2));
+        progress.sent_one();
+        progress.waiting(Some(5_000));
+        let now = progress.running().unwrap();
+        assert_eq!((now.done, now.total, now.waiting_until_ms), (1, Some(2), Some(5_000)));
+        progress.waiting(None);
+        // A late page count of another step doesn't show
+        let sent = events.lock().unwrap().len();
+        progress.step(SyncStep::Merging, None);
+        progress.count(SyncStep::Fetching, 100);
+        assert_eq!(progress.running().unwrap().done, 0);
+        assert_eq!(events.lock().unwrap().len(), sent + 1);
+        progress.end();
+        assert!(progress.running().is_none());
+    }
+
+    #[tokio::test]
     async fn pull_returns_delta_and_matches_only_new_entries_in_background() {
         let db = Arc::new(Database::open_in_memory().unwrap());
         sign_in(&db, 42);
@@ -3667,6 +3760,18 @@ mod tests {
         assert_eq!(summary.removed_ids, vec![5]);
         assert_eq!(*mock.details_calls.lock().unwrap(), vec![vec![2]]);
         assert_eq!(db.get_anime_entry_by_id(1).unwrap().synopsis, "Stored synopsis");
+
+        // Its progress: nothing was queued, so there is no sending step
+        let mut steps: Vec<String> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(n, _)| n == EVENT_SYNC_PROGRESS)
+            .map(|(_, v)| v["step"].as_str().unwrap().to_string())
+            .collect();
+        steps.dedup();
+        assert_eq!(steps, vec!["connecting", "fetching", "merging", "details"]);
+        assert!(svc.status().progress.is_none());
 
         // The event carries the same delta
         let synced = events

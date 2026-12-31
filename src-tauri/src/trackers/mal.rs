@@ -240,8 +240,15 @@ impl MalPlugin {
         Ok(out)
     }
 
-    /// Follow `paging.next` from `first`, collecting each page's `data` items.
-    async fn all_pages(&self, first: String, token: Option<&str>, what: &str) -> Result<Vec<Value>, TrackerError> {
+    /// Follow `paging.next` from `first`, collecting each page's `data` items. `on_page` gets how many there
+    /// are after each page.
+    async fn all_pages(
+        &self,
+        first: String,
+        token: Option<&str>,
+        what: &str,
+        on_page: super::OnListPage<'_>,
+    ) -> Result<Vec<Value>, TrackerError> {
         let mut items = Vec::new();
         let mut next = Some(first);
         let mut pages = 0;
@@ -254,6 +261,7 @@ impl MalPlugin {
             if let Some(data) = page.get("data").and_then(Value::as_array) {
                 items.extend(data.iter().cloned());
             }
+            on_page(items.len());
             next = page
                 .get("paging")
                 .and_then(|p| p.get("next"))
@@ -865,13 +873,17 @@ impl ListSync for MalPlugin {
         true
     }
 
-    fn fetch_user_list<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<RemoteListSnapshot, TrackerError>> {
+    fn fetch_user_list<'a>(
+        &'a self,
+        token: &'a str,
+        on_page: super::OnListPage<'a>,
+    ) -> BoxFuture<'a, Result<RemoteListSnapshot, TrackerError>> {
         Box::pin(async move {
             let viewer_id = self.cached_viewer_id(token.trim()).await?;
             let first = format!(
                 "{API_URL}/users/@me/animelist?limit={PAGE_LIMIT}&nsfw=true&fields={LIST_STATUS_FIELDS},{ANIME_FIELDS}"
             );
-            let items = self.all_pages(first, Some(token), "animelist").await?;
+            let items = self.all_pages(first, Some(token), "animelist", on_page).await?;
             let mut seen = HashSet::new();
             let entries = items
                 .iter()

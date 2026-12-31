@@ -15,6 +15,7 @@ import {
   Tv,
   Cpu,
   HardDrive,
+  Network,
   FlaskConical,
   RefreshCw,
   ScrollText,
@@ -120,6 +121,15 @@ const OPEN_ANIME_OPTIONS: { id: AppSettings["open_anime_with"]; label: string }[
 ];
 
 // Settings -> About: what Tora is built on (links open in the browser)
+const NETWORK_RESCAN_OPTIONS: { value: number; label: string }[] = [
+  { value: 10, label: "Every 10 minutes" },
+  { value: 15, label: "Every 15 minutes" },
+  { value: 30, label: "Every 30 minutes" },
+  { value: 60, label: "Every hour" },
+  { value: 120, label: "Every 2 hours" },
+  { value: 0, label: "Never" },
+];
+
 const CREDITS: { name: string; role: string; license?: string; url: string }[] = [
   { name: "Taiga", role: "The anime tracker Tora is inspired by", url: "https://taiga.moe" },
   { name: "Anitomy", role: "Anime filename parsing", license: "MPL-2.0", url: "https://github.com/erengy/anitomy" },
@@ -364,6 +374,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               refreshTick={libraryRefreshTick}
               onRefreshAnimeList={onRefreshAnimeList}
             />
+            <SettingsCard icon={Network} title="Network folders">
+              <SettingRow
+                label="Scan for new files"
+                hint="A network drive or mount (rclone) often doesn't tell Windows about files its server wrote, so Tora scans those folders this often. Downloads sent to a qBittorrent Web UI are added when they finish."
+              >
+                <select
+                  value={settings.library_network_rescan_minutes ?? 30}
+                  onChange={(e) =>
+                    onUpdateSettings({ ...settings, library_network_rescan_minutes: Number(e.target.value) })
+                  }
+                  className="px-3 py-1.5 rounded-xl bg-bg-primary border border-border-subtle text-xs text-text-primary focus:outline-none focus:border-accent"
+                >
+                  {NETWORK_RESCAN_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </SettingRow>
+            </SettingsCard>
           </>
         )}
 

@@ -210,3 +210,31 @@
     animation: none;
   }
 }
+
+/* Activity toast: slides in; once done, fades out at the end of its stay (`LINGER_MS` in activityStore) */
+@keyframes tora-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes tora-toast-out {
+  to {
+    opacity: 0;
+  }
+}
+.animate-toast-in {
+  animation: tora-toast-in 180ms ease-out;
+}
+/* Names the first animation too, so that it doesn't play again when the second is added or removed */
+.animate-toast-linger {
+  animation:
+    tora-toast-in 180ms ease-out,
+    tora-toast-out 300ms ease-in 3700ms forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-toast-in,
+  .animate-toast-linger {
+    animation: none;
+  }
+}

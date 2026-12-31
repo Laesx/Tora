@@ -1361,6 +1361,7 @@ impl ListSync for AniListPlugin {
     fn fetch_user_list<'a>(
         &'a self,
         token: &'a str,
+        _on_page: super::OnListPage<'a>,
     ) -> BoxFuture<'a, Result<RemoteListSnapshot, TrackerError>> {
         Box::pin(async move {
             let token = token.trim();
