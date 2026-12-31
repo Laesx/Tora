@@ -41,6 +41,7 @@ pub const ON_ACCENT: Var = Var::OnAccent;
 pub const STRIP: Var = Var::Strip;
 
 // Tailwind colors the web uses for statuses and chips
+pub const SKY_400: u32 = 0x38bdf8;
 pub const SKY_500: u32 = 0x0ea5e9;
 pub const EMERALD_400: u32 = 0x34d399;
 pub const EMERALD_500: u32 = 0x10b981;
@@ -48,7 +49,10 @@ pub const AMBER_400: u32 = 0xfbbf24;
 pub const AMBER_500: u32 = 0xf59e0b;
 pub const ROSE_400: u32 = 0xfb7185;
 pub const ROSE_500: u32 = 0xf43f5e;
+pub const VIOLET_400: u32 = 0xa78bfa;
 pub const VIOLET_500: u32 = 0x8b5cf6;
+pub const RED_400: u32 = 0xf87171;
+pub const RED_500: u32 = 0xef4444;
 
 /// A color to draw with: a fixed one, or one of the theme's.
 pub trait Paint {
@@ -265,6 +269,19 @@ pub fn status_badge(status: &str) -> (Hsla, Hsla) {
         "DROPPED" => (c(ROSE_500), white),
         "REPEATING" => (c(VIOLET_500), white),
         _ => (c(BG_ELEVATED), c(TEXT_SECONDARY)),
+    }
+}
+
+/// The color of a list status on its own: icons, text.
+pub fn status_color(status: &str) -> Hsla {
+    match status {
+        "CURRENT" => c(ACCENT),
+        "PLANNING" => c(SKY_400),
+        "COMPLETED" => c(EMERALD_400),
+        "PAUSED" => c(AMBER_400),
+        "DROPPED" => c(ROSE_400),
+        "REPEATING" => c(VIOLET_400),
+        _ => c(TEXT_SECONDARY),
     }
 }
 

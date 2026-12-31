@@ -82,7 +82,7 @@ impl Palette {
                 InputEvent::Change => {
                     this.selected = 0;
                     this.refresh(cx);
-                    this.scroll.scroll_to_item(0);
+                    this.scroll_to_top();
                 }
                 InputEvent::PressEnter { .. } => this.run(this.selected, window, cx),
                 _ => {}
@@ -164,15 +164,24 @@ impl Palette {
         })
     }
 
+    fn scroll_to_top(&self) {
+        self.scroll.set_offset(gpui::point(px(0.), px(0.)));
+    }
+
     fn pick(&mut self, delta: isize, cx: &mut Context<Self>) {
         let count = self.items().count();
         if count == 0 {
             return;
         }
         self.selected = (self.selected as isize + delta).rem_euclid(count as isize) as usize;
-        // The heading over the first one is shown with it
-        let row = if self.selected == 0 { 0 } else { self.items().nth(self.selected).map_or(0, |(row, _)| row) };
-        self.scroll.scroll_to_item(row);
+        // The ends scroll all the way, so the space around the rows (and the first heading) shows
+        if self.selected == 0 {
+            self.scroll_to_top();
+        } else if self.selected == count - 1 {
+            self.scroll.scroll_to_bottom();
+        } else if let Some((row, _)) = self.items().nth(self.selected) {
+            self.scroll.scroll_to_item(row);
+        }
         cx.notify();
     }
 
@@ -228,7 +237,7 @@ impl Palette {
         self.input.update(cx, |input, cx| input.set_value("", window, cx));
         self.placeholder(window, cx);
         self.refresh(cx);
-        self.scroll.scroll_to_item(0);
+        self.scroll_to_top();
     }
 
     /// Back from the actions to the anime. Returns whether there was something to go back from.
@@ -247,13 +256,14 @@ impl Palette {
         self.selected = 0;
         self.placeholder(window, cx);
         self.refresh(cx);
-        self.scroll.scroll_to_item(0);
+        self.scroll_to_top();
     }
 
     // -----------------------------------------------------------------------------------------------
 
     fn row(&self, index: usize, item: &Item, q: &Query, cx: &mut Context<Self>) -> Stateful<Div> {
         let on = index == self.selected;
+        let danger = matches!(item, Item::Command(command) if command.danger);
         let marked = |text: SharedString| {
             let style = HighlightStyle { color: Some(c(ACCENT)), font_weight: Some(FontWeight::BOLD), ..Default::default() };
             let ranges = match_ranges(q, &text);
@@ -272,7 +282,10 @@ impl Palette {
             .px(px(10.))
             .rounded(px(9.))
             .cursor_pointer()
-            .when(on, |el| el.bg(ca(ACCENT, 0.16)))
+            .border_1()
+            .border_color(if on && danger { ca(RED_500, 0.4) } else { gpui::transparent_black() })
+            .when(on, |el| el.bg(if danger { ca(RED_500, 0.15) } else { ca(ACCENT, 0.16) }))
+            .when(danger, |el| el.text_color(c(RED_400)))
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if this.selected != index {
                     this.selected = index;
@@ -338,7 +351,12 @@ impl Palette {
             Item::Command(command) => el
                 .h(px(36.))
                 .aria_label(command.label.clone())
-                .child(icon(command.icon).size(px(15.)).text_color(if on { c(ACCENT) } else { c(TEXT_SECONDARY) }))
+                .child(icon(command.icon).size(px(15.)).text_color(match command.color {
+                    _ if danger => c(RED_400),
+                    Some(color) => color,
+                    None if on => c(ACCENT),
+                    None => c(TEXT_SECONDARY),
+                }))
                 .child(label(marked(command.label.clone())))
                 .children(command.hint.clone().map(keys)),
             Item::Edit(edit, ids) => {

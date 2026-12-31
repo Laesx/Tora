@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui::{App, SharedString, Window};
+use gpui::{App, Hsla, SharedString, Window};
 use tora_core::db::BatchAnimeUpdatePatch;
 use tora_core::trackers::TrackerFeature;
 
@@ -18,7 +18,7 @@ use crate::model::status::Status;
 use crate::model::watchlist::{Scope, View};
 use crate::store::session::{account_name, tracker_label};
 use crate::store::{self, actions, list, nav, prefs, session};
-use crate::ui::theme::PRESETS;
+use crate::ui::theme::*;
 
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -34,12 +34,16 @@ pub struct Command {
     pub hint: Option<String>,
     /// The palette stays open (+1 can be pressed again)
     pub stay: bool,
+    /// The icon's own color
+    pub color: Option<Hsla>,
+    /// Shown in red: it takes something away
+    pub danger: bool,
     pub run: Act,
 }
 
 impl Command {
     fn new(id: impl Into<String>, icon: &'static str, label: impl Into<SharedString>, run: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self { id: id.into(), label: label.into(), words: &[], icon, hint: None, stay: false, run: Rc::new(run) }
+        Self { id: id.into(), label: label.into(), words: &[], icon, hint: None, stay: false, color: None, danger: false, run: Rc::new(run) }
     }
 
     fn words(mut self, words: &'static [&'static str]) -> Self {
@@ -49,6 +53,11 @@ impl Command {
 
     fn hint(mut self, hint: Option<String>) -> Self {
         self.hint = hint;
+        self
+    }
+
+    fn color(mut self, color: Hsla) -> Self {
+        self.color = Some(color);
         self
     }
 
@@ -229,16 +238,16 @@ pub fn for_anime(id: i64, cx: &App) -> Vec<Command> {
     let act = |icon, label: &str, run: Box<dyn Fn(&mut Window, &mut App)>| Command::new("", icon, label.to_string(), run);
     if a.available_episodes.contains(&next) {
         let play = act("play", "Play Next Episode", Box::new(move |_, cx| actions::play_episode(id, next, cx)));
-        all.push(play.hint(Some(format!("Ep {next} · on disk"))));
+        all.push(play.hint(Some(format!("Ep {next} · on disk"))).color(c(ACCENT)));
     }
     if let Some(last) = a.available_episodes.iter().max().copied().filter(|last| *last != next) {
         let play = act("skip-forward", "Play Last Episode", Box::new(move |_, cx| actions::play_episode(id, last, cx)));
         all.push(play.hint(Some(format!("Ep {last}"))));
     }
-    all.push(act("panel-right-open", "Details and Editing", Box::new(move |_, cx| open(id, cx))));
+    all.push(act("panel-right-open", "Details and Editing", Box::new(move |_, cx| open(id, cx))).color(c(ACCENT)));
     if a.episodes.is_none_or(|total| a.user_progress < total) {
         let step = act("plus", "Watched One More", Box::new(move |_, cx| list::step(id, 1, cx)));
-        all.push(Command { stay: true, ..step.hint(progress.clone()) });
+        all.push(Command { stay: true, ..step.hint(progress.clone()).color(c(EMERALD_400)) });
     }
     if a.user_progress > 0 {
         let step = act("minus", "One Episode Back", Box::new(move |_, cx| list::step(id, -1, cx)));
@@ -246,10 +255,11 @@ pub fn for_anime(id: i64, cx: &App) -> Vec<Command> {
     }
     for status in Status::ALL.into_iter().filter(|s| s.id() != a.user_status) {
         let label = if status == Status::Repeating { "Start Rewatch".into() } else { format!("Move to {}", status.label()) };
-        all.push(act(status_icon(status), &label, Box::new(move |_, cx| list::set_status(vec![id], status.id(), cx))));
+        let go = act(status_icon(status), &label, Box::new(move |_, cx| list::set_status(vec![id], status.id(), cx)));
+        all.push(go.color(status_color(status.id())));
     }
     if a.local_episode_count > 0 || a.custom_folder.is_some() {
-        all.push(act("folder-open", actions::OPEN_FOLDER, Box::new(move |_, cx| actions::open_folder(id, cx))));
+        all.push(act("folder-open", actions::OPEN_FOLDER, Box::new(move |_, cx| actions::open_folder(id, cx))).color(c(AMBER_400)));
     }
     let page = format!("Open on {}", session(cx).tracker_name());
     all.push(act("external-link", &page, Box::new(move |_, cx| actions::open_page(id, cx))));
@@ -260,9 +270,11 @@ pub fn for_anime(id: i64, cx: &App) -> Vec<Command> {
             let (is_on, list_name) = (on.lists.contains(name), name.clone());
             let label = if is_on { format!("Remove from {name}") } else { format!("Add to {name}") };
             let icon = if is_on { "list-minus" } else { "list-checks" };
-            all.push(act(icon, &label, Box::new(move |_, cx| list::toggle_list(&[id], &list_name, !is_on, cx))));
+            let toggle = act(icon, &label, Box::new(move |_, cx| list::toggle_list(&[id], &list_name, !is_on, cx)));
+            all.push(toggle.color(c(ACCENT)));
         }
     }
-    all.push(act("trash", "Delete from List…", Box::new(move |window, cx| confirm_delete(vec![id], window, cx))));
+    let delete = act("trash", "Delete from List…", Box::new(move |window, cx| confirm_delete(vec![id], window, cx)));
+    all.push(Command { danger: true, ..delete });
     all
 }

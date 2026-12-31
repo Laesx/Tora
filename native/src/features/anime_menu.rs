@@ -2,7 +2,7 @@
 //! palette offers the same actions.
 
 use gpui::prelude::FluentBuilder as _;
-use gpui::{App, Context, SharedString, Window};
+use gpui::{App, Context, SharedString, Styled as _, Window};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use tora_core::db::BatchAnimeUpdatePatch;
 
@@ -12,18 +12,30 @@ use crate::model::format::plural;
 use crate::model::status::Status;
 use crate::store::{actions, list, nav, session};
 use crate::ui::dialogs::{ask, prompt, Prompt};
+use crate::ui::theme::*;
 use crate::ui::widgets::icon;
 
 /// The icon of a list status.
 pub fn status_icon(status: Status) -> &'static str {
     match status {
-        Status::Current => "play",
-        Status::Repeating => "repeat",
-        Status::Planning => "calendar-clock",
-        Status::Completed => "circle-check-big",
-        Status::Paused => "pause",
+        Status::Current => "tv",
+        Status::Repeating => "rotate-ccw",
+        Status::Planning => "clock",
+        Status::Completed => "circle-check",
+        Status::Paused => "circle-pause",
         Status::Dropped => "circle-x",
     }
+}
+
+/// An icon in its own color, the same ones as in the palette.
+fn tinted(name: &'static str) -> gpui_component::Icon {
+    let color = match name {
+        "play" | "panel-right-open" | "list-checks" | "arrow-right-left" | "maximize-2" | "network" | "search" => c(ACCENT),
+        "plus" | "circle-check-big" | "calendar" => c(EMERALD_400),
+        "folder-open" | "star" | "sticky-note" => c(AMBER_400),
+        _ => return icon(name),
+    };
+    icon(name).text_color(color)
 }
 
 fn item(
@@ -31,7 +43,7 @@ fn item(
     label: impl Into<SharedString>,
     act: impl Fn(&mut Window, &mut App) + 'static,
 ) -> PopupMenuItem {
-    PopupMenuItem::new(label).icon(icon(name)).on_click(move |_, window, cx| act(window, cx))
+    PopupMenuItem::new(label).icon(tinted(name)).on_click(move |_, window, cx| act(window, cx))
 }
 
 /// A line with what it concerns or its keys on the right: "Play next episode   Ep 5 · on disk".
@@ -41,7 +53,6 @@ fn item_with(
     hint: String,
     act: impl Fn(&mut Window, &mut App) + 'static,
 ) -> PopupMenuItem {
-    use crate::ui::theme::*;
     use gpui::{div, prelude::*, px};
     PopupMenuItem::element(move |_, _| {
         div()
@@ -53,7 +64,7 @@ fn item_with(
             .child(label)
             .child(div().text_size(px(11.)).text_color(c(TEXT_MUTED)).child(hint.clone()))
     })
-    .icon(icon(name))
+    .icon(tinted(name))
     .accessibility_label(label)
     .on_click(move |_, window, cx| act(window, cx))
 }
@@ -104,9 +115,11 @@ fn single(id: i64, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupM
                 .disabled(a.user_progress == 0),
         );
     if a.user_status == Status::Completed.id() {
-        menu = menu.item(item("repeat", "Start Rewatch", move |_, cx| {
-            list::set_status(vec![id], Status::Repeating.id(), cx)
-        }));
+        menu = menu.item(
+            PopupMenuItem::new("Start Rewatch")
+                .icon(icon(status_icon(Status::Repeating)).text_color(status_color(Status::Repeating.id())))
+                .on_click(move |_, _, cx| list::set_status(vec![id], Status::Repeating.id(), cx)),
+        );
     }
     menu = edits(vec![id], menu.separator(), window, cx);
     menu.separator()
@@ -181,18 +194,18 @@ fn edits(ids: Vec<i64>, menu: PopupMenu, window: &mut Window, cx: &mut Context<P
     let to = ids.clone();
     let scored = ids.clone();
     let mut menu = menu
-        .submenu_with_icon(Some(icon("arrow-right-left")), "Move to", window, cx, move |menu, _, cx| {
+        .submenu_with_icon(Some(tinted("arrow-right-left")), "Move to", window, cx, move |menu, _, cx| {
             statuses(&to, menu, cx)
         })
-        .submenu_with_icon(Some(icon("star")), "Score", window, cx, move |menu, _, cx| scores(&scored, menu, cx));
+        .submenu_with_icon(Some(tinted("star")), "Score", window, cx, move |menu, _, cx| scores(&scored, menu, cx));
     if session(cx).supports(tora_core::trackers::TrackerFeature::CustomLists) {
         let listed = ids.clone();
-        menu = menu.submenu_with_icon(Some(icon("list-checks")), "Custom Lists", window, cx, move |menu, _, cx| {
+        menu = menu.submenu_with_icon(Some(tinted("list-checks")), "Custom Lists", window, cx, move |menu, _, cx| {
             custom_lists(&listed, menu, cx)
         });
     }
     let (progress, started, completed, notes) = (ids.clone(), ids.clone(), ids.clone(), ids);
-    menu.submenu_with_icon(Some(icon("calendar")), "Dates", window, cx, move |menu, _, _| {
+    menu.submenu_with_icon(Some(tinted("calendar")), "Dates", window, cx, move |menu, _, _| {
         let (from, to) = (started.clone(), completed.clone());
         let (from_today, to_today) = (started.clone(), completed.clone());
         menu.item(PopupMenuItem::new("Started Today").on_click(move |_, _, cx| {
@@ -217,8 +230,10 @@ fn statuses(ids: &[i64], mut menu: PopupMenu, cx: &App) -> PopupMenu {
         let all_there = ids.iter().filter_map(|id| l.get(*id)).all(|a| a.user_status == status.id());
         let ids = ids.to_vec();
         menu = menu.item(
-            item(status_icon(status), status.label(), move |_, cx| list::set_status(ids.clone(), status.id(), cx))
-                .disabled(all_there),
+            PopupMenuItem::new(status.label())
+                .icon(icon(status_icon(status)).text_color(status_color(status.id())))
+                .disabled(all_there)
+                .on_click(move |_, _, cx| list::set_status(ids.clone(), status.id(), cx)),
         );
     }
     menu
