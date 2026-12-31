@@ -1,6 +1,10 @@
 # Tora native UI: roadmap
 
-The plan and its state: a box is ticked in the commit that finishes it.
+The plan and its state: a box is ticked in the commit that finishes it. **Blocked** marks what is left for a
+person: it needs Windows, a signed-in account, or trying by hand.
+
+**State (31 December 2026):** phases 1 to 3 are built and run on the Mac. Nothing of them has been built on
+Windows yet. [Decisions to review](#decisions-to-review) and [What to try](#what-to-try) are at the end.
 
 ## Context
 
@@ -61,9 +65,9 @@ Every phase ends in a build you can try on both systems. Sizes are relative.
 
 ### Phase 0: Groundwork (S)
 - [x] Merge the updated master into `feat/native-ui`.
-- [x] This roadmap and `media-detection.md` in the repo; the recommendation in `native-gpui/NOTES.md` updated.
+- [x] This roadmap and `media-detection.md` in the repo; the recommendation in `native/NOTES.md` updated.
 - [x] Spike on the Mac (`native/examples/shell_spike.rs`): `tray-icon` on GPUI's event loop, one instance, custom title bar. GPUI can't hide one window, so "hide to tray" closes it and opens it again from state kept outside it, which should also free its graphics memory.
-- [ ] The same spike on Windows, by hand.
+- [ ] The same spike on Windows, by hand. **Blocked: needs Windows.** `cargo run --example shell_spike` in `native/`.
 - [x] Mac parsing: Anitomy builds with Apple's compiler (`fix/apple-clang` in the fork, merged into `tora`) and passes the same corpus test as on Windows. Minimum macOS 13.3 (`.cargo/config.toml`).
 - [x] Mac app identifier: `io.github.laesx.tora`, and `io.github.laesx.tora.preview` for the preview. Windows keeps `Tora`.
 
@@ -72,26 +76,27 @@ Every phase ends in a build you can try on both systems. Sizes are relative.
 - [x] Add `AppCore` and `CoreEvent`; reduce `lib.rs` to wrappers.
 - [x] Move the 2.5 s player poll from the webview into the engine.
 - [x] Update paths in `build.rs`, `scripts/*`, the release workflow, `bump-version.mjs` and `AGENTS.md`.
-- [ ] Try the Tauri app on Windows: nothing of the split has been built there yet.
+- [ ] Try the Tauri app on Windows: nothing of the split has been built there yet. **Blocked: needs Windows.** Playback detection, scrobbling, the library watcher (its worker was changed again in phase 3), sign-in and the tray are what to look at.
 - **Done when** the Tauri app behaves as before and all tests pass.
 
 ### Phase 2: App shell (M)
-- [ ] Preview identifier (`ToraPreview` on Windows), Cmd shortcuts and Finder wording on Mac, logging, window state, crash panel instead of a blank window.
-- [ ] First-run import from an existing Tora folder or a chosen file, read-only on the source. It copies **no sign-in and no queued changes**: MyAnimeList refresh tokens rotate, so sharing one could sign the other app out, and queued edits would be sent twice.
-- [ ] Shared stores, delta updates, toasts, dialogs, menus, the activity toast (library scan and sync progress).
-- [ ] 6 themes + accents, title language, date / time and score formats.
-- [ ] Sidebar, sign-in, account menu and switching, Back / Forward, action-based shortcuts.
-- [ ] Port with tests: `fuzzy`, `sort`, `episodes`, `releases`, `scores`, `seasons`, `dates`, `navigation`.
+- [x] Preview identifier (`ToraPreview` on Windows), Cmd shortcuts and Finder wording on Mac, logging, window state, crash panel instead of a blank window.
+- [x] First-run import from an existing Tora folder or a chosen file, read-only on the source. It copies **no sign-in and no queued changes**: MyAnimeList refresh tokens rotate, so sharing one could sign the other app out, and queued edits would be sent twice.
+- [x] Shared stores, delta updates, toasts, dialogs, menus, the activity toast (library scan and sync progress).
+- [x] 6 themes + accents, title language, date / time and score formats.
+- [x] Sidebar, sign-in, account menu and switching, Back / Forward, action-based shortcuts.
+- [x] Port with tests: `fuzzy`, `sort`, `episodes`, `releases`, `scores`, `seasons`, `dates`, `navigation`.
+- [ ] A real sign-in, sync and account switch. **Blocked: needs your accounts.** Everything around it was seen with made-up accounts and no network.
 
 ### Phase 3: Anime list, daily-usable (L)
-- [ ] Grid, Compact and Table (column resize, reorder, hide, sort).
-- [ ] Every sort, grouping, fuzzy search with type-to-search, custom lists (create, rename, delete).
-- [ ] Selection, keyboard navigation, quick menu, drag to status / list, debounced +1 / −1, middle-click play.
-- [ ] Full drawer: status, progress, score, dates, notes, aliases, folder, episodes and releases, relations.
-- [ ] Command palette with anime actions.
-- [ ] Basic settings: Appearance, Tracker, Library folders.
-- [ ] Mac library: shared path helpers (today some code looks for `\` and would leave a removed folder's episodes listed; decomposed accented names don't match; three scanner tests with `C:\` paths fail on the Mac until then), then the folder watcher (`notify` crate, reusing the offline-folder logic), drive space and hidden files.
-- **Checkpoint:** the Windows memory table in `native-gpui/NOTES.md` gets filled in by hand; tune covers and caches from it.
+- [x] Grid, Compact and Table (column resize, reorder, hide, sort).
+- [x] Every sort, grouping, fuzzy search with type-to-search, custom lists (create, rename, delete).
+- [x] Selection, keyboard navigation, quick menu, drag to status / list, debounced +1 / −1, middle-click play.
+- [x] Full drawer: status, progress, score, dates, notes, aliases, folder, episodes and releases, relations.
+- [x] Command palette with anime actions.
+- [x] Basic settings: Appearance, Tracker, Library folders (and Shortcuts).
+- [x] Mac library: shared path helpers, accented names in either Unicode form, the folder watcher (`library/unix_monitor.rs`, `notify` crate, same offline-folder logic), drive space and hidden files. The three scanner tests that failed on the Mac pass.
+- [ ] **Checkpoint:** the Windows memory table in `native/NOTES.md` gets filled in by hand; tune covers and caches from it. **Blocked: needs Windows.** The commands are in that file.
 
 ### Phase 4: Anime page, saga, Now Playing (L)
 - [ ] Anime page: hero, info, synopsis, characters, staff, recommendations, following, history, collapsible sections.
@@ -159,7 +164,7 @@ The real feature stays **out of this roadmap** and follows `media-detection.md`,
 |---|---|
 | Phase 1 touches everything and conflicts with work on master | Do it first, in one go, with no feature work beside it |
 | Tray and GPUI may not share an event loop | They do on the Mac (phase 0 spike); Windows still to try |
-| Text at many zoom sizes caused 17 to 30 ms saga frames on the Mac | Tune in Phase 4 with the existing `--tour` |
+| Text at many zoom sizes caused 17 to 30 ms saga frames on the Mac | Tune in Phase 4 with the prototype's tour (`native/src/dev/tour.rs`, not compiled until then) |
 | Memory ends up no better than now | Known and accepted; measured in Phase 3 |
 
 ## Critical files
@@ -173,6 +178,68 @@ The real feature stays **out of this roadmap** and follows `media-detection.md`,
 
 - **Each change:** `cargo test` for `tora-core` and `native`, release build of `native`; `pnpm build` and the Tauri `cargo test` while that app exists.
 - **Ported logic:** unit tests with cases taken from the TypeScript behavior (there are no front-end tests today).
-- **Navigation, shortcuts, selection:** GPUI headless tests.
+- **Navigation, shortcuts, selection:** unit tests of the logic in `native/src/model`. GPUI's headless tests need crates that weren't available offline.
 - **Anitomy and matcher:** corpus test and match lab, with no new wrong-anime or unexpected matches.
 - **By hand:** each phase is tried on Windows and the Mac, from a list of what to try and what wasn't run.
+
+## Decisions to review
+
+Made without asking while phases 2 and 3 were built. Each one is cheap to change now.
+
+**App and data**
+- The crate folder is `native/`, the crate `tora-native` 0.4.0, the app "Tora Preview".
+- `--data` refuses the installed Tora's folder.
+- The import is only offered on the first run. It copies every account's list without its sign-in, drops the remote qBittorrent connection (it holds a password or key), and turns off player detection, torrent auto-download and starting with Windows.
+- After a crash the app restarts once and shows a panel; a second crash within 30 s doesn't restart it again.
+- View preferences of this computer are in `ui.json`, not in the engine's settings.
+- On the Mac closing the window keeps the app running. On Windows and Linux closing quits, until the tray exists (phase 4).
+- "Search the tracker" in the palette waits for the Search tab (phase 5), and the library's file table with manual linking for phase 6.
+
+**Look**
+- Dates are formatted by the app from the chosen region, with English month names, not by the system.
+- Dark text on the accent only for very light accents; hovering darkens the accent.
+- Picking a theme uses its own accent. When following the system, light has its own theme and accent, and picking a light theme sets that one.
+- Toasts are bottom right, with an Undo button for list edits. A lost connection is told as "AniList can't be reached".
+- Back / Forward are in the title bar.
+- The list's toolbar takes two lines when narrow, then shortens names and drops counts.
+- The poster size slider replaces the fixed column breakpoints; Compact gets more columns on wide windows.
+
+**List**
+- One click selects, a double-click opens. With several selected, a bar with "Actions" shows.
+- Searching covers every list and keeps the filters. Genres: an anime needs all of the picked ones; formats and airing states: any of them. Picking a smart list switches to All Anime.
+- Undo puts entries back exactly as they were, custom lists included (30 steps), and adds a correction to the history. Deleting still asks first.
+- The menu closes after +1 / −1.
+- A new custom list, a rename or a delete goes to AniList at once and can't be undone.
+
+**Details panel**
+- It doesn't dim or block the list, and saves by itself: there is no Save button. It docks only in windows of at least 1300 px.
+- A genre there shows every anime of that genre on your list. Related anime that aren't on it open the tracker's page, until the anime page exists (phase 4).
+
+**Palette, settings, shortcuts**
+- Palette actions are one list that can be filtered, not submenus. "score 8" and "episode 5" edit the picked anime.
+- Settings is a sheet with one search over every section.
+- A shortcut given to another action is taken from the one that had it, with a notice; Backspace clears one. The defaults are in `native/src/app/keymap.rs`.
+- The score format is shown, not changed: it belongs to the tracker account.
+
+**Library on the Mac and Linux** (`tora-core`, so the Tauri app has it too)
+- Names are compared in composed Unicode form on every system. `LIBRARY_MATCH_VERSION` wasn't raised, so names with split accents that are already indexed need a Rescan. The match lab gives the same result for every one of its 11,595 files before and after, and, with the snapshot's paths written the Mac way, the same as the last Windows report. (Run on a Mac with the Windows paths as they are, 11 files differ: `Path` doesn't split `G:\…` there.)
+- Dot-files and folders hidden in Finder are skipped.
+- A library folder that disappears is offline at once and keeps its files; so does an empty one under `/Volumes`, `/mnt` or `/media`, where a disk that isn't mounted leaves its folder behind.
+- A renamed folder is recognized by the files in it. Drives are the mounted disk, or "This Mac".
+- New dependencies: `notify`, `libc` (not on Windows), `icu_normalizer`; `jiff` in `native` for the calendar.
+
+## What to try
+
+On the Mac first, since it is the only system this has run on:
+
+1. Start it and import your list (copied; the real `Tora` folder is only read). Then sign in and sync.
+2. The list with your real covers and size: scrolling, the size slider, the three views, dragging table columns.
+3. Edits: +1, the menu, dragging onto the board, several at once, Undo (Cmd+Z), then check them on the tracker.
+4. The details panel: dates, notes, other names, folder, episodes of a long series, playing a file.
+5. Quick Jump (Cmd+S): "score 8" on a picked anime, a setting's name.
+6. Settings → Library: add a real folder, copy a video in, rename a folder, eject an external disk or a network share.
+7. Settings → Shortcuts: change one. Settings → Appearance: follow the system and switch macOS to light.
+
+Then on Windows: build both apps, do the same, and fill in the memory table.
+
+**Never tried, by anyone:** anything on Windows or Linux; real accounts, custom list changes and adding an anime (network); real network shares and ejected disks; the folder choosing dialogs; middle-click play; covers loading again after the connection was lost; screen readers.

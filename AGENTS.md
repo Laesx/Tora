@@ -49,6 +49,19 @@ cargo check --manifest-path src-tauri/Cargo.toml --workspace
 
 ```
 
+### Native App (`native/`, GPUI)
+```sh
+# Its own workspace, lockfile and Rust version (rust-toolchain.toml). Add --offline once the crates are downloaded
+cd native
+cargo test
+cargo build --release
+
+# A made-up list to run it on (never your own data folder); --library also writes tiny made-up video files,
+# --accounts adds two made-up accounts (run that one with the network blocked)
+cargo run --example fixture -- /tmp/tora-fixture 600 --library /tmp/tora-videos
+cargo run -- --data /tmp/tora-fixture
+```
+
 ### Match Lab (parser / matcher changes) & Anitomy Fork
 ```powershell
 # Snapshot the library database (read-only VACUUM INTO; the app's file is never written) into .match-lab\
@@ -293,7 +306,8 @@ Tora/
 │           ├── library/
 │           │   ├── mod.rs                    # Library module declaration
 │           │   ├── progress.rs               # Live scan progress: `ScanProgressHub` (in `Database`), `ScanJob` (steps, per-folder states, throttled counters)
-│           │   └── scanner.rs                # Fast filesystem scanner, Win32 IOCP directory watcher, batch episode matcher, folder links, one-time match repair
+│           │   ├── scanner.rs                # Fast filesystem scanner, Win32 IOCP directory watcher and the worker both watchers share, batch episode matcher, folder links, one-time match repair
+│           │   └── unix_monitor.rs           # The watcher on macOS and Linux (`notify`: FSEvents / inotify)
 │           ├── trackers/
 │           │   ├── mod.rs                    # `Tracker` + parts (`TrackerAuth`, `ListSync`, `Catalog`, `AccountExtras`), `TrackerDescriptor` (sign-in method, link templates, `TrackerFeature`s), `TrackerRegistry`, neutral data types
 │           │   ├── anilist.rs                # AniList GraphQL v2: profile, list fetch / save / delete, catalog, custom lists, activity
@@ -352,6 +366,17 @@ Tora/
 - **`AppCore::start(CoreConfig, Handle, EventSink)`** opens the database and starts every loop on the given tokio runtime. In the engine use `tokio::spawn` from async code and `AppCore`'s own handle elsewhere.
 - **`CoreEvent`** (`events.rs`) is the only way the engine tells an app something. The sink is called synchronously and in order, so an event sent before a command returns arrives before its result; it must not block. `name()` / `payload()` are the frontend's event names and JSON (`on_core_event` in `src-tauri/src/lib.rs` forwards them). `NowPlayingLabel` is for the tray only.
 
+### 1d. The Native App (`native/`)
+The app that replaces the Tauri one at parity, as "Tora Preview" with its own data folder until then. Plan, state and decisions: `docs/native-ui-roadmap.md`; GPUI findings and memory measurements: `native/NOTES.md`. New features go here, the Tauri app gets fixes only.
+- **Layers** (`native/src/`): `model/` is logic without GPUI, unit-tested (filters, sorts, fuzzy search, dates, navigation, undo…); `store/` holds shared state as entities, applies the engine's `CoreEvent`s (`store/events.rs`) and makes every edit; `ui/` is theme, motion, covers and shared pieces; `features/` has one folder per screen; `app/` is start, window, shell, sidebar, shortcuts, import, crash panel. `features/saga/` and `dev/tour.rs` are prototype code, not compiled until phase 4.
+- **Logic goes in `model/` with a test.** GPUI's headless tests aren't available (its `test-support` crates aren't in the lockfile), so what isn't there can only be checked by eye.
+- **Kit first**: use `gpui-component` before building a control. GPUI is pinned at `=0.3.0` and the kit at `=1.0.0`; read their pinned source, online docs are for other versions.
+- **A view calls `store::follow(&[Store::…], cx)` when it is made.** Regions are cached views (`app::shell::region`, always with a definite size): one is only drawn again when it is notified itself, so reading a store in `render` isn't enough.
+- **Database and network work never runs on the UI thread**: `store::run(cx, work, done)`. Edits show at once and go to the engine after.
+- GPUI traps: `.hover(..)` twice on one element panics; `.role(..)` needs `.id(..)` first; a store borrowed from `cx` must be cloned or dropped before `cx` is used mutably; a theme change needs `cx.refresh_windows()`; a window in the background draws at 30 fps.
+- List edits are undoable: go through `store/list.rs`, which keeps the entries as they were. Shortcuts are rows in `app/keymap.rs` (Settings and the shortcuts sheet list them from there); options are rows in `features/settings/` (its search and the palette find them there).
+- **Always run it with `--data <scratch folder>` from tools.** It refuses the installed Tora's folder.
+
 ### 2. Native C++ FFI (`anitomy` & `anisthesia`)
 - Do **not** rewrite Anitomy or Anisthesia in Rust. Both libraries are compiled directly from `crates/tora-core/vendor/anitomy` and `crates/tora-core/vendor/anisthesia` via `crates/tora-core/build.rs` and exposed through `crates/tora-core/cpp/tora_ffi.h` / `tora_ffi.cpp`.
 - `anitomy` requires `/std:c++latest` (C++23 `std::views::slide`, `std::ranges`), while `anisthesia` is compiled with `/std:c++20` and links against `oleacc.lib` and `uiautomationcore.lib`.
@@ -393,6 +418,8 @@ Rules that keep it that way:
 - **Check every parser / matcher change in the match lab before shipping** (`crates/tora-core/examples/match_lab`, commands above). `run` copies the current snapshot, runs `Database::rematch_from_index` on the copy (the one-time repair without the disk walk: deterministic for a snapshot and the code) and saves a report: each file's parse and result (AniList ID, episode, `match_kind`), the folder links, the list. The review page scores every report against `.match-lab/truth.json`, the user's checked answer per file (`anilist_id: null` = must stay unmatched; an ID with `episode: null` = an extra): **wrong anime** and **unexpected** (matched, should not be) are the costly verdicts, then missed, wrong episode, correct, unreviewed. Keep a change only if it adds no costly verdict. Reports store raw output, so a corrected truth rescores every report. `verdict()` exists in `main.rs` (CLI summary, Reports view counts) and `index.html` (Review view): keep them equal.
 
 ### 4. Zero-Polling Win32 IOCP Directory Monitoring & Incremental Scanning
+- **macOS and Linux** (`library/unix_monitor.rs`, `notify`): FSEvents and inotify say *where* something changed, not reliably *what*, so paths are passed on as `MonitorMsg::Touched` and `settle` compares what is on disk with the index. A folder that vanished and a new one that holds one of its indexed files are a rename (`custom_folder` follows). Offline folders, retries, network rescans and the worker that updates the database are the same as on Windows. An empty library folder under `/Volumes`, `/mnt` or `/media` keeps its files (`mount_root`: an unmounted disk leaves its folder behind). Dot-files and folders hidden in Finder are skipped.
+- **Names are compared in composed Unicode form** (`anitomy::compose`, NFC; `normalize_dir_key`): macOS and some shares hand out names with split accents.
 - **Native Win32 IOCP Monitor (`LibraryMonitorHandle`)**:
   - Monitors all enabled library folders via Win32 `ReadDirectoryChangesW` backed by an I/O Completion Port (`CreateIoCompletionPort`).
   - Worker thread blocks in the Windows kernel with **0.00% idle CPU** (`GetQueuedCompletionStatus`).

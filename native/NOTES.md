@@ -1,7 +1,12 @@
-# GPUI prototype: findings
+# GPUI: findings and measurements
 
-Three Tora screens (watchlist poster grid, read-only anime drawer, saga board) in GPUI, to judge it for a native
-front-end: Linux support, and less RAM than WebView2. Throwaway code, not a port. December 2026.
+What was learned from the prototype (three read-only screens, December 2026) that decided the native app, and how to
+measure its memory. The app itself is described in `AGENTS.md` (section 1d) and planned in
+`docs/native-ui-roadmap.md`.
+
+**The app has moved on from the prototype**: "prototype" below is that throwaway version, then in `native-gpui/`. Its
+saga and scripted tour (`src/features/saga/`, `src/dev/tour.rs`) are kept in the source but not compiled until phase 4,
+so `--tour`, `--open` and `--saga` don't exist for now.
 
 ## Decision: go (30 December 2026)
 
@@ -74,18 +79,17 @@ at 150% scaling, RTX 3080 Ti, 60 Hz screen. A frame lasts 16.7 ms at 60 Hz, 8.3 
 
 ### Memory
 
-To be filled in from the commands below (private working set, MB):
+**To be filled in on Windows** from the commands below (private working set, MB):
 
-| Point | Prototype | Tauri release build |
+| Point | Native app | Tauri release build |
 |---|---|---|
 | After start | | |
 | After scrolling the whole list | | |
 | After opening 5 anime | | |
 | 1 minute idle | | |
 
-**Not a like-for-like total.** The prototype reads the list and closes the database: no matcher index,
-library watcher, sync or player detection. Compare it mostly with Tauri's total minus its `core` row, then
-add `core` back to estimate a full native app. Video memory is not in these numbers (Task Manager, Details,
+Since phase 2 the native app runs the whole engine (matcher index, library watcher, sync), so the totals can be
+compared directly; only player detection is off in it. Video memory is not in these numbers (Task Manager, Details,
 "Dedicated GPU memory" shows it).
 
 On the made-up list the prototype sat at about 31 MB private working set, 83 MB working set and 152 MB
@@ -108,27 +112,27 @@ Run these in your own terminal (PowerShell 7), from this worktree's root. Agents
    py -I scripts/bench/bench-data.py
    ```
 
-2. Build and start the prototype:
+2. Build the native app and start it on its own copy (it writes to its data folder):
 
    ```powershell
-   cargo +1.100.1 build --release --manifest-path native-gpui/Cargo.toml
+   cargo +1.100.1 build --release --manifest-path native/Cargo.toml
    ```
 
    ```powershell
-   Start-Process native-gpui/target/release/tora-native-gpui.exe -ArgumentList '--data', "`"$env:APPDATA\ToraBenchPristine`""
+   Remove-Item -Recurse -Force "$env:APPDATA\ToraBenchNative" -ErrorAction Ignore; Copy-Item -Recurse "$env:APPDATA\ToraBenchPristine" "$env:APPDATA\ToraBenchNative"; Start-Process native/target/release/tora-native.exe -ArgumentList '--data', "`"$env:APPDATA\ToraBenchNative`""
    ```
 
 3. In the same terminal. It waits for Enter at each point: after start, after scrolling **All Anime** to the
    end, after opening and closing 5 anime, after 1 idle minute:
 
    ```powershell
-   'start','scrolled','5 anime','idle 1 min' | % { Read-Host "Press Enter at: $_"; ./scripts/mem-snapshot.ps1 -Name tora-native-gpui -Tag "gpui $_" -Csv native-gpui/mem.csv }
+   'start','scrolled','5 anime','idle 1 min' | % { Read-Host "Press Enter at: $_"; ./scripts/mem-snapshot.ps1 -Name tora-native -Tag "native $_" -Csv native/mem.csv }
    ```
 
-4. Close the prototype. Build Tora under the benchmark identifier, so it never opens the real library:
+4. Close it. Build Tora under the benchmark identifier, so it never opens the real library:
 
    ```powershell
-   pnpm tauri build --no-bundle --config native-gpui/bench.conf.json
+   pnpm tauri build --no-bundle --config native/bench.conf.json
    ```
 
 5. Reset the benchmark folders and start it. This deletes `%APPDATA%\ToraBench` and
@@ -142,10 +146,10 @@ Run these in your own terminal (PowerShell 7), from this worktree's root. Agents
 6. The same four points. Open the anime in the **drawer** (select a card, press Space), not the full page:
 
    ```powershell
-   'start','scrolled','5 anime','idle 1 min' | % { Read-Host "Press Enter at: $_"; ./scripts/mem-snapshot.ps1 -Tag "tauri $_" -Csv native-gpui/mem.csv }
+   'start','scrolled','5 anime','idle 1 min' | % { Read-Host "Press Enter at: $_"; ./scripts/mem-snapshot.ps1 -Tag "tauri $_" -Csv native/mem.csv }
    ```
 
-Use the same window size for both. `native-gpui/mem.csv` is gitignored.
+Use the same window size for both. `native/mem.csv` is gitignored.
 
 ## What was easy
 
@@ -217,10 +221,10 @@ Built and run on 30 December 2026: MacBook Pro, M1 Max, 32 GB, macOS 27.3.1, bui
 
 ```sh
 xcode-select --install        # Command Line Tools, if missing; full Xcode should not be needed
-cd native-gpui                # rust-toolchain.toml picks Rust 1.100.1, rustup downloads it
+cd native                     # rust-toolchain.toml picks Rust 1.100.1, rustup downloads it
 cargo build --release
 cargo run --release --example fixture -- /tmp/tora-fixture 600 --distinct   # a made-up list
-./target/release/tora-native-gpui --data /tmp/tora-fixture
+./target/release/tora-native --data /tmp/tora-fixture
 ```
 
 - **Data:** a made-up list as above, or a copy of a match lab snapshot (`.match-lab/snapshots/<name>.db`, not
@@ -228,7 +232,6 @@ cargo run --release --example fixture -- /tmp/tora-fixture 600 --distinct   # a 
   computers, never commit or share it.
 - **Filename parser:** builds and passes its corpus test here since 31 December 2026 (it was left out of the
   measurements below; the prototype never parses a filename).
-- **Shortcuts:** Cmd+Q quits, Cmd+G opens the made-up saga of 120 (F2 needs fn).
 - **To look at:** a trackpad sends exact scroll distances, so the grid follows it directly and only a mouse wheel
   glides; two fingers up / down on the saga board zoom, and pinching does nothing yet.
 - **Memory:** compare with Tauri on the Mac itself (it uses the system WebKit there, not WebView2). Tora's
@@ -342,13 +345,6 @@ included. How it works, from the code:
 
 ## Running it
 
-```powershell
-native-gpui/target/release/tora-native-gpui.exe --data "<folder with tora_library.db, or a snapshot .db>"
-```
-
-There is no default data path. Options are listed at the top of `src/main.rs` (`--tour`, `--open <n>`, `--saga <n>`,
-`TORA_FRAME_PROBE=1`, `TORA_COVER_CACHE=<n>`). `cargo run --example fixture -- <empty folder> 600` writes a
-made-up list.
-
-In the window: **Saga** in the drawer opens that anime's board (invented links when none are stored, and it
-says so), **F2** or **Ctrl+G** opens a made-up one of 120 anime, Esc closes. On the board: wheel zooms, drag pans.
+Without options it uses its own data folder ("Tora Preview") and offers to import the list of an installed Tora, which
+it only reads. Options are at the top of `src/main.rs` (`--data <folder>`, `TORA_FRAME_PROBE=1`, `TORA_LOG=<level>`).
+`cargo run --example fixture -- <new folder> 600` writes a made-up list.
