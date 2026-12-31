@@ -5,8 +5,8 @@ measure its memory. The app itself is described in `AGENTS.md` (section 1d) and 
 `docs/native-ui-roadmap.md`.
 
 **The app has moved on from the prototype**: "prototype" below is that throwaway version, then in `native-gpui/`. Its
-saga and scripted tour (`src/features/saga/`, `src/dev/tour.rs`) are kept in the source but not compiled until phase 4,
-so `--tour`, `--open` and `--saga` don't exist for now.
+scripted tour is gone, so `--tour`, `--open` and `--saga` don't exist any more; the frame probe (`src/dev/probe.rs`) is what
+measures frames now.
 
 ## Decision: go (30 December 2026)
 

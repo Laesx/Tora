@@ -1,8 +1,8 @@
 # Media detection on macOS and Linux
 
 What was found out on 24 December 2026, before any code. It is its own project, separate from the native UI port
-(`native-ui-roadmap.md`), which only adds the seam (`PlaybackSource`) and an experimental open-files source for
-macOS. "Tested" means tried on macOS 27.3 with IINA, VLC and QuickTime; everything about Linux is from reading.
+(`native-ui-roadmap.md`), which only added the seam (`PlaybackSource`, `detection/source.rs`) and an experimental
+open-files source for macOS (`detection/open_files.rs`, off by default in the preview: path only, no position or pause). "Tested" means tried on macOS 27.3 with IINA, VLC and QuickTime; everything about Linux is from reading.
 
 ## Sources
 
@@ -26,8 +26,8 @@ above don't give.
 
 ## Things that must be right around it
 
-- The poll can't run on a webview timer: macOS slows it when a fullscreen player covers the window. It moves into the
-  engine in phase 1 of the native UI roadmap.
+- The poll can't run on a webview timer: macOS slows it when a fullscreen player covers the window. It runs in the
+  engine since phase 1 of the native UI roadmap.
 - On Wayland no app can read another's window titles or which one is focused, so "count only while the player is in
   focus" can't work there.
 - Accented file names can arrive decomposed on macOS; paths are compared after normalizing.
