@@ -27,6 +27,8 @@ pub struct Style {
     pub titles: TitleLanguage,
     pub scores: ScoreFormat,
     pub dates: DateStyle,
+    /// Files on this computer are shown
+    pub library: bool,
     pub skip_op_ed: bool,
     pub now: i64,
 }
@@ -38,6 +40,7 @@ impl Style {
             titles: s.titles(),
             scores: s.score_format,
             dates: s.dates(),
+            library: crate::store::prefs(cx).library,
             skip_op_ed: s.settings.skip_op_ed,
             now: crate::model::dates::now_unix(),
         }
@@ -136,7 +139,7 @@ fn rewatch_label(a: &AnimeEntry) -> Option<String> {
 /// hairlines between them, as each rounds to pixels on its own.
 pub fn progress_bar(f: &Face, width: f32, height: f32, radius: f32) -> Stateful<Div> {
     let bar = EpisodeBar::new(f.a, f.style.now);
-    let tooltip: SharedString = bar_tooltip(f.a, f.style.now, &f.style.dates).into();
+    let tooltip: SharedString = bar_tooltip(f.a, f.style.now, &f.style.dates, f.style.library).into();
     let r = px(radius);
     let mut el = div()
         .id(("bar", f.a.id as u64))
@@ -153,7 +156,7 @@ pub fn progress_bar(f: &Face, width: f32, height: f32, radius: f32) -> Stateful<
     if watched > 0.5 {
         el = el.child(div().absolute().top_0().bottom_0().left_0().w(px(watched.max(radius * 2.))).rounded(r).bg(c(ACCENT)));
     }
-    for run in &bar.strip {
+    for run in bar.strip.iter().filter(|_| f.style.library) {
         let color = match run.kind {
             StripKind::Disk => c(STRIP),
             StripKind::Offline => ca(STRIP, 0.35),

@@ -58,14 +58,6 @@ impl Tab {
             Self::Stats => &["statistics", "activity", "backlog"],
         }
     }
-
-    /// The roadmap phase that brings it; `None` when it is here
-    pub fn arrives_in(self) -> Option<u8> {
-        match self {
-            Self::Torrents => Some(6),
-            _ => None,
-        }
-    }
 }
 
 /// A page over the tab, which stays as it is underneath.
@@ -95,6 +87,7 @@ pub struct Pages {
     /// The Schedule: weeks from this one
     pub week: i32,
     pub history: super::history::HistoryPage,
+    pub torrents: super::torrents::TorrentsPage,
 }
 
 /// What the user would call "the page": enough to bring it back.
@@ -121,6 +114,7 @@ impl Location {
             Tab::Search => a.search == b.search,
             Tab::Schedule => a.week == b.week,
             Tab::History => a.history == b.history,
+            Tab::Torrents => a.torrents == b.torrents,
             _ => true,
         };
         self.tab == other.tab && self.sheet == other.sheet && self.drawer == other.drawer && tab

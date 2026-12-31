@@ -13,6 +13,7 @@ pub mod playing;
 pub mod prefs;
 pub mod records;
 pub mod session;
+pub mod torrents;
 
 use std::future::Future;
 use std::sync::Arc;
@@ -32,6 +33,7 @@ use playing::Playing;
 use prefs::Prefs;
 use records::Records;
 use session::Session;
+use torrents::Torrents;
 
 pub struct Stores {
     pub core: Arc<AppCore>,
@@ -41,6 +43,7 @@ pub struct Stores {
     pub nav: Entity<Nav>,
     pub playing: Entity<Playing>,
     pub records: Entity<Records>,
+    pub torrents: Entity<Torrents>,
 }
 
 impl Global for Stores {}
@@ -73,6 +76,7 @@ pub fn init(core: Arc<AppCore>, events: UnboundedReceiver<CoreEvent>, cx: &mut A
         nav: cx.new(|_| Nav::default()),
         playing: cx.new(|_| Playing::default()),
         records: cx.new(|_| Records::default()),
+        torrents: cx.new(|_| Torrents::default()),
     };
     cx.set_global(stores);
     events::listen(events, cx);
@@ -130,6 +134,14 @@ pub fn records_entity(cx: &App) -> Entity<Records> {
     cx.global::<Stores>().records.clone()
 }
 
+pub fn torrents(cx: &App) -> &Torrents {
+    cx.global::<Stores>().torrents.read(cx)
+}
+
+pub fn torrents_entity(cx: &App) -> Entity<Torrents> {
+    cx.global::<Stores>().torrents.clone()
+}
+
 /// A store a view can follow.
 #[derive(Clone, Copy)]
 pub enum Store {
@@ -140,6 +152,7 @@ pub enum Store {
     Activity,
     Playing,
     Records,
+    Torrents,
 }
 
 /// Redraws the view when one of the stores changes. Reading a store while rendering is not enough: a
@@ -153,6 +166,7 @@ pub fn follow<V: 'static>(stores: &[Store], cx: &mut gpui::Context<V>) {
             Store::Prefs => cx.observe(&prefs_entity(cx), |_, _, cx| cx.notify()),
             Store::Activity => cx.observe(&activity_entity(cx), |_, _, cx| cx.notify()),
             Store::Playing => cx.observe(&playing_entity(cx), |_, _, cx| cx.notify()),
+            Store::Torrents => cx.observe(&torrents_entity(cx), |_, _, cx| cx.notify()),
             Store::Records => cx.observe(&records_entity(cx), |_, _, cx| cx.notify()),
         }
         .detach();

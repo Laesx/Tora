@@ -206,6 +206,18 @@ fn subject(ids: &[i64], cx: &App) -> String {
 // ---------------------------------------------------------------------------------------------------
 // Loading and the engine's changes
 
+/// With the library turned off no anime has files, so nothing about them shows anywhere.
+fn known_files(mut entries: Vec<AnimeEntry>, cx: &App) -> Vec<AnimeEntry> {
+    if !super::prefs(cx).library {
+        for a in &mut entries {
+            a.available_episodes.clear();
+            a.offline_episodes.clear();
+            a.local_episode_count = 0;
+        }
+    }
+    entries
+}
+
 pub fn load(cx: &mut App) {
     run(
         cx,
@@ -213,7 +225,9 @@ pub fn load(cx: &mut App) {
             core.blocking(|db| Ok((db.list_anime_entries()?, db.get_custom_lists()?, db.release_preferences()?))).await
         },
         |loaded, cx| match loaded {
-            Ok((entries, lists, pins)) => update(cx, |l, cx| {
+            Ok((entries, lists, pins)) => {
+                let entries = known_files(entries, cx);
+                update(cx, |l, cx| {
                 // Unsaved steps stay on top of what was stored
                 let waiting: Vec<AnimeEntry> =
                     l.steps.keys().filter_map(|id| l.get(*id).cloned()).collect();
@@ -230,7 +244,8 @@ pub fn load(cx: &mut App) {
                 l.set_lists(lists);
                 l.loaded = true;
                 l.refresh(cx);
-            }),
+                })
+            }
             Err(e) => toast(cx, Tone::Error, format!("The list could not be loaded: {e}")),
         },
     );
@@ -240,6 +255,7 @@ pub fn apply(changed: Vec<AnimeEntry>, removed: &[i64], cx: &mut App) {
     if changed.is_empty() && removed.is_empty() {
         return;
     }
+    let changed = known_files(changed, cx);
     update(cx, |l, cx| {
         l.put(changed);
         if !removed.is_empty() {

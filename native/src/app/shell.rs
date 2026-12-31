@@ -17,6 +17,7 @@ use super::keymap::{self, *};
 use super::sidebar::{self, Sidebar};
 use crate::features::anime_menu;
 use crate::features::history::HistoryTab;
+use crate::features::torrents::Torrents;
 use crate::features::schedule::Schedule;
 use crate::features::stats::Stats;
 use crate::features::search::Search;
@@ -38,7 +39,7 @@ use crate::store::{self, actions, list, prefs, session, Store};
 use crate::ui::covers::CoverCache;
 use crate::ui::popup::{self, PopupHost};
 use crate::ui::theme::*;
-use crate::ui::widgets::{empty, heading, icon, keys};
+use crate::ui::widgets::{heading, icon, keys};
 
 /// A modifier held alone this long shows its shortcuts
 const HINT_AFTER: Duration = Duration::from_millis(400);
@@ -55,6 +56,7 @@ pub struct Shell {
     search: Entity<Search>,
     schedule: Entity<Schedule>,
     history: Entity<HistoryTab>,
+    torrents: Entity<Torrents>,
     stats: Entity<Stats>,
     sheet: Entity<SheetHost>,
     drawer: Entity<Drawer>,
@@ -135,6 +137,7 @@ impl Shell {
             search: cx.new(|cx| Search::new(window, cx)),
             schedule: cx.new(Schedule::new),
             history: cx.new(|cx| HistoryTab::new(window, cx)),
+            torrents: cx.new(|cx| Torrents::new(window, cx)),
             stats: cx.new(Stats::new),
             sheet: cx.new(|cx| SheetHost::new(window, cx)),
             drawer: cx.new(|cx| Drawer::new(window, cx)),
@@ -233,36 +236,27 @@ impl Shell {
             Tab::Search => return self.search.clone().cached(whole).into_any_element(),
             Tab::Schedule => return self.schedule.clone().cached(whole).into_any_element(),
             Tab::History => return self.history.clone().cached(whole).into_any_element(),
+            Tab::Torrents => return self.torrents.clone().cached(whole).into_any_element(),
             Tab::Stats => return self.stats.clone().cached(whole).into_any_element(),
             _ => {}
         }
-        match tab.arrives_in() {
-            Some(phase) => empty(
-                "hammer",
-                format!("{} is on its way", tab.label()),
-                format!("It arrives in phase {phase} of the native interface. Until then it is in the Tora you know."),
-            )
-            .into_any_element(),
-            None => {
-                let mut bar = region(None);
-                bar.size.width = Some(relative(1.).into());
-                bar.size.height = Some(px(toolbar::height(page_width(window, cx))).into());
-                bar.flex_grow = Some(0.);
-                bar.flex_shrink = Some(0.);
-                bar.flex_basis = None;
-                let mut rest = region(None);
-                rest.size.width = Some(relative(1.).into());
-                rest.min_size.height = Some(px(0.).into());
-                rest.size.height = Some(px(0.).into());
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .child(self.toolbar.clone().cached(bar))
-                    .child(self.list.clone().cached(rest))
-                    .into_any_element()
-            }
-        }
+        let mut bar = region(None);
+        bar.size.width = Some(relative(1.).into());
+        bar.size.height = Some(px(toolbar::height(page_width(window, cx))).into());
+        bar.flex_grow = Some(0.);
+        bar.flex_shrink = Some(0.);
+        bar.flex_basis = None;
+        let mut rest = region(None);
+        rest.size.width = Some(relative(1.).into());
+        rest.min_size.height = Some(px(0.).into());
+        rest.size.height = Some(px(0.).into());
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.toolbar.clone().cached(bar))
+            .child(self.list.clone().cached(rest))
+            .into_any_element()
     }
 
     /// The anime the shortcuts act on: the one whose page is open, the selection, else the one in the details.
@@ -356,6 +350,7 @@ impl Shell {
                 Tab::Seasons => self.seasons.update(cx, |p, cx| p.back(window, cx)),
                 Tab::Search => self.search.update(cx, |p, cx| p.back(cx)),
                 Tab::History => self.history.update(cx, |p, cx| p.back(window, cx)),
+                Tab::Torrents => self.torrents.update(cx, |p, cx| p.back(window, cx)),
                 _ => false,
             };
             self.focus_page(window, cx);
@@ -380,6 +375,7 @@ impl Shell {
                 Tab::Search => self.search.focus_handle(cx),
                 Tab::Schedule => self.schedule.focus_handle(cx),
                 Tab::History => self.history.focus_handle(cx),
+                Tab::Torrents => self.torrents.focus_handle(cx),
                 Tab::Stats => self.stats.focus_handle(cx),
                 _ => self.focus.clone(),
             },
@@ -395,6 +391,7 @@ impl Shell {
             Tab::Seasons if here => self.seasons.update(cx, |p, cx| p.focus_text(window, cx)),
             Tab::Search if here => self.search.update(cx, |p, cx| p.focus_text(window, cx)),
             Tab::History if here => self.history.update(cx, |p, cx| p.focus_text(window, cx)),
+            Tab::Torrents if here => self.torrents.update(cx, |p, cx| p.focus_text(window, cx)),
             _ => {
                 nav::open_tab(Tab::Watchlist, cx);
                 self.toolbar.update(cx, |bar, cx| bar.focus_search(window, cx));
@@ -415,6 +412,7 @@ impl Shell {
             Tab::Seasons => return self.seasons.update(cx, |p, cx| p.enter(window, cx)),
             Tab::Search => return self.search.update(cx, |p, cx| p.enter(window, cx)),
             Tab::History => return window.focus(&self.history.focus_handle(cx), cx),
+            Tab::Torrents => return window.focus(&self.torrents.focus_handle(cx), cx),
             _ => {}
         }
         self.list.update(cx, |list, cx| {
@@ -443,7 +441,11 @@ impl Shell {
             })
             .on_action(|_: &GoBack, _, cx| nav::go(Direction::Back, cx))
             .on_action(|_: &GoForward, _, cx| nav::go(Direction::Forward, cx))
-            .on_action(|_: &Rescan, _, cx| session::rescan(cx))
+            .on_action(|_: &Rescan, _, cx| {
+                if store::prefs(cx).library {
+                    session::rescan(cx)
+                }
+            })
             .on_action(|_: &SyncNow, _, cx| session::sync_now(cx))
             .on_action(|_: &ToggleFullscreen, window, _| window.toggle_fullscreen())
             .on_action(|_: &ShowShortcuts, window, cx| show_shortcuts(window, cx))

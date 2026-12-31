@@ -158,9 +158,13 @@ impl EpisodeBar {
 }
 
 /// The bar's tooltip, one line per fact.
-pub fn bar_tooltip(a: &AnimeEntry, now: i64, dates: &DateStyle) -> String {
+/// `files`: also which episodes are on disk.
+pub fn bar_tooltip(a: &AnimeEntry, now: i64, dates: &DateStyle, files: bool) -> String {
     let progress = a.user_progress;
-    let Availability { on_disk, missing, .. } = availability(a, now);
+    let Availability { on_disk, mut missing, .. } = availability(a, now);
+    if !files {
+        missing.clear();
+    }
     let of = match (total(a), estimated_total(a, now)) {
         (Some(n), _) => n.to_string(),
         (None, Some(n)) => format!("~{n} (estimated total)"),
@@ -269,11 +273,11 @@ mod tests {
     #[test]
     fn the_tooltip_says_what_can_be_watched() {
         let a = airing(Some(12), Some(8), 3, &[4, 5, 7]);
-        let text = bar_tooltip(&a, 0, &DateStyle::default());
+        let text = bar_tooltip(&a, 0, &DateStyle::default(), true);
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines[..3], ["Watched 3 / 12", "Ready to watch: Ep 4–5", "Missing: Ep 6"]);
         assert!(lines[3].starts_with("Ep 8 airs ") && lines[3].ends_with("(in 16m)"), "{}", lines[3]);
         let done = airing(Some(12), Some(6), 3, &[4, 5]);
-        assert!(bar_tooltip(&done, 0, &DateStyle::default()).contains("All aired episodes are on disk"));
+        assert!(bar_tooltip(&done, 0, &DateStyle::default(), true).contains("All aired episodes are on disk"));
     }
 }

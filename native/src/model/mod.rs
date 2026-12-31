@@ -8,6 +8,7 @@ pub mod dates;
 pub mod details;
 pub mod edits;
 pub mod episodes;
+pub mod files;
 pub mod filters;
 pub mod format;
 pub mod fuzzy;
@@ -25,6 +26,7 @@ pub mod sort;
 pub mod stats;
 pub mod status;
 pub mod titles;
+pub mod torrents;
 pub mod undo;
 pub mod watchlist;
 

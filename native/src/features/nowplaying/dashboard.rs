@@ -124,12 +124,10 @@ impl Dashboard {
             .gap(px(GAP))
             .child(tile("film", s.map_or_else(dash, |s| s.episodes_last_week.to_string()), "Episodes in 7 days", change))
             .child(tile("clock", s.map_or_else(dash, |s| minutes(s.minutes_last_week as u64)), "Watched in 7 days", None))
-            .child(tile(
-                "hard-drive",
-                t.on_disk.to_string(),
-                "Unwatched on disk",
-                (t.anime_on_disk > 0).then(|| format!("of {} anime", t.anime_on_disk)),
-            ))
+            .children(prefs(cx).library.then(|| {
+                let of = (t.anime_on_disk > 0).then(|| format!("of {} anime", t.anime_on_disk));
+                tile("hard-drive", t.on_disk.to_string(), "Unwatched on disk", of)
+            }))
             .child(tile("tv", t.watching.to_string(), "Watching", (t.airing > 0).then(|| format!("{} airing", t.airing))))
     }
 
@@ -137,11 +135,14 @@ impl Dashboard {
         let id = a.id;
         let next = a.user_progress + 1;
         let away = next_offline(a);
+        let library = style.library;
         let more = unwatched_on_disk(a, a.user_progress).saturating_sub(1);
         let hint = if away {
             format!("Episode {next} is in a library folder that can't be read right now")
-        } else {
+        } else if style.library {
             format!("Play episode {next}")
+        } else {
+            format!("Episode {next} is out")
         };
         let progress = format!("{}/{}", a.user_progress, a.episodes.map_or("?".into(), |n| n.to_string()));
         let more = if more > 0 { format!("{progress} · {more} more on disk") } else { progress };
@@ -168,7 +169,7 @@ impl Dashboard {
             .tooltip(tip(hint))
             .on_click(move |event, _, cx| {
                 // As everywhere: with Cmd / Ctrl it opens instead
-                if event.modifiers().secondary(cx) { nav::open_anime(id, false, cx) } else { actions::play_episode(id, next, cx) }
+                if !library || event.modifiers().secondary(cx) { nav::open_anime(id, false, cx) } else { actions::play_episode(id, next, cx) }
             })
             .child(
                 thumb(a, 47., 66.)
@@ -202,7 +203,7 @@ impl Dashboard {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if away { c(TEXT_MUTED) } else { c(EMERALD_400) })
                             .when(away, |el| el.child(icon("cloud-off").size(px(12.))))
-                            .child(if away { format!("Episode {next} is offline") } else { format!("Episode {next} is ready") }),
+                            .child(if away { format!("Episode {next} is offline") } else if !library { format!("Episode {next} is out") } else { format!("Episode {next} is ready") }),
                     )
                     .child(div().text_size(px(11.)).text_color(c(TEXT_MUTED)).truncate().child(more))
                     .children(left.map(|t| div().text_size(px(11.)).text_color(c(TEXT_SECONDARY)).truncate().child(t))),
@@ -241,12 +242,13 @@ impl Dashboard {
     fn continue_section(&self, width: f32, style: &Style, cx: &mut Context<Self>) -> Div {
         let filter = Self::list_filter(cx);
         let l = list(cx);
-        let found = continue_watching(l.all(), |a| filter.as_ref().is_none_or(|name| l.membership(a.id).lists.contains(name)));
+        let found = continue_watching(l.all(), style.library, style.now, |a| filter.as_ref().is_none_or(|name| l.membership(a.id).lists.contains(name)));
         let count = found.len();
         let columns = ((width - 32. + 10.) / 270.).floor().clamp(1., 6.) as usize;
         let shown = if self.show_all { count } else { count.min(columns * ROWS) };
         let cards: Vec<_> = found.into_iter().take(shown).map(|a| Self::next_card(a, style, cx)).collect();
         let nothing = match &filter {
+            _ if !style.library => "You have seen everything that is out.".into(),
             Some(name) => format!("No unwatched episodes on disk in “{name}”."),
             None => "No unwatched episodes on disk.".into(),
         };

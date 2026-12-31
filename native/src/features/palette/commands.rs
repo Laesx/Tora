@@ -114,11 +114,11 @@ pub fn all(cx: &App) -> Vec<Command> {
         let go = Command::new("forward", "arrow-right", "Go Forward", |_, cx| nav::go(Direction::Forward, cx));
         all.push(go.words(&["next", "history"]).hint(key("forward")));
     }
-    all.push(
+    let rescan =
         Command::new("rescan", "hard-drive", "Rescan Library Folders", |_, cx| session::rescan(cx))
             .words(&["scan", "refresh", "files", "disk"])
-            .hint(key("rescan")),
-    );
+            .hint(key("rescan"));
+    all.extend(Some(rescan).filter(|_| store::prefs(cx).library));
     if s.signed_in() {
         all.push(
             Command::new("sync", "refresh-cw", format!("Sync from {}", s.tracker_name()), |_, cx| session::sync_now(cx))
@@ -264,7 +264,10 @@ pub fn for_anime(id: i64, cx: &App) -> Vec<Command> {
         let go = act(status_icon(status), &label, Box::new(move |_, cx| list::set_status(vec![id], status.id(), cx)));
         all.push(go.color(status_color(status.id())));
     }
-    if a.local_episode_count > 0 || a.custom_folder.is_some() {
+    if store::prefs(cx).torrents {
+        all.push(act("download", "Search Torrents", Box::new(move |_, cx| nav::search_torrents(id, cx))).color(c(SKY_400)));
+    }
+    if actions::has_folder(a, cx) {
         all.push(act("folder-open", actions::OPEN_FOLDER, Box::new(move |_, cx| actions::open_folder(id, cx))).color(c(AMBER_400)));
     }
     let page = format!("Open on {}", session(cx).tracker_name());

@@ -232,6 +232,7 @@ impl AnimePage {
                     div().flex().flex_col().gap(px(14.)).child(state).children(lists).into_any_element()
                 })
             }
+            Section::Episodes if !store::prefs(cx).library => return None,
             Section::Episodes => {
                 let across = per_row(width, 42., 5.).clamp(6, 24) as u16;
                 self.panels.update(cx, |p, cx| p.episodes(a, across, false, cx)).into_any_element()

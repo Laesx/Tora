@@ -10,6 +10,8 @@ pub(super) struct Field {
     pub input: Entity<InputState>,
     /// What is saved
     saved: String,
+    /// Never shown again: the field empties once it is saved
+    secret: bool,
     _typed: Subscription,
 }
 
@@ -38,19 +40,38 @@ impl Settings {
             return field.input.clone();
         }
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).default_value(value.clone()));
-        let _typed = cx.subscribe(&input, move |this, input, event, cx| {
+        let _typed = cx.subscribe_in(&input, window, move |this, input, event, window, cx| {
             if !matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 return;
             }
             let text = input.read(cx).value().trim().to_string();
             let Some(field) = this.fields.get_mut(key) else { return };
+            if field.secret {
+                if !text.is_empty() {
+                    input.update(cx, |i, cx| i.set_value("", window, cx));
+                    save(text, cx);
+                }
+                return;
+            }
             if field.saved != text {
                 field.saved = text.clone();
                 save(text, cx);
             }
         });
-        self.fields.insert(key, Field { input: input.clone(), saved: value, _typed });
+        self.fields.insert(key, Field { input: input.clone(), saved: value, secret: false, _typed });
         input
+    }
+
+    /// A text that is never shown again: the field is empty once it is saved. `masked` as a password.
+    pub(super) fn secret(&mut self, text: Text, masked: bool, window: &mut Window, cx: &mut Context<Self>) -> Input {
+        let (key, label, new) = (text.key, text.label, !self.fields.contains_key(text.key));
+        let input = self.input(Text { value: String::new(), ..text }, window, cx);
+        if let Some(field) = self.fields.get_mut(key).filter(|_| new) {
+            field.secret = true;
+            let input = input.clone();
+            cx.defer_in(window, move |_, window, cx| input.update(cx, |i, cx| i.set_masked(masked, window, cx)));
+        }
+        Input::new(&input).small().when(masked, |el| el.mask_toggle()).aria_label(label)
     }
 
     pub(super) fn text(&mut self, text: Text, window: &mut Window, cx: &mut Context<Self>) -> Input {

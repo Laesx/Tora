@@ -1,11 +1,15 @@
 //! Settings: a sheet over the window with its sections, and one search over all of them.
 
+mod about;
 mod appearance;
+mod diagnostics;
 mod fields;
+mod files;
 mod library;
 mod playback;
 mod shortcuts;
 mod system;
+mod torrents;
 mod tracker;
 
 use std::collections::HashMap;
@@ -38,13 +42,25 @@ pub enum Section {
     Tracker,
     Library,
     Playback,
+    Torrents,
     System,
     Shortcuts,
+    Diagnostics,
+    About,
 }
 
 impl Section {
-    pub const ALL: [Self; 6] =
-        [Self::Appearance, Self::Tracker, Self::Library, Self::Playback, Self::System, Self::Shortcuts];
+    pub const ALL: [Self; 9] = [
+        Self::Appearance,
+        Self::Tracker,
+        Self::Library,
+        Self::Playback,
+        Self::Torrents,
+        Self::System,
+        Self::Shortcuts,
+        Self::Diagnostics,
+        Self::About,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -52,8 +68,11 @@ impl Section {
             Self::Tracker => "Tracker",
             Self::Library => "Library",
             Self::Playback => "Playback",
+            Self::Torrents => "Torrents",
             Self::System => "System",
             Self::Shortcuts => "Shortcuts",
+            Self::Diagnostics => "Diagnostics",
+            Self::About => "About",
         }
     }
 
@@ -63,8 +82,11 @@ impl Section {
             Self::Tracker => "user",
             Self::Library => "hard-drive",
             Self::Playback => "circle-play",
+            Self::Torrents => "download",
             Self::System => "monitor",
             Self::Shortcuts => "keyboard",
+            Self::Diagnostics => "flask-conical",
+            Self::About => "info",
         }
     }
 }
@@ -97,6 +119,8 @@ pub const OPTIONS: &[Opt] = &[
     opt(Section::Tracker, "Imported history", &["activity", "import", "anilist", "episodes"]),
     opt(Section::Tracker, "Keep it updated", &["history", "activity", "import"]),
     opt(Section::Tracker, "What each tracker supports", &["features", "anilist", "myanimelist"]),
+    opt(Section::Library, "Anime on this computer", &["library", "turn off", "hide", "files"]),
+    opt(Section::Library, "Files", &["episodes", "unmatched", "link", "match", "table"]),
     opt(Section::Library, "Folders", &["library", "files", "episodes", "add", "remove", "drive", "offline"]),
     opt(Section::Library, "Scan network folders", &["nas", "share", "rclone", "interval", "mount"]),
     opt(Section::Library, "Rescan", &["scan", "refresh", "files"]),
@@ -113,11 +137,31 @@ pub const OPTIONS: &[Opt] = &[
     opt(Section::Playback, "Show it on Discord", &["rich presence", "status"]),
     opt(Section::Playback, "Open episodes with", &["player", "mpv", "vlc", "app", "path"]),
     opt(Section::Playback, "Tell me when the next episode is on disk", &["notification", "ready", "new episode"]),
+    opt(Section::Torrents, "Torrents", &["turn off", "hide", "tab"]),
+    opt(Section::Torrents, "Send torrents to", &["qbittorrent", "remote", "server", "seedbox", "web ui", "app"]),
+    opt(Section::Torrents, "Torrent app", &["qbittorrent", "utorrent", "deluge", "transmission", "client"]),
+    opt(Section::Torrents, "Address", &["qbittorrent", "web ui", "url", "server", "qui"]),
+    opt(Section::Torrents, "Sign in with", &["qbittorrent", "password", "api key", "username"]),
+    opt(Section::Torrents, "Connection", &["qbittorrent", "test"]),
+    opt(Section::Torrents, "Category", &["qbittorrent", "label"]),
+    opt(Section::Torrents, "Download folder", &["save", "path", "directory"]),
+    opt(Section::Torrents, "A folder for each anime", &["subfolder", "path", "directory"]),
+    opt(Section::Torrents, "The same folders on the server", &["path", "mapping", "qbittorrent", "remote"]),
+    opt(Section::Torrents, "Refresh the feeds", &["rss", "interval", "automatic"]),
+    opt(Section::Torrents, "Download new episodes by themselves", &["automatic", "auto", "rss"]),
     opt(Section::System, if cfg!(target_os = "macos") { "Menu bar icon" } else { "Tray icon" }, &["tray", "menu bar", "background"]),
     opt(Section::System, "Close to the tray", &["hide", "background", "close button"]),
     opt(Section::System, "Minimize to the tray", &["hide", "background"]),
     opt(Section::System, "Start with the computer", &["autostart", "login", "boot", "startup", "windows"]),
     opt(Section::System, "Start without a window", &["hidden", "tray", "startup", "login"]),
+    opt(Section::Diagnostics, "Try a file name", &["parser", "anitomy", "episode", "match", "test"]),
+    opt(Section::Diagnostics, "Log", &["bug", "report", "errors", "file"]),
+    opt(Section::Diagnostics, "Memory", &["ram", "usage", "performance"]),
+    opt(Section::About, "Version", &["update", "github", "release"]),
+    opt(Section::About, "Your data", &["folder", "database", "location"]),
+    opt(Section::About, "Season rules", &["anime relations", "episodes", "update"]),
+    opt(Section::About, "Look for new rules at startup", &["anime relations", "update", "check"]),
+    opt(Section::About, "Backups of the settings", &["restore", "snapshot"]),
 ];
 
 /// One option: its name and hint on the left, its control on the right, or below when it is `wide`.
@@ -169,6 +213,10 @@ pub struct Settings {
     recording: Option<shortcuts::Recording>,
     /// A shortcut that just lost its keys to another one
     notice: Option<SharedString>,
+    /// The table of files, once it was asked for
+    files: Option<Entity<files::Files>>,
+    parser: Entity<diagnostics::Parser>,
+    facts: about::Facts,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -205,7 +253,7 @@ fn button(id: impl Into<gpui::ElementId>, name: &'static str, label: impl Into<S
 
 impl Settings {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        store::follow(&[Store::Session, Store::Prefs, Store::Activity, Store::Records], cx);
+        store::follow(&[Store::Session, Store::Prefs, Store::Activity, Store::Records, Store::Torrents], cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
         let accent = cx.new(|cx| ColorPickerState::new(window, cx));
         let subscriptions = vec![
@@ -234,6 +282,9 @@ impl Settings {
             fields: HashMap::new(),
             recording: None,
             notice: None,
+            files: None,
+            parser: cx.new(|cx| diagnostics::Parser::new(window, cx)),
+            facts: about::Facts::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -260,6 +311,8 @@ impl Settings {
             window.focus(&self.focus, cx);
             session::reload_accounts(cx);
             session::reload_folders(cx);
+            crate::store::torrents::load_client(cx);
+            self.refresh_facts(cx);
         } else {
             let ours = self.focus.contains_focused(window, cx) || window.focused(cx).is_none();
             if let Some(before) = self.before.take().filter(|_| ours) {
@@ -287,10 +340,13 @@ impl Settings {
         match section {
             Section::Appearance => self.appearance(window, cx),
             Section::Tracker => self.tracker(cx),
-            Section::Library => self.library(cx),
+            Section::Library => self.library(window, cx),
             Section::Playback => self.playback(window, cx),
+            Section::Torrents => self.torrents(window, cx),
             Section::System => self.system(cx),
             Section::Shortcuts => self.shortcuts(cx),
+            Section::Diagnostics => self.diagnostics(window, cx),
+            Section::About => self.about(cx),
         }
     }
 

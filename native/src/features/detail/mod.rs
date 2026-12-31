@@ -345,7 +345,7 @@ impl Render for Drawer {
             let parts = [
                 Some(p.state(&a, false, window, cx)),
                 p.custom_lists(&a, cx),
-                Some(p.episodes(&a, 10, true, cx)),
+                store::prefs(cx).library.then(|| p.episodes(&a, 10, true, cx)),
                 p.relations(cx),
                 Some(p.synopsis(&a, cx)),
                 Some(p.more(&a, true, cx)),

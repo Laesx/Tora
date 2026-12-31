@@ -8,7 +8,7 @@ use tora_core::library::progress::{ScanProgress, ScanResult};
 use tora_core::sync::SyncSummary;
 
 use super::activity::{self, End};
-use super::{list, nav, playing, records, session, toast, Tone};
+use super::{list, nav, playing, records, session, toast, torrents, Tone};
 use crate::model::dates::now_unix;
 use crate::model::format::{duration_ms, unreachable};
 use crate::model::scores::ScoreFormat;
@@ -101,8 +101,8 @@ fn handle(event: CoreEvent, cx: &mut App) {
         CoreEvent::HistoryProgress(status) => records::progress(status, cx),
         CoreEvent::HistoryUpdated { .. } => records::load(cx),
         CoreEvent::NowPlayingLabel(label) => playing::set_label(label, cx),
-        // Their screens come in later phases (docs/native-ui-roadmap.md)
-        CoreEvent::TorrentFeedsRefreshed { .. } | CoreEvent::TorrentsAutoDownloaded(_) => {}
+        CoreEvent::TorrentFeedsRefreshed { .. } => torrents::refreshed(cx),
+        CoreEvent::TorrentsAutoDownloaded(result) => torrents::auto_downloaded(result, cx),
     }
 }
 
@@ -119,6 +119,9 @@ pub fn scan_changes(result: &ScanResult, progress: &ScanProgress) -> Vec<String>
 
 fn scan(progress: ScanProgress, cx: &mut App) {
     let ended = progress.result.clone().map(|result| (result, progress.clone()));
+    if !super::prefs(cx).library {
+        return;
+    }
     let end = activity::scan_progress(progress, cx);
     let (Some((result, progress)), Some(end)) = (ended, end) else { return };
     session::reload_folders(cx);

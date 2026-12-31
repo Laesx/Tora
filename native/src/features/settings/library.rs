@@ -2,14 +2,15 @@
 
 use std::collections::BTreeMap;
 
-use gpui::{div, prelude::*, px, App, Context, Div, ExternalPaths, FontWeight, SharedString};
+use gpui::{div, prelude::*, px, App, Context, Div, ExternalPaths, FontWeight, SharedString, Window};
 use gpui_component::tooltip::Tooltip;
 use tora_core::db::LibraryFolder;
 
+use super::files::Files;
 use super::{button, Group, Row, Settings};
 use crate::model::dates::now_unix;
 use crate::model::format::{bytes, plural, relative};
-use crate::store::{self, session, Tone};
+use crate::store::{self, prefs, session, Tone};
 use crate::ui::dialogs::ask;
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, segmented};
@@ -117,7 +118,26 @@ fn folder_row(f: &LibraryFolder, since: Option<i64>, cx: &App) -> Div {
 }
 
 impl Settings {
-    pub(super) fn library(&mut self, cx: &mut Context<Self>) -> Vec<Group> {
+    pub(super) fn library(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
+        let on = store::prefs(cx).library;
+        let used = Group {
+            title: "Files",
+            rows: vec![Row::new(
+                "Anime on this computer",
+                "Off, Tora is only a list: nothing about files, folders or playing them is shown.",
+                super::switch("library-on", "Anime on this computer", on, |on, cx| {
+                    prefs::edit(cx, |p| {
+                        p.library = on;
+                        p.columns.set_shown(crate::model::columns::Column::Ready, on);
+                    });
+                    store::list::load(cx);
+                }),
+            )],
+        };
+        if !on {
+            return vec![used];
+        }
+        let files = self.files.get_or_insert_with(|| cx.new(|cx| Files::new(window, cx))).clone();
         let s = store::session(cx);
         let mut drives: BTreeMap<&str, Vec<&LibraryFolder>> = BTreeMap::new();
         for f in &s.folders {
@@ -177,11 +197,13 @@ impl Settings {
         let every: [(u32, SharedString); 5] =
             [(0, "Never".into()), (10, "10 min".into()), (30, "30 min".into()), (60, "1 hour".into()), (180, "3 hours".into())];
         vec![
+            used,
             Group {
                 title: "Library",
                 rows: vec![
                     Row::wide("Folders", "New, renamed and deleted files show up by themselves.", folders),
                     Row::new("Rescan", "Reads every folder again and matches every file again.", rescan),
+                    Row::wide("Files", "Say which anime a file is when Tora doesn't know, or got it wrong.", files),
                 ],
             },
             Group {

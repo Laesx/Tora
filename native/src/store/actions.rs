@@ -1,9 +1,9 @@
 //! What can be done with an anime outside the list itself: play, open its folder or page, copy.
 
 use gpui::{App, ClipboardItem};
-use tora_core::db::LocalEpisodeFile;
+use tora_core::db::{AnimeEntry, LocalEpisodeFile};
 
-use super::{list, run, session, toast, Tone};
+use super::{list, prefs, run, session, toast, Tone};
 use crate::model::releases::pick_file;
 
 /// "Show in Finder" on the Mac, "Open Folder" elsewhere.
@@ -13,8 +13,17 @@ pub fn title(id: i64, cx: &App) -> String {
     list(cx).known(id).map(|a| session(cx).titles().title(a).to_string()).unwrap_or_default()
 }
 
+/// It has a folder or files on this computer, and the library is in use.
+pub fn has_folder(a: &AnimeEntry, cx: &App) -> bool {
+    prefs(cx).library && (a.local_episode_count > 0 || a.custom_folder.is_some())
+}
+
 /// The files of an anime, read again each time: they can change at any moment.
 pub fn files(id: i64, cx: &mut App, done: impl FnOnce(Vec<LocalEpisodeFile>, &mut App) + 'static) {
+    if !prefs(cx).library {
+        // Later, as with files: who asks is often in the middle of an update
+        return cx.defer(move |cx| done(Vec::new(), cx));
+    }
     run(
         cx,
         move |core| async move { core.blocking(move |db| db.list_local_episodes(Some(id))).await },
@@ -33,6 +42,9 @@ pub fn play_file(path: String, what: String, cx: &mut App) {
 }
 
 pub fn play_episode(id: i64, episode: u32, cx: &mut App) {
+    if !prefs(cx).library {
+        return toast(cx, Tone::Info, "Anime on this computer is turned off in the settings");
+    }
     let l = list(cx);
     let Some(a) = l.get(id) else { return };
     let (total, pinned) = (a.episodes, l.pins.get(&id).cloned());

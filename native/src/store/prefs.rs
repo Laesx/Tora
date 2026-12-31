@@ -81,6 +81,10 @@ pub struct Data {
     pub schedule: SchedulePrefs,
     /// The stats count activity imported from the tracker too
     pub stats_import: bool,
+    /// Files on this computer: folders, what is on disk, playing them
+    pub library: bool,
+    /// The tab with releases, and the searches from an anime
+    pub torrents: bool,
 }
 
 impl Default for Data {
@@ -111,6 +115,8 @@ impl Default for Data {
             seasons: SeasonPrefs::default(),
             schedule: SchedulePrefs::default(),
             stats_import: false,
+            library: true,
+            torrents: true,
         }
     }
 }

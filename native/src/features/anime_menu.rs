@@ -34,6 +34,7 @@ fn tinted(name: &'static str) -> gpui_component::Icon {
         "play" | "panel-right-open" | "list-checks" | "arrow-right-left" | "maximize-2" | "network" | "search" => c(ACCENT),
         "plus" | "circle-check-big" | "calendar" => c(EMERALD_400),
         "folder-open" | "star" | "sticky-note" => c(AMBER_400),
+        "download" => c(SKY_400),
         _ => return icon(name),
     };
     icon(name).text_color(color)
@@ -176,9 +177,10 @@ fn single(id: i64, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupM
     let quick = session(cx).settings.open_anime_with == "quick_edit";
     let details_key = if quick { "open" } else { "open_other" };
     let finished = a.episodes.is_some_and(|total| a.user_progress >= total);
-    let mut menu = menu
-        .label(actions::title(id, cx))
-        .item(
+    let (library, torrents) = (crate::store::prefs(cx).library, crate::store::prefs(cx).torrents);
+    let mut menu = menu.label(actions::title(id, cx));
+    if library {
+        menu = menu.item(
             item_with(
                 "play",
                 "Play Next Episode",
@@ -186,7 +188,9 @@ fn single(id: i64, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupM
                 move |_, cx| actions::play_episode(id, next, cx),
             )
             .disabled(!on_disk && a.local_episode_count == 0),
-        )
+        );
+    }
+    let mut menu = menu
         .when_some(last.filter(|last| *last != next), |menu, last| {
             menu.item(item_with("skip-forward", "Play Last Episode", format!("Ep {last}"), move |_, cx| {
                 actions::play_episode(id, last, cx)
@@ -214,10 +218,13 @@ fn single(id: i64, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupM
             nav::open_drawer(id, cx)
         }))
         .item(item("network", "View Saga", move |_, cx| nav::open_sheet(Sheet::Saga(id), cx)))
-        .item(
-            item("folder-open", actions::OPEN_FOLDER, move |_, cx| actions::open_folder(id, cx))
-                .disabled(a.local_episode_count == 0 && a.custom_folder.is_none()),
-        )
+        .when(torrents, |menu| {
+            menu.item(item("download", "Search Torrents", move |_, cx| nav::search_torrents(id, cx)))
+        })
+        .when(library, |menu| {
+            let show = item("folder-open", actions::OPEN_FOLDER, move |_, cx| actions::open_folder(id, cx));
+            menu.item(show.disabled(!actions::has_folder(&a, cx)))
+        })
         .item(item("external-link", format!("Open on {tracker}"), move |_, cx| actions::open_page(id, cx)))
         .item(item("copy", "Copy Title", move |_, cx| actions::copy_titles(&[id], cx)))
         .separator()

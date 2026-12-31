@@ -93,7 +93,7 @@ pub fn shortcuts() -> Vec<Shortcut> {
     add(list, "select_all", "Select everything shown", &["secondary-a"], NOT_TYPING, Box::new(SelectAll));
     let selected = "Selected anime";
     add(selected, "open", "Open", &["enter"], "List", Box::new(OpenSelected));
-    add(selected, "open_other", "Open the other way (page or details)", &["space"], "List", Box::new(OpenOther));
+    add(selected, "open_other", "Open the other way (page or details)", &["space"], "List && !Input", Box::new(OpenOther));
     add(selected, "play", "Play the next episode", &["secondary-enter"], ANYWHERE, Box::new(PlayNext));
     add(selected, "plus_one", "Watched one more episode", &["alt-up"], NOT_TYPING, Box::new(NextEpisode));
     add(selected, "minus_one", "One episode back", &["alt-down"], NOT_TYPING, Box::new(PreviousEpisode));

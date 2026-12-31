@@ -297,7 +297,7 @@ impl AnimePage {
             None => {}
         }
         if in_list {
-            if a.local_episode_count > 0 || a.custom_folder.is_some() {
+            if actions::has_folder(a, cx) {
                 buttons.push(
                     button("folder", "folder-open", actions::OPEN_FOLDER, false)
                         .on_click(move |_, _, cx| actions::open_folder(id, cx))
@@ -320,6 +320,14 @@ impl AnimePage {
                 button("saga", "network", "Saga", false)
                     .tooltip(tip("The whole franchise as a graph"))
                     .on_click(move |_, _, cx| nav::open_sheet(Sheet::Saga(id), cx))
+                    .into_any_element(),
+            );
+        }
+        if in_list && crate::store::prefs(cx).torrents {
+            buttons.push(
+                button("torrents", "download", "Torrents", false)
+                    .tooltip(tip("Look for its releases"))
+                    .on_click(move |_, _, cx| nav::search_torrents(id, cx))
                     .into_any_element(),
             );
         }

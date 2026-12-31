@@ -5,7 +5,7 @@ use tora_core::db::AnimeEntry;
 use tora_core::detection::anisthesia::DetectedMediaSession;
 
 use super::dates::parse_iso;
-use super::episodes::unwatched_on_disk;
+use super::episodes::{latest_aired, unwatched_on_disk};
 
 const RECENT_DAYS: u64 = 14;
 
@@ -80,11 +80,21 @@ pub fn next_offline(a: &AnimeEntry) -> bool {
     a.offline_episodes.contains(&(a.user_progress + 1))
 }
 
-/// Anime being watched whose next episode is on disk: the ones that play now first, then the latest.
-pub fn continue_watching<'a>(all: &'a [AnimeEntry], shown: impl Fn(&AnimeEntry) -> bool) -> Vec<&'a AnimeEntry> {
+/// Anime being watched whose next episode is on disk: the ones that play now first, then the latest. Without
+/// `files` the ones whose next episode is out.
+pub fn continue_watching<'a>(
+    all: &'a [AnimeEntry],
+    files: bool,
+    now: i64,
+    shown: impl Fn(&AnimeEntry) -> bool,
+) -> Vec<&'a AnimeEntry> {
+    let there = |a: &AnimeEntry| {
+        let next = a.user_progress + 1;
+        if files { a.available_episodes.contains(&next) } else { latest_aired(a, now).is_some_and(|last| next <= last) }
+    };
     let mut found: Vec<_> = all
         .iter()
-        .filter(|a| watching(a) && a.available_episodes.contains(&(a.user_progress + 1)) && shown(a))
+        .filter(|a| watching(a) && there(a) && shown(a))
         .collect();
     found.sort_by_key(|a| (next_offline(a), std::cmp::Reverse(a.updated_at)));
     found
@@ -221,7 +231,7 @@ mod tests {
             on_disk(4, "REPEATING", 0, &[1]),
             offline,
         ];
-        let ids: Vec<i64> = continue_watching(&all, |_| true).iter().map(|a| a.id).collect();
+        let ids: Vec<i64> = continue_watching(&all, true, 0, |_| true).iter().map(|a| a.id).collect();
         assert_eq!(ids, [4, 1, 9]);
         let t = totals(&all);
         assert_eq!((t.on_disk, t.anime_on_disk, t.watching), (6, 5, 4));

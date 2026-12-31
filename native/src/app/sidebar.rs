@@ -36,9 +36,17 @@ pub fn tab_icon(tab: Tab) -> &'static str {
     }
 }
 
+/// Turned off in the settings.
+pub fn hidden(tab: Tab, cx: &App) -> bool {
+    tab == Tab::Torrents && !store::prefs(cx).torrents
+}
+
 /// Why a tab can't be opened with the active tracker.
 pub fn unavailable(tab: Tab, cx: &App) -> Option<String> {
     let session = store::session(cx);
+    if hidden(tab, cx) {
+        return Some(format!("{} is turned off in the settings", tab.label()));
+    }
     (tab == Tab::Schedule && !session.supports(TrackerFeature::AiringSchedule))
         .then(|| format!("{} has no airing schedule", session.tracker_name()))
 }
@@ -354,7 +362,14 @@ impl Render for Sidebar {
         let palette = keymap::hint("palette", cx);
         let sheet = keymap::hint("shortcuts", cx);
         let tabs: Vec<_> =
-            Tab::ALL.into_iter().enumerate().map(|(i, tab)| self.tab(i, tab, cx).into_any_element()).collect();
+            Tab::ALL
+                .into_iter()
+                .enumerate()
+                .filter(|(_, tab)| !hidden(*tab, cx))
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|(i, tab)| self.tab(i, tab, cx).into_any_element())
+                .collect();
         let account = self.account(cx);
         let mut tabs = tabs.into_iter();
         div()

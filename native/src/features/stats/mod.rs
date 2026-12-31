@@ -431,18 +431,16 @@ impl Stats {
         self.today.weekday().num_days_from_monday() as u64
     }
 
-    fn backlog(&self, s: &ListStats) -> Div {
+    fn backlog(&self, s: &ListStats, library: bool) -> Div {
         let on_disk: u32 = s.ready_to_watch.iter().map(|r| r.unwatched_on_disk).sum();
         let of = |id: &str| s.status_counts.get(id).copied().unwrap_or(0);
         div()
             .flex()
             .gap(px(GAP))
-            .child(tile(
-                "hard-drive",
-                grouped(on_disk as u64),
-                "Unwatched episodes on disk",
-                Some(format!("of {} anime", s.ready_to_watch.len())),
-            ))
+            .children(library.then(|| {
+                let of = format!("of {} anime", s.ready_to_watch.len());
+                tile("hard-drive", grouped(on_disk as u64), "Unwatched episodes on disk", Some(of))
+            }))
             .child(tile(
                 "tv",
                 hours(s.watching_remaining_minutes as u64),
@@ -624,6 +622,7 @@ impl Render for Stats {
                     .on_click(move |_, _, cx| prefs::edit(cx, |p| p.stats_import = !on)),
             )
         });
+        let library = store::prefs(cx).library;
         let content = div()
             .flex()
             .flex_col()
@@ -636,8 +635,11 @@ impl Render for Stats {
             .child(self.overview(&s, cx))
             .child(self.statuses(&s))
             .child(self.activity(&s, wide, cx))
-            .child(self.backlog(&s))
-            .child(div().flex().items_start().gap(px(GAP)).when(!wide, |el| el.flex_col().items_stretch()).child(self.ready(&s, cx)).child(self.drives()));
+            .child(self.backlog(&s, library))
+            .when(library, |el| {
+                let row = div().flex().items_start().gap(px(GAP)).when(!wide, |el| el.flex_col().items_stretch());
+                el.child(row.child(self.ready(&s, cx)).child(self.drives()))
+            });
         self.stats = Some(s);
         root.child(scroller::page("stats-scroll", &self.scroller.handle, content, cx))
     }

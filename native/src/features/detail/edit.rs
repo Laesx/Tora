@@ -435,12 +435,20 @@ impl Panels {
             .child(Self::square("browse", "folder-open", "Choose the folder", true).on_click(cx.listener(
                 |this, _, _, cx| this.browse(cx),
             )));
+        let library = store::prefs(cx).library;
+        let remove = || {
+            div().flex().child(
+                button("remove", "trash", "Delete from list…")
+                    .text_color(c(ROSE_400))
+                    .on_click(move |_, window, cx| confirm_delete(vec![id], window, cx)),
+            )
+        };
         let hint = |text: String| div().text_size(px(11.)).text_color(c(TEXT_MUTED)).child(text);
         div()
             .flex()
             .flex_col()
             .gap(px(14.))
-            .when(titled, |el| el.child(section("Notes and files")))
+            .when(titled, |el| el.child(section(if store::prefs(cx).library { "Notes and files" } else { "Notes" })))
             .child(
                 div()
                     .flex()
@@ -449,17 +457,13 @@ impl Panels {
                     .child(Textarea::new(&self.notes).aria_label("Notes"))
                     .child(hint(format!("Synced with {tracker}"))),
             )
+            .when(!library, |el| el.child(remove()))
+            .when(library, |el| el
             .child(self.labelled(Field::Aliases, None, self.input(Field::Aliases)))
             .child(hint("Names your files use, separated by commas. Files with one of them belong to this anime.".into()))
             .child(self.labelled(Field::Folder, None, folder))
             .child(hint("Files in this folder belong to this anime when their name says nothing else.".into()))
-            .child(
-                div().flex().child(
-                    button("remove", "trash", "Delete from list…")
-                        .text_color(c(ROSE_400))
-                        .on_click(move |_, window, cx| confirm_delete(vec![id], window, cx)),
-                ),
-            )
+            .child(remove()))
     }
 
     fn browse(&mut self, cx: &mut Context<Self>) {

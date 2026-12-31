@@ -6,6 +6,7 @@ use super::{list_entity, nav_entity, prefs};
 use crate::model::history::HistoryPage;
 use crate::model::navigation::{Direction, History, Location, Pages, Sheet, Tab};
 use crate::model::seasons::SeasonKey;
+use crate::model::torrents::{search_title, Part, Search, TorrentsPage};
 
 #[derive(Default)]
 pub struct Nav {
@@ -143,6 +144,25 @@ pub fn search(text: String, cx: &mut App) {
 /// The history as `page` says; from another tab, or for one anime's episodes.
 pub fn open_history(page: HistoryPage, cx: &mut App) {
     turn(Tab::History, |p| p.history = page, cx)
+}
+
+/// Torrents of an anime of the list, whatever the episode; its card comes first.
+pub fn search_torrents(id: i64, cx: &mut App) {
+    let Some(a) = super::list(cx).get(id) else { return };
+    let search = Search { text: search_title(&a.title_romaji), anime: Some(id) };
+    show_torrents(Part::Releases, |p| p.search = Some(search), cx)
+}
+
+/// The Torrents tab with something else in it.
+pub fn show_torrents(part: Part, change: impl FnOnce(&mut TorrentsPage), cx: &mut App) {
+    turn(
+        Tab::Torrents,
+        |p| {
+            p.torrents.part = part;
+            change(&mut p.torrents);
+        },
+        cx,
+    )
 }
 
 /// The list, for another view of it: call before changing what it shows.

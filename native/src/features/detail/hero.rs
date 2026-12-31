@@ -181,14 +181,15 @@ pub(super) fn actions(a: &AnimeEntry, cx: &mut App) -> Div {
     let next = actions::next_episode(id, cx).unwrap_or(1);
     let ready = a.available_episodes.contains(&next);
     let again = a.episodes.is_some_and(|total| a.user_progress >= total);
-    let has_files = a.local_episode_count > 0 || a.custom_folder.is_some();
+    let has_files = actions::has_folder(a, cx);
+    let (library, torrents) = (prefs(cx).library, prefs(cx).torrents);
     let label = if again { "Play from the start".to_string() } else { format!("Play episode {next}") };
     let page = format!("Open on {}", session(cx).tracker_name());
     div()
         .flex()
         .flex_wrap()
         .gap(px(8.))
-        .child(
+        .children(library.then(|| {
             button("play-next", "play", if ready { label } else { format!("Episode {next} is not on disk") }).map(|el| {
                 if ready {
                     el.bg(c(ACCENT))
@@ -198,10 +199,13 @@ pub(super) fn actions(a: &AnimeEntry, cx: &mut App) -> Div {
                 } else {
                     el.text_color(c(TEXT_MUTED)).cursor_default()
                 }
-            }),
-        )
+            })
+        }))
         .when(has_files, |el| {
             el.child(button("folder", "folder-open", actions::OPEN_FOLDER).on_click(move |_, _, cx| actions::open_folder(id, cx)))
+        })
+        .when(torrents, |el| {
+            el.child(button("torrents", "download", "Torrents").on_click(move |_, _, cx| nav::search_torrents(id, cx)))
         })
         .child(button("page", "external-link", page).on_click(move |_, _, cx| actions::open_page(id, cx)))
 }

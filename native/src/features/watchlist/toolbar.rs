@@ -699,6 +699,7 @@ fn filters_panel(years: &[Entity<InputState>; 2], cx: &mut App) -> gpui::Div {
         set(format!("average-{v}"), format!("{v}% +"), on, Box::new(move |f| f.min_average = if on { None } else { Some(v) }))
     });
     let year = |i: usize| div().w(px(80.)).child(Input::new(&years[i]).small());
+    let library = store::prefs(cx).library;
     panel(430.)
         .child(
             div()
@@ -709,7 +710,7 @@ fn filters_panel(years: &[Entity<InputState>; 2], cx: &mut App) -> gpui::Div {
                 .flex()
                 .flex_col()
                 .gap(px(14.))
-                .child(section("Files", row().children(disk)))
+                .when(library, |el| el.child(section("Files", row().children(disk))))
                 .child(section("Airing", row().children(airing)))
                 .child(section("Format", row().children(formats)))
                 .child(section("Season year", div().flex().items_center().gap(px(8.)).child(year(0)).child("–").child(year(1))))
