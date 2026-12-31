@@ -64,6 +64,9 @@ pub struct Data {
     pub voice_language: String,
     /// People who come first under Following
     pub pinned_users: Vec<i64>,
+    pub saga_order: crate::features::saga::Order,
+    /// Formats left out of the saga
+    pub saga_hidden: Vec<String>,
 }
 
 impl Default for Data {
@@ -85,6 +88,8 @@ impl Default for Data {
             sections: BTreeMap::new(),
             voice_language: "Japanese".into(),
             pinned_users: Vec::new(),
+            saga_order: Default::default(),
+            saga_hidden: Vec::new(),
         }
     }
 }

@@ -1,54 +1,54 @@
-//! The saga board (`src/features/saga/SagaView.tsx`): an anime's franchise as a graph that pans and zooms.
+//! The saga: an anime's franchise as a board that pans and zooms, in story or release order.
 //!
 //! GPUI can't scale a group of elements the way CSS `transform: scale()` does. Laying every card out again
 //! as elements at each zoom step would work, but shaping the text at every font size is the slow part. So
-//! the board is one `canvas` that paints everything itself: text is shaped once, at 100 %, and its glyphs
-//! are placed at scaled positions with a scaled font size.
+//! the board is one `canvas` that paints everything itself (`paint.rs`): text is shaped once, at 100 %, and
+//! its glyphs are placed at scaled positions with a scaled font size.
 //!
 //! Glyph pictures are made per font size and GPUI keeps them until the window's scale changes, so font
 //! sizes are rounded: to 7 % steps while the zoom moves (14 % while it moves fast), to a quarter pixel once it
 //! rests. Text too small to read is drawn as bars, or not at all.
 
+mod layout;
+mod paint;
+mod words;
+
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    canvas, div, fill, point, prelude::*, px, size, Bounds, Context, Corners, CursorStyle, Entity, EventEmitter,
-    FontWeight, Hsla, LineLayout, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point,
-    RenderImage, ScrollDelta, ScrollEvent, SharedString, TextRun, Window,
+    canvas, div, prelude::*, px, App, Bounds, Context, CursorStyle, Entity, FocusHandle, Focusable, FontWeight,
+    Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, Pixels, Point, ScrollDelta,
+    ScrollEvent, Stateful, Window,
 };
-use gpui_component::{
-    button::{Button, ButtonVariants as _},
-    h_flex,
-    tab::{Tab, TabBar},
-    v_flex, IconName, Sizable as _,
-};
-use tora_core::db::AnimeEntry;
-use tora_core::sync::{SagaGraph, SagaLinkKind};
+use gpui_component::spinner::Spinner;
+use tora_core::sync::{SagaGraph, SagaLinkKind, SagaRequest};
+use tora_core::trackers::MediaRelation;
 
-use crate::covers::{optimized_cover_url, paint_cover, CoverCache};
-use crate::motion::{mix, Clock, Spring, FADE, FOLLOW, REFLOW, SHEET};
-use crate::saga_layout::{layout, Layout, Order, Role, Seg, CARD_H, CARD_W, MORE_H};
-use crate::theme::*;
-use crate::{data, probe, saga_data};
+pub use layout::Order;
+
+use self::layout::{edge_key, layout, Layout, Role, Seg, CARD_H, CARD_W, MORE_H};
+use self::paint::{links_pill, CardPicture, Line, PathPicture, Picture, Shaper, FONT_STEP};
+use crate::features::anime_menu;
+use crate::features::detail::related::source_chips;
+use crate::features::media_card::title_of;
+use crate::model::anime::enum_label;
+use crate::model::status::{status_label, Status};
+use crate::store::{self, nav, prefs, session, Store};
+use crate::ui::covers::{optimized_cover_url, CoverCache};
+use crate::ui::motion::{Clock, Spring, FADE, FOLLOW, REFLOW, SHEET};
+use crate::ui::popup;
+use crate::ui::theme::*;
+use crate::ui::widgets::{icon, icon_button, segmented, text_button, tip};
 
 const MIN_SCALE: f32 = 0.2;
 const MAX_SCALE: f32 = 2.;
 /// Below this the board opens at 100 % on the anime instead of fitting the window
 const FIT_THRESHOLD: f32 = 0.75;
-/// Font sizes while the zoom moves are powers of `exp` of this
-const FONT_STEP: f32 = 0.0677;
-/// Smallest font drawn as glyphs, in device pixels
-const MIN_GLYPH_PX: f32 = 5.;
-
-pub struct OpenFromSaga(pub usize);
-
-/// A line of text shaped at 100 %.
-type Line = Arc<LineLayout>;
+/// Walks that stopped at the engine's request limit go on by themselves this often, then on request
+const AUTO_CONTINUE: u32 = 2;
 
 /// What a card shows, shaped once.
 struct Face {
@@ -58,7 +58,9 @@ struct Face {
     chip: Option<(Line, Hsla, Hsla)>,
     facts: Line,
     cover: String,
-    entry: Option<usize>,
+    on_list: bool,
+    /// Its own links weren't read
+    end: bool,
 }
 
 struct CardState {
@@ -73,13 +75,13 @@ struct CardState {
 }
 
 struct Board {
-    graph: SagaGraph,
-    made_up: bool,
+    graph: Rc<SagaGraph>,
     layout: Layout,
-    order: Order,
+    /// The columns shown in full
     expanded: HashSet<i64>,
-    /// Aspect the layout was made for
+    /// The window's shape the layout was made for; 0: lay it out again
     aspect: f32,
+    /// Empty: shape them again
     faces: HashMap<i64, Face>,
     cards: HashMap<i64, CardState>,
     /// Opacity of each of `layout.paths`
@@ -90,6 +92,7 @@ struct Board {
     years: Vec<(f32, f32, Line)>,
     more: Vec<Line>,
     here: Option<Line>,
+    links: Option<Line>,
     /// The view was placed on the board
     placed: bool,
 }
@@ -103,14 +106,26 @@ struct Drag {
 }
 
 pub struct SagaView {
-    source: PathBuf,
-    entries: Arc<Vec<AnimeEntry>>,
-    covers: Entity<CoverCache>,
-    title: SharedString,
+    /// The anime it was opened from
+    root: i64,
+    shown: bool,
+    /// The account the graph belongs to
+    epoch: u64,
     board: Option<Board>,
-    open: bool,
-    /// The sheet: 0 away, 1 covering the window
-    sheet: Spring,
+    loading: bool,
+    error: Option<String>,
+    /// End boxes whose links were asked for
+    expand: Vec<i64>,
+    /// Stays under the pointer when the next graph arrives
+    anchor: Option<i64>,
+    continued: u32,
+    /// The newest request: older answers are dropped
+    ticket: u64,
+    /// The user moved the board: it isn't placed again
+    touched: bool,
+    /// The order and the hidden formats the board was laid out with
+    arranged: (Order, Vec<String>),
+    legend: bool,
     x: Spring,
     y: Spring,
     scale: Spring,
@@ -119,21 +134,35 @@ pub struct SagaView {
     /// Where the board was last painted
     bounds: Rc<Cell<Bounds<Pixels>>>,
     clock: Clock,
-    generation: u64,
+    covers: Entity<CoverCache>,
+    focus: FocusHandle,
 }
 
-impl EventEmitter<OpenFromSaga> for SagaView {}
-
 impl SagaView {
-    pub fn new(source: PathBuf, entries: Arc<Vec<AnimeEntry>>, cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        // Another status, title language or theme: the cards' words are shaped again
+        store::follow(&[Store::List, Store::Session], cx);
+        cx.observe(&store::list_entity(cx), |this, _, _| this.reshape()).detach();
+        cx.observe(&store::session_entity(cx), |this, _, _| this.reshape()).detach();
+        cx.observe(&store::prefs_entity(cx), |this, _, cx| {
+            this.reshape();
+            cx.notify();
+        })
+        .detach();
         Self {
-            source,
-            entries,
-            covers: cx.new(|cx| CoverCache::new(160, cx)),
-            title: "".into(),
+            root: 0,
+            shown: false,
+            epoch: 0,
             board: None,
-            open: false,
-            sheet: Spring::at(0.),
+            loading: false,
+            error: None,
+            expand: Vec::new(),
+            anchor: None,
+            continued: 0,
+            ticket: 0,
+            touched: false,
+            arranged: Default::default(),
+            legend: false,
             x: Spring::at(0.),
             y: Spring::at(0.),
             scale: Spring::at(1.),
@@ -141,66 +170,80 @@ impl SagaView {
             drag: None,
             bounds: Rc::default(),
             clock: Clock::default(),
-            generation: 0,
+            covers: cx.new(|cx| CoverCache::new(160, cx)),
+            focus: cx.focus_handle(),
         }
     }
 
-    pub fn is_open(&self) -> bool {
-        self.open
-    }
-
-    /// Nothing under the sheet can be seen.
-    pub fn covers_all(&self) -> bool {
-        self.open && self.sheet.get() > 0.999
-    }
-
-    /// The stored saga of an entry, or a made-up one when no relations are stored for it.
-    pub fn open_entry(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let entry = &self.entries[ix];
-        let root = entry.id;
-        self.start(entry.title_romaji.clone().into(), cx);
-        let generation = self.generation;
-        let (source, entries) = (self.source.clone(), self.entries.clone());
-        let task = cx.background_executor().spawn(async move {
-            match data::with_copy(&source, |db| saga_data::stored_saga(db, root)) {
-                Ok(Some(graph)) => (graph, false),
-                Ok(None) => (saga_data::made_up_saga(&entries, Some(root), 40), true),
-                Err(e) => {
-                    log::warn!("saga not read: {e:#}");
-                    (saga_data::made_up_saga(&entries, Some(root), 40), true)
-                }
-            }
+    pub fn show(&mut self, root: i64, cx: &mut Context<Self>) {
+        let epoch = store::core(cx).db.account_epoch();
+        if self.shown && self.root == root && self.epoch == epoch {
+            return;
+        }
+        // The last saga, seen from another of its anime, shows at once
+        let known = self.board.take().map(|b| b.graph).filter(|g| {
+            self.epoch == epoch && g.nodes.iter().any(|n| n.walked && n.media.id == root)
         });
-        cx.spawn(async move |this, cx| {
-            let (graph, made_up) = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.generation == generation {
-                    this.show(graph, made_up, cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// A made-up saga of `n` anime.
-    pub fn open_made_up(&mut self, n: usize, cx: &mut Context<Self>) {
-        self.start("Made-up saga".into(), cx);
-        let graph = saga_data::made_up_saga(&self.entries, None, n);
-        self.show(graph, true, cx);
-    }
-
-    fn start(&mut self, title: SharedString, cx: &mut Context<Self>) {
-        self.generation += 1;
-        self.title = title;
-        self.board = None;
-        self.open = true;
-        self.sheet.to(1.);
+        (self.root, self.epoch, self.shown) = (root, epoch, true);
+        self.expand.clear();
+        self.continued = 0;
+        self.touched = false;
         self.hovered = None;
         self.drag = None;
+        self.legend = false;
+        if let Some(graph) = known {
+            self.take(graph, cx);
+        }
+        self.load(false, cx);
+    }
+
+    pub fn leave(&mut self) {
+        self.shown = false;
+        self.ticket += 1;
+        self.loading = false;
+    }
+
+    /// Asks the engine, which reads what is stored and fetches only what is missing or old.
+    fn load(&mut self, refresh: bool, cx: &mut Context<Self>) {
+        self.ticket += 1;
+        self.loading = true;
+        self.error = None;
+        let (root, ticket) = (self.root, self.ticket);
+        let request = SagaRequest { expand: self.expand.clone(), refresh };
+        let this = cx.weak_entity();
+        store::run(cx, move |core| async move { core.sync.saga(root, request).await }, move |result, cx| {
+            let _ = this.update(cx, |this, cx| {
+                if this.ticket != ticket {
+                    return;
+                }
+                this.loading = false;
+                match result {
+                    Ok(graph) => {
+                        let more = graph.more;
+                        this.take(Rc::new(graph), cx);
+                        if more && this.continued < AUTO_CONTINUE {
+                            this.continued += 1;
+                            this.load(false, cx);
+                        }
+                    }
+                    Err(e) => {
+                        log::warn!(target: "app", "saga of {root}: {e}");
+                        this.error = Some(e);
+                    }
+                }
+                cx.notify();
+            });
+        });
         cx.notify();
     }
 
-    fn show(&mut self, graph: SagaGraph, made_up: bool, cx: &mut Context<Self>) {
+    fn again(&mut self, refresh: bool, cx: &mut Context<Self>) {
+        self.continued = 0;
+        self.load(refresh, cx);
+    }
+
+    /// Shows a graph; cards that were there already slide to their new places.
+    fn take(&mut self, graph: Rc<SagaGraph>, cx: &mut Context<Self>) {
         let mut linked: HashMap<i64, HashSet<i64>> = HashMap::new();
         for e in &graph.edges {
             linked.entry(e.a).or_default().insert(e.b);
@@ -208,15 +251,16 @@ impl SagaView {
         }
         let n = graph.nodes.len();
         self.covers.update(cx, |c, _| c.reserve(n + 8));
+        let before = self.board.take();
+        let (expanded, cards, placed) =
+            before.map_or_else(Default::default, |b| (b.expanded, b.cards, b.placed && self.touched));
         self.board = Some(Board {
             graph,
-            made_up,
             layout: Layout { cards: vec![], more: vec![], paths: vec![], blocks: vec![], years: vec![], width: 1., height: 1. },
-            order: Order::Story,
-            expanded: HashSet::new(),
+            expanded,
             aspect: 0.,
             faces: HashMap::new(),
-            cards: HashMap::new(),
+            cards,
             lines: vec![],
             linked,
             badges: HashMap::new(),
@@ -224,28 +268,29 @@ impl SagaView {
             years: vec![],
             more: vec![],
             here: None,
-            placed: false,
+            links: None,
+            placed,
         });
         cx.notify();
     }
 
-    pub fn close(&mut self, cx: &mut Context<Self>) {
-        self.open = false;
-        self.generation += 1;
-        self.sheet.to(0.);
-        cx.notify();
-    }
-
-    pub fn set_order(&mut self, order: Order, cx: &mut Context<Self>) {
-        if let Some(b) = self.board.as_mut().filter(|b| b.order != order) {
-            b.order = order;
+    fn reshape(&mut self) {
+        if let Some(b) = &mut self.board {
+            b.faces.clear();
             b.aspect = 0.;
-            cx.notify();
         }
     }
 
+    fn graph(&self) -> Option<&Rc<SagaGraph>> {
+        self.board.as_ref().map(|b| &b.graph)
+    }
+
+    fn media(&self, id: i64) -> Option<&MediaRelation> {
+        self.graph()?.nodes.iter().find(|n| n.media.id == id).map(|n| &n.media)
+    }
+
     // ---------------------------------------------------------------------------------------------
-    // View: pan and zoom, kept near the board as in the web (`clamp`)
+    // View: pan and zoom, kept near the board
 
     fn window_size(&self) -> (f32, f32) {
         let s = self.bounds.get().size;
@@ -280,7 +325,7 @@ impl SagaView {
     }
 
     /// Zooms by `factor` around a point of the board's area.
-    pub fn zoom_at(&mut self, factor: f32, at: Option<(f32, f32)>, cx: &mut Context<Self>) {
+    fn zoom_at(&mut self, factor: f32, at: Option<(f32, f32)>, cx: &mut Context<Self>) {
         let (w, h) = self.window_size();
         let (cx0, cy0) = at.unwrap_or((w / 2., h / 2.));
         let from = self.scale.target();
@@ -294,7 +339,7 @@ impl SagaView {
         self.go(self.x.target() + dx, self.y.target() + dy, self.scale.target());
     }
 
-    pub fn fit(&mut self, cx: &mut Context<Self>) {
+    fn fit(&mut self, cx: &mut Context<Self>) {
         let Some(b) = &self.board else { return };
         let (w, h) = self.window_size();
         let scale = (w / b.layout.width).min(h / b.layout.height).clamp(MIN_SCALE, 1.);
@@ -303,9 +348,9 @@ impl SagaView {
         cx.notify();
     }
 
-    pub fn center(&mut self, scale: f32, cx: &mut Context<Self>) {
+    fn center(&mut self, scale: f32, cx: &mut Context<Self>) {
         let Some(b) = &self.board else { return };
-        let Some(card) = b.layout.cards.iter().find(|c| c.id == b.graph.root) else { return };
+        let Some(card) = b.layout.cards.iter().find(|c| c.id == self.root) else { return };
         let (w, h) = self.window_size();
         let (x, y) = (w / 2. - (card.x + CARD_W / 2.) * scale, h / 2. - (card.y + CARD_H / 2.) * scale);
         self.go(x, y, scale);
@@ -333,21 +378,52 @@ impl SagaView {
         })
     }
 
+    /// The end box whose "Links" button is at `p`.
+    fn links_at(&self, p: Point<Pixels>) -> Option<i64> {
+        let (x, y) = self.board_point(p);
+        let b = self.board.as_ref()?;
+        let (left, top, w, h) = links_pill();
+        b.layout.cards.iter().map(|c| c.id).find(|id| {
+            let end = b.faces.get(id).is_some_and(|f| f.end);
+            end && b.cards.get(id).is_some_and(|c| {
+                let (x0, y0) = (c.x.get() + left, c.y.get() + top);
+                x >= x0 && x < x0 + w && y >= y0 && y < y0 + h
+            })
+        })
+    }
+
+    /// A wheel zooms at the pointer, with Shift it pans sideways; two fingers on a trackpad pan both ways
+    /// and zoom with Cmd / Ctrl (or a pinch).
     fn wheel(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) {
         cx.stop_propagation();
+        self.touched = true;
+        let zoom = e.modifiers.secondary(cx) || e.modifiers.control;
         let (dx, dy) = match e.delta {
-            ScrollDelta::Lines(l) => (l.x * 100. / 3., l.y * 100. / 3.),
+            ScrollDelta::Lines(l) if e.modifiers.shift => ((if l.x == 0. { l.y } else { l.x }) * 100. / 3., 0.),
+            ScrollDelta::Lines(l) if l.x.abs() > l.y.abs() => (l.x * 100. / 3., 0.),
+            ScrollDelta::Lines(l) => return self.zoom_at((l.y * 0.05).exp(), Some(self.local(e.position)), cx),
+            ScrollDelta::Pixels(p) if zoom => {
+                return self.zoom_at((f32::from(p.y) * 0.004).exp(), Some(self.local(e.position)), cx)
+            }
             ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
         };
-        if dx.abs() > dy.abs() {
-            self.pan_by(dx, 0.);
-            cx.notify();
-        } else {
-            self.zoom_at((dy * 0.0015).exp(), Some(self.local(e.position)), cx);
+        self.pan_by(dx, dy);
+        if let ScrollDelta::Pixels(_) = e.delta {
+            // The fingers glide by themselves
+            self.jump();
         }
+        cx.notify();
+    }
+
+    fn pinch(&mut self, e: &PinchEvent, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        self.touched = true;
+        self.zoom_at((1. + e.delta).max(0.2), Some(self.local(e.position)), cx);
+        self.jump();
     }
 
     fn press(&mut self, e: &MouseDownEvent) {
+        self.touched = true;
         self.x.snap(self.x.get());
         self.y.snap(self.y.get());
         self.scale.snap(self.scale.get());
@@ -379,7 +455,7 @@ impl SagaView {
             }
             return;
         }
-        let over = self.card_at(e.position);
+        let over = self.links_at(e.position).or_else(|| self.card_at(e.position));
         if over != self.hovered {
             self.hovered = over;
             cx.notify();
@@ -396,11 +472,17 @@ impl SagaView {
             cx.notify();
             return;
         }
-        if let Some(id) = self.card_at(e.position) {
-            if let Some(ix) = self.board.as_ref().and_then(|b| b.faces.get(&id)).and_then(|f| f.entry) {
-                cx.emit(OpenFromSaga(ix));
+        if let Some(id) = self.links_at(e.position) {
+            if !self.expand.contains(&id) {
+                self.expand.push(id);
+                self.anchor = Some(id);
+                self.again(false, cx);
             }
             return;
+        }
+        if let Some(id) = self.card_at(e.position) {
+            let other = e.modifiers.secondary(cx);
+            return cx.defer(move |cx| nav::open_anime(id, other, cx));
         }
         let (x, y) = self.board_point(e.position);
         if let Some(b) = &mut self.board {
@@ -410,30 +492,57 @@ impl SagaView {
                     b.expanded.insert(head);
                 }
                 b.aspect = 0.;
+                self.anchor = Some(head);
                 cx.notify();
             }
         }
     }
 
+    fn menu(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.card_at(e.position) else { return };
+        let title = self.media(id).map(|m| title_of(m, cx)).unwrap_or_default();
+        popup::open(e.position, window, cx, move |menu, window, cx| {
+            anime_menu::build_any(id, title.clone(), menu, window, cx)
+        });
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Frame
 
-    /// Lays the board out again when its order, expanded columns or window shape changed.
+    /// Lays the board out again when its order, formats, expanded columns or window shape changed.
     fn relayout(&mut self, window: &Window, cx: &mut Context<Self>) {
         let (w, h) = self.window_size();
         if w < 10. {
             return;
         }
         let aspect = w / h;
-        let entries = self.entries.clone();
+        let (order, hidden) = {
+            let p = store::prefs(cx);
+            (p.saga_order, p.saga_hidden.clone())
+        };
+        let anchor = self.anchor.take().unwrap_or(self.root);
+        let root = self.root;
+        // Another order or other formats, with the whole board in view: it stays in view
+        let arranged = (order, hidden.clone());
+        let whole = self.board.as_ref().is_some_and(|b| {
+            let s = self.scale.target();
+            b.layout.width * s <= w + 2. && b.layout.height * s <= h + 2.
+        });
+        let refit = whole && self.arranged != arranged;
+        self.arranged = arranged;
         let Some(b) = &mut self.board else { return };
         if (b.aspect - aspect).abs() < 0.001 {
             return;
         }
         let first = !b.placed;
         b.aspect = aspect;
-        b.layout = layout(&b.graph, b.order, aspect, &b.expanded);
-        let root = b.layout.cards.iter().find(|c| c.id == b.graph.root).copied();
+        let before = b.cards.get(&anchor).map(|c| (c.x.get(), c.y.get()));
+        let visible = |n: &tora_core::sync::SagaNode| {
+            n.media.id == root || !hidden.iter().any(|f| f == n.media.format.as_deref().unwrap_or("UNKNOWN"))
+        };
+        b.layout = layout(&b.graph, order, aspect, &b.expanded, visible);
+        let place = |id: i64| b.layout.cards.iter().find(|c| c.id == id).copied();
+        let (from, anchored) = (place(root), place(anchor));
         let shown: HashSet<i64> = b.layout.cards.iter().map(|c| c.id).collect();
         b.cards.retain(|id, _| shown.contains(id));
         for card in &b.layout.cards {
@@ -444,7 +553,7 @@ impl SagaView {
                 }
                 None => {
                     // A wave out from the anime it was opened from
-                    let far = root.map_or(0., |r| ((card.x - r.x).hypot(card.y - r.y)) / 4500.);
+                    let far = from.map_or(0., |r| ((card.x - r.x).hypot(card.y - r.y)) / 4500.);
                     b.cards.insert(
                         card.id,
                         CardState {
@@ -464,41 +573,30 @@ impl SagaView {
 
         let shape = Shaper::new(window);
         if b.faces.is_empty() {
-            b.faces = faces(&b.graph, &entries, &shape);
+            b.faces = faces(&b.graph, &shape, cx);
             b.here = Some(shape.line("YOU ARE HERE", 9., FontWeight::BOLD));
+            b.links = Some(shape.line("+ Links", 10., FontWeight::SEMIBOLD));
         }
         for card in &b.layout.cards {
             if let Some(n) = card.badge {
                 b.badges.entry(n).or_insert_with(|| shape.line(&n.to_string(), 10., FontWeight::BOLD));
             }
         }
-        let title_of = |id: i64| {
-            b.graph.nodes.iter().find(|n| n.media.id == id).map_or(String::new(), |n| n.media.title_romaji.to_uppercase())
+        let title = |id: i64| {
+            b.graph.nodes.iter().find(|n| n.media.id == id).map_or(String::new(), |n| title_of(&n.media, cx))
         };
-        b.headings = b
-            .layout
-            .blocks
-            .iter()
-            .map(|(line, y)| {
-                let text = match &b.graph.lines[*line].link {
-                    Some(l) if l.kind == SagaLinkKind::Alternative => format!("ALTERNATIVE VERSION OF {}", title_of(l.to)),
-                    Some(l) => format!("SPIN-OFF OF {}", title_of(l.to)),
-                    None => "ALSO IN THIS SAGA".to_string(),
-                };
-                (*y, shape.line(&text, 11., FontWeight::SEMIBOLD))
-            })
-            .collect();
+        let heading = |(line, y): &(usize, f32)| {
+            let text = words::heading(&b.graph, *line, title).to_uppercase();
+            (*y, shape.line(&text, 11., FontWeight::SEMIBOLD))
+        };
+        b.headings = b.layout.blocks.iter().map(heading).collect();
         b.years =
             b.layout.years.iter().map(|(x, y, n)| (*x, *y, shape.line(&n.to_string(), 11., FontWeight::BOLD))).collect();
-        b.more = b
-            .layout
-            .more
-            .iter()
-            .map(|m| {
-                let text = if m.count > 0 { format!("+{} more", m.count) } else { "Show fewer".into() };
-                shape.line(&text, 11., FontWeight::SEMIBOLD)
-            })
-            .collect();
+        let more = |m: &layout::More| {
+            let text = if m.count > 0 { format!("+{} more", m.count) } else { "Show fewer".into() };
+            shape.line(&text, 11., FontWeight::SEMIBOLD)
+        };
+        b.more = b.layout.more.iter().map(more).collect();
         b.placed = true;
 
         if first {
@@ -509,16 +607,22 @@ impl SagaView {
                 self.center(1., cx);
             }
             self.jump();
+        } else if refit {
+            self.fit(cx);
         } else {
-            // Back inside the limits of the new board
-            self.go(self.x.target(), self.y.target(), self.scale.target().max(self.min_scale()));
+            // What was looked at stays where it is, as far as the new board's limits allow
+            let scale = self.scale.target().max(self.min_scale());
+            let (dx, dy) = match (before, anchored) {
+                (Some((x, y)), Some(now)) => ((x - now.x) * scale, (y - now.y) * scale),
+                _ => (0., 0.),
+            };
+            self.go(self.x.target() + dx, self.y.target() + dy, scale);
         }
     }
 
     /// Advances everything by `dt`; true while something moves.
     fn step(&mut self, dt: f32) -> bool {
-        let mut on = self.sheet.step(&SHEET, dt, 0.001);
-        on |= self.x.step(&FOLLOW, dt, 0.05);
+        let mut on = self.x.step(&FOLLOW, dt, 0.05);
         on |= self.y.step(&FOLLOW, dt, 0.05);
         on |= self.scale.step(&FOLLOW, dt, 0.0002);
         let hovered = if self.drag.is_some() { None } else { self.hovered };
@@ -557,7 +661,7 @@ impl SagaView {
     fn picture(&mut self, grain: f32, window: &mut Window, cx: &mut Context<Self>) -> (Option<Picture>, bool) {
         let (w, h) = self.window_size();
         let (vx, vy, scale) = (self.x.get(), self.y.get(), self.scale.get());
-        let hovered = self.hovered;
+        let (hovered, root) = (self.hovered, self.root);
         let covers = self.covers.clone();
         let Some(b) = &self.board else { return (None, false) };
         let mut fading = false;
@@ -585,10 +689,12 @@ impl SagaView {
                 title: face.title.clone(),
                 chip: face.chip.clone(),
                 facts: face.facts.clone(),
-                on_list: face.entry.is_some(),
-                root: card.id == b.graph.root,
+                on_list: face.on_list,
+                root: card.id == root,
                 badge: card.badge.and_then(|n| b.badges.get(&n).cloned()),
                 over: hovered == Some(card.id),
+                end: face.end,
+                asking: self.expand.contains(&card.id),
             });
         }
         // The hovered card over its neighbours
@@ -626,383 +732,292 @@ impl SagaView {
         texts.extend(b.headings.iter().map(|(y, l)| (48., *y, l.clone(), muted)));
         texts.extend(b.years.iter().map(|(x, y, l)| (x + 2., *y, l.clone(), muted)));
         let more = b.layout.more.iter().zip(&b.more).map(|(m, l)| (m.x, m.y, l.clone())).collect();
-        let picture = Picture { vx, vy, scale, grain, cards, paths, texts, more, here: b.here.clone() };
+        let picture = Picture { vx, vy, scale, grain, cards, paths, texts, more, here: b.here.clone(), links: b.links.clone() };
         (Some(picture), fading)
     }
 }
 
-struct Shaper {
-    text: Rc<gpui::WindowTextSystem>,
-    font: gpui::Font,
-}
-
-impl Shaper {
-    fn new(window: &Window) -> Self {
-        Self { text: window.text_system().clone(), font: window.text_style().font() }
-    }
-
-    fn line(&self, text: &str, size: f32, weight: FontWeight) -> Line {
-        let run = TextRun {
-            len: text.len(),
-            font: gpui::Font { weight, ..self.font.clone() },
-            color: gpui::black(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        self.text.layout_line(text, px(size), &[run], None)
-    }
-
-    /// One line no wider than `width`, with an ellipsis when it had to be cut.
-    fn cut(&self, text: &str, size: f32, weight: FontWeight, width: f32) -> Line {
-        let line = self.line(text, size, weight);
-        if f32::from(line.width) <= width {
-            return line;
-        }
-        let end = Self::fits(text, &line, width - size);
-        self.line(&format!("{}…", text[..end].trim_end()), size, weight)
-    }
-
-    /// Bytes of `text` that fit in `width`.
-    fn fits(text: &str, line: &LineLayout, width: f32) -> usize {
-        text.char_indices()
-            .map(|(i, ch)| i + ch.len_utf8())
-            .take_while(|end| f32::from(line.x_for_index(*end)) <= width)
-            .last()
-            .unwrap_or(0)
-    }
-
-    /// Two lines at most, broken at a space when there is one.
-    fn two_lines(&self, text: &str, size: f32, weight: FontWeight, width: f32) -> Vec<Line> {
-        let line = self.line(text, size, weight);
-        if f32::from(line.width) <= width {
-            return vec![line];
-        }
-        let end = Self::fits(text, &line, width).max(text.chars().next().map_or(0, char::len_utf8));
-        let at = text[..end].rfind(' ').filter(|i| *i > end / 3).unwrap_or(end);
-        vec![
-            self.line(text[..at].trim_end(), size, weight),
-            self.cut(text[at..].trim_start(), size, weight, width),
-        ]
-    }
-}
-
-fn relation_label(graph: &SagaGraph, head: i64, id: i64) -> &'static str {
-    let edge = graph.edges.iter().find(|e| (e.a, e.b) == (head.min(id), head.max(id)));
-    match edge.map(|e| e.kind) {
-        Some(SagaLinkKind::Chain) => "SEQUEL",
-        Some(SagaLinkKind::Parent) => "SIDE STORY",
-        Some(SagaLinkKind::Summary) => "SUMMARY",
-        Some(SagaLinkKind::Alternative) => "ALTERNATIVE",
-        Some(SagaLinkKind::Weak) => "SPIN-OFF",
-        None => "RELATED",
-    }
-}
-
-fn faces(graph: &SagaGraph, entries: &[AnimeEntry], shape: &Shaper) -> HashMap<i64, Face> {
-    let by_id: HashMap<i64, usize> = entries.iter().enumerate().map(|(i, e)| (e.id, i)).collect();
-    let mut heads: HashMap<i64, i64> = HashMap::new();
-    for line in &graph.lines {
-        for col in &line.columns {
-            heads.extend(col.satellites.iter().map(|s| (*s, col.head)));
-        }
-    }
+fn faces(graph: &SagaGraph, shape: &Shaper, cx: &App) -> HashMap<i64, Face> {
+    let heads = words::heads(graph);
+    let edges: HashMap<(i64, i64), _> = graph.edges.iter().map(|e| (edge_key(e.a, e.b), e)).collect();
+    let entries = store::list(cx);
     // Card padding 8, cover 48, gap 10
     let width = CARD_W - 8. - 48. - 10. - 8.;
-    graph
-        .nodes
-        .iter()
-        .map(|n| {
-            let m = &n.media;
-            let entry = by_id.get(&m.id).copied();
-            let mut facts: Vec<String> = Vec::new();
-            facts.extend(m.format.as_ref().map(|f| f.replace('_', " ")));
-            facts.extend(m.year.map(|y| y.to_string()));
-            facts.extend(m.episodes.filter(|_| m.format.as_deref() != Some("MOVIE")).map(|n| format!("{n} eps")));
-            let chip = entry.map(|ix| {
-                let e = &entries[ix];
-                let (bg, fg) = status_badge(&e.user_status);
-                let mut text = status_label(&e.user_status).to_string();
-                if e.user_progress > 0 && e.user_status != "COMPLETED" {
-                    text = format!("{text} {}/{}", e.user_progress, e.episodes.map_or("?".into(), |n| n.to_string()));
-                }
-                (shape.line(&text, 10., FontWeight::SEMIBOLD), bg, fg)
-            });
-            let left = width - chip.as_ref().map_or(0., |(l, ..)| f32::from(l.width) + 18.);
-            let facts = if chip.is_none() { format!("Not in list · {}", facts.join(" · ")) } else { facts.join(" · ") };
-            let cover = entry.map(|ix| entries[ix].cover_image.clone()).or(m.cover_image.clone()).unwrap_or_default();
-            let face = Face {
-                label: heads
-                    .get(&m.id)
-                    .map(|h| shape.line(relation_label(graph, *h, m.id), 10., FontWeight::SEMIBOLD)),
-                title: shape.two_lines(&m.title_romaji, 12., FontWeight::MEDIUM, width),
-                chip,
-                facts: shape.cut(&facts, 10., FontWeight::NORMAL, left.max(20.)),
-                cover: optimized_cover_url(&cover, false),
-                entry,
-            };
-            (m.id, face)
-        })
-        .collect()
-}
-
-// -------------------------------------------------------------------------------------------------
-// Painting
-
-struct CardPicture {
-    x: f32,
-    y: f32,
-    shown: f32,
-    hover: f32,
-    dim: f32,
-    cover: Option<(Arc<RenderImage>, f32)>,
-    label: Option<Line>,
-    title: Vec<Line>,
-    chip: Option<(Line, Hsla, Hsla)>,
-    facts: Line,
-    on_list: bool,
-    root: bool,
-    badge: Option<Line>,
-    over: bool,
-}
-
-struct PathPicture {
-    segs: Vec<Seg>,
-    kind: Option<SagaLinkKind>,
-    arrow: bool,
-    alpha: f32,
-}
-
-struct Picture {
-    vx: f32,
-    vy: f32,
-    scale: f32,
-    /// Step between font sizes, 0 for exact ones
-    grain: f32,
-    cards: Vec<CardPicture>,
-    paths: Vec<PathPicture>,
-    texts: Vec<(f32, f32, Line, Hsla)>,
-    more: Vec<(f32, f32, Line)>,
-    here: Option<Line>,
-}
-
-fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
-    Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
-}
-
-/// Paints a line shaped at 100 % at `scale`, its top left corner at `(x, y)`, in a row `row` high (100 %).
-fn text(line: &LineLayout, x: f32, y: f32, row: f32, scale: f32, grain: f32, color: Hsla, window: &mut Window) {
-    let device = window.scale_factor();
-    let exact = f32::from(line.font_size) * scale;
-    if exact * device < MIN_GLYPH_PX {
-        // Too small to read: a bar as long as the text
-        let h = (exact * 0.4).max(0.7);
-        let bar = rect(x, y + (row * scale - h) / 2., f32::from(line.width) * scale, h);
-        window.paint_quad(fill(bar, color.opacity(0.45)));
-        return;
-    }
-    let font_size = if grain > 0. {
-        ((exact.ln() / grain).round() * grain).exp()
-    } else {
-        (exact * 4.).round() / 4.
-    };
-    let (ascent, descent) = (f32::from(line.ascent), f32::from(line.descent).abs());
-    let baseline = y + ((row - ascent - descent) / 2. + ascent) * scale;
-    for run in &line.runs {
-        for glyph in run.glyphs.iter() {
-            let at = point(px(x + f32::from(glyph.position.x) * scale), px(baseline + f32::from(glyph.position.y) * scale));
-            let _ = if glyph.is_emoji {
-                window.paint_emoji(at, run.font_id, glyph.id, px(font_size))
-            } else {
-                window.paint_glyph(at, run.font_id, glyph.id, px(font_size), color)
-            };
-        }
-    }
-}
-
-impl Picture {
-    fn paint(self, area: Bounds<Pixels>, window: &mut Window) {
-        let (ox, oy) = (f32::from(area.origin.x) + self.vx, f32::from(area.origin.y) + self.vy);
-        let (s, grain) = (self.scale, self.grain);
-        // A layer is for things that don't overlap (one draw order, fewer batches): fine for dots and
-        // lines, not for cards, where the text must stay above its background
-        window.paint_layer(|window| self.dots(area, window));
-        window.paint_layer(|window| {
-            for p in &self.paths {
-                p.paint(ox, oy, s, window);
+    let face = |n: &tora_core::sync::SagaNode| {
+        let m = &n.media;
+        let entry = entries.get(m.id);
+        let mut facts: Vec<String> = Vec::new();
+        facts.extend(m.format.as_deref().map(enum_label));
+        facts.extend(m.year.map(|y| y.to_string()));
+        facts.extend(m.episodes.filter(|n| *n > 1).map(|n| format!("{n} eps")));
+        let chip = entry.map(|e| {
+            let (bg, fg) = status_badge(&e.user_status);
+            let mut text = status_label(&e.user_status).to_string();
+            if e.user_progress > 0 && e.user_status != Status::Completed.id() {
+                text = format!("{text} {}/{}", e.user_progress, e.episodes.map_or("?".into(), |n| n.to_string()));
             }
+            (shape.line(&text, 10., FontWeight::SEMIBOLD), bg, fg)
         });
-        for (x, y, line, color) in &self.texts {
-            text(line, ox + x * s, oy + y * s, 14., s, grain, *color, window);
-        }
-        for (x, y, line) in &self.more {
-            let b = rect(ox + x * s, oy + y * s, CARD_W * s, MORE_H * s);
-            let mut q = fill(b, c(BG_PRIMARY)).corner_radii(px(8. * s)).border_widths(px(1.));
-            q.border_color = c(BORDER_SUBTLE);
-            window.paint_quad(q);
-            let left = (CARD_W - f32::from(line.width)) / 2.;
-            text(line, ox + (x + left) * s, oy + y * s, MORE_H, s, grain, c(TEXT_SECONDARY), window);
-        }
-        for card in &self.cards {
-            card.paint(ox, oy, s, grain, self.here.as_ref(), window);
-        }
-    }
-
-    /// The dotted background; every second dot once they get close.
-    fn dots(&self, area: Bounds<Pixels>, window: &mut Window) {
-        let mut gap = 22. * self.scale;
-        while gap < 18. {
-            gap *= 2.;
-        }
-        let (w, h) = (f32::from(area.size.width), f32::from(area.size.height));
-        let (ox, oy) = (f32::from(area.origin.x), f32::from(area.origin.y));
-        let color = c(BORDER_SUBTLE);
-        let mut y = self.vy.rem_euclid(gap);
-        while y < h {
-            let mut x = self.vx.rem_euclid(gap);
-            while x < w {
-                window.paint_quad(fill(rect(ox + x, oy + y, 1.3, 1.3), color));
-                x += gap;
-            }
-            y += gap;
-        }
-    }
-}
-
-impl PathPicture {
-    fn paint(&self, ox: f32, oy: f32, s: f32, window: &mut Window) {
-        let (color, width, dash): (u32, f32, &[f32]) = match self.kind {
-            Some(SagaLinkKind::Chain) => (ACCENT, 2., &[]),
-            Some(SagaLinkKind::Parent) => (TEXT_SECONDARY, 1.5, &[]),
-            Some(SagaLinkKind::Summary) => (TEXT_SECONDARY, 1.5, &[6., 4.]),
-            Some(SagaLinkKind::Weak) => (TEXT_MUTED, 1.5, &[2., 4.]),
-            Some(SagaLinkKind::Alternative) => (TEXT_SECONDARY, 1.5, &[10., 3., 2., 3.]),
-            None => (TEXT_MUTED, 2., &[2., 6.]),
+        let left = width - chip.as_ref().map_or(0., |(l, ..)| f32::from(l.width) + 18.);
+        let facts = facts.join(" · ");
+        let facts = if chip.is_none() { format!("Not in list · {facts}") } else { facts };
+        let cover = entry.map(|e| e.cover_image.clone()).or(m.cover_image.clone()).unwrap_or_default();
+        let label = heads.get(&m.id).map(|head| {
+            let text = edges.get(&edge_key(*head, m.id)).map_or("Related".into(), |e| words::relation_of(e, *head));
+            shape.cut(&text, 10., FontWeight::SEMIBOLD, width)
+        });
+        let face = Face {
+            label,
+            title: shape.two_lines(&title_of(m, cx), 12., FontWeight::MEDIUM, width),
+            chip,
+            facts: shape.cut(&facts, 10., FontWeight::NORMAL, left.max(20.)),
+            cover: optimized_cover_url(&cover, false),
+            on_list: entry.is_some(),
+            end: !n.walked,
         };
-        let color = ca(color, self.alpha);
-        let at = |x: f32, y: f32| point(px(ox + x * s), px(oy + y * s));
-        let mut path = PathBuilder::stroke(px((width * s).max(0.75)));
-        if !dash.is_empty() {
-            path = path.dash_array(&dash.iter().map(|d| px(d * s)).collect::<Vec<_>>());
-        }
-        for seg in &self.segs {
-            match *seg {
-                Seg::Move(x, y) => path.move_to(at(x, y)),
-                Seg::Line(x, y) => path.line_to(at(x, y)),
-                Seg::Quad(c, e) => path.curve_to(at(e[0], e[1]), at(c[0], c[1])),
-                Seg::Cubic(a, b, e) => path.cubic_bezier_to(at(e[0], e[1]), at(a[0], a[1]), at(b[0], b[1])),
-            }
-        }
-        if let Ok(path) = path.build() {
-            window.paint_path(path, color);
-        }
-        // Snake lines always arrive sideways
-        if let (true, [.., from, Seg::Line(x, y)]) = (self.arrow, self.segs.as_slice()) {
-            let from_x = match *from {
-                Seg::Move(x, _) | Seg::Line(x, _) => x,
-                Seg::Quad(_, e) | Seg::Cubic(_, _, e) => e[0],
-            };
-            let d = if *x > from_x { -1. } else { 1. };
-            let mut head = PathBuilder::fill();
-            head.move_to(at(*x, *y));
-            head.line_to(at(x + 11. * d, y - 5.));
-            head.line_to(at(x + 11. * d, y + 5.));
-            head.close();
-            if let Ok(head) = head.build() {
-                window.paint_path(head, color);
-            }
-        }
+        (m.id, face)
+    };
+    graph.nodes.iter().map(face).collect()
+}
+
+/// The kinds of lines, in the legend's words.
+const LEGEND: [(Option<SagaLinkKind>, &str); 6] = [
+    (Some(SagaLinkKind::Chain), "Prequel → sequel"),
+    (Some(SagaLinkKind::Parent), "Parent story, side story"),
+    (Some(SagaLinkKind::Summary), "Summary, compilation"),
+    (Some(SagaLinkKind::Alternative), "Alternative version"),
+    (Some(SagaLinkKind::Weak), "Spin-off, other, same characters"),
+    (None, "Next in order, without a direct link"),
+];
+
+/// A panel floating over the board.
+fn float() -> gpui::Div {
+    div()
+        .absolute()
+        .rounded(px(12.))
+        .bg(ca(BG_SECONDARY, 0.96))
+        .border_1()
+        .border_color(c(BORDER_SUBTLE))
+        .shadow_md()
+}
+
+impl SagaView {
+    fn legend(&self) -> impl IntoElement {
+        let row = |(kind, label): (Option<SagaLinkKind>, &'static str)| {
+            let sample = canvas(|_, _, _| (), move |area, _, window, _| {
+                let y = f32::from(area.size.height) / 2.;
+                let segs = vec![Seg::Move(2., y), Seg::Line(34., y)];
+                let line = PathPicture { segs, kind, arrow: false, alpha: 1. };
+                line.paint(area.origin.x.into(), area.origin.y.into(), 1., window);
+            });
+            div().flex().items_center().gap(px(8.)).child(sample.w(px(36.)).h(px(10.)).flex_none()).child(label)
+        };
+        float()
+            .bottom(px(54.))
+            .right(px(12.))
+            .w(px(270.))
+            .p(px(12.))
+            .occlude()
+            .flex()
+            .flex_col()
+            .gap(px(7.))
+            .text_size(px(11.))
+            .text_color(c(TEXT_SECONDARY))
+            .children(LEGEND.map(row))
+            .child(div().pt(px(4.)).text_size(px(10.5)).text_color(c(TEXT_MUTED)).child(
+                "Drag to move, wheel or pinch to zoom, Shift+wheel to move sideways. \
+                 \u{201c}+ Links\u{201d} on a card reads its links too.",
+            ))
+    }
+
+    /// The pointed anime's links in words.
+    fn hover_panel(&self, cx: &App) -> Option<impl IntoElement> {
+        let id = self.hovered.filter(|_| self.drag.is_none())?;
+        let graph = self.graph()?;
+        let links: Vec<_> = graph.edges.iter().filter(|e| e.a == id || e.b == id).collect();
+        let row = |e: &&tora_core::sync::SagaEdge| {
+            let other = self.media(if e.a == id { e.b } else { e.a })?;
+            Some(
+                div()
+                    .flex()
+                    .gap(px(5.))
+                    .text_size(px(11.))
+                    .text_color(c(TEXT_MUTED))
+                    .child(div().flex_none().text_color(c(TEXT_SECONDARY)).child(format!("{}:", words::relation_of(e, id))))
+                    .child(div().min_w_0().truncate().child(title_of(other, cx))),
+            )
+        };
+        let more = links.len().saturating_sub(8);
+        Some(
+            float()
+                .bottom(px(12.))
+                .left(px(12.))
+                .max_w(px(360.))
+                .px(px(12.))
+                .py(px(8.))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .pb(px(2.))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(self.media(id).map(|m| title_of(m, cx)).unwrap_or_default()),
+                )
+                .children(links.iter().take(8).filter_map(row))
+                .when(more > 0, |el| {
+                    el.child(div().text_size(px(11.)).text_color(c(TEXT_MUTED)).child(format!("and {more} more")))
+                }),
+        )
+    }
+
+    fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let order = store::prefs(cx).saga_order;
+        let hidden = store::prefs(cx).saga_hidden.clone();
+        let graph = self.graph();
+        let title = graph.and_then(|g| self.media(g.title_id)).or(self.media(self.root)).map(|m| title_of(m, cx));
+        let title = title.or_else(|| store::list(cx).get(self.root).map(|a| session(cx).titles().title(a).to_string()));
+        let words = graph.map(|g| {
+            let entries: Vec<_> = g.nodes.iter().filter_map(|n| store::list(cx).get(n.media.id)).collect();
+            let done = entries.iter().filter(|e| e.user_status == Status::Completed.id()).count();
+            format!("{} anime · {} on your list · {done} completed", g.nodes.len(), entries.len())
+        });
+        let sources = graph.map(|g| source_chips(&g.sources[..g.sources.len().min(2)], cx)).unwrap_or_default();
+        let formats = graph.map(|g| words::formats(g)).unwrap_or_default();
+        let format = |(format, n): (String, usize)| {
+            let off = hidden.contains(&format);
+            let label = if format == "UNKNOWN" { "Unknown".to_string() } else { enum_label(&format) };
+            format_chip(&format, format!("{label} {n}"), off)
+                .tooltip(tip(format!("{} {label}", if off { "Show" } else { "Hide" })))
+                .on_click(move |_, _, cx| {
+                    prefs::edit(cx, |p| {
+                        if off { p.saga_hidden.retain(|f| *f != format) } else { p.saga_hidden.push(format.clone()) }
+                    })
+                })
+        };
+        let formats: Vec<_> = if formats.len() > 1 { formats.into_iter().map(format).collect() } else { Vec::new() };
+        // Room for Back on the left and Close on the right, which the sheet draws
+        div()
+            .flex_none()
+            .bg(c(BG_SECONDARY))
+            .border_b_1()
+            .border_color(c(BORDER_SUBTLE))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .h(px(60.))
+                    .pl(px(108.))
+                    .pr(px(62.))
+                    .child(icon("network").size(px(19.)).text_color(c(ACCENT)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(5.))
+                                    .text_size(px(14.))
+                                    .child(div().min_w_0().truncate().font_weight(FontWeight::BOLD).children(title))
+                                    .child(div().flex_none().text_color(c(TEXT_MUTED)).child("· Saga")),
+                            )
+                            .children(words.map(|w| div().text_size(px(11.)).text_color(c(TEXT_MUTED)).truncate().child(w))),
+                    )
+                    .child(div().flex().gap(px(6.)).max_w(px(300.)).overflow_hidden().children(sources))
+                    .child(segmented(
+                        "saga-order",
+                        [(Order::Story, "Story order".into()), (Order::Release, "Release order".into())],
+                        &order,
+                        |order, cx| prefs::edit(cx, |p| p.saga_order = order),
+                    ))
+                    .child(if self.loading {
+                        div().size(px(26.)).flex().items_center().justify_center().child(Spinner::new()).into_any_element()
+                    } else {
+                        icon_button("saga-refresh", "refresh-cw", format!("Refresh from {}", session(cx).tracker_name()))
+                            .on_click(cx.listener(|this, _, _, cx| this.again(true, cx)))
+                            .into_any_element()
+                    }),
+            )
+            .when(!formats.is_empty(), |el| {
+                el.child(div().flex().flex_wrap().gap(px(6.)).px(px(18.)).pb(px(10.)).children(formats))
+            })
+    }
+
+    /// What is missing from the board, and how to get it.
+    fn notice(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let graph = self.graph()?;
+        let tracker = session(cx).tracker_name();
+        let (text, button) = if graph.error.is_some() || self.error.is_some() {
+            (format!("{tracker} can't be reached: this is what was stored."), Some("Retry"))
+        } else if graph.more && !self.loading {
+            ("Part of this saga isn't loaded yet.".to_string(), Some("Load more"))
+        } else if graph.unwalked > 0 {
+            (format!("{} more linked anime are left out.", graph.unwalked), None)
+        } else {
+            return None;
+        };
+        Some(
+            div().absolute().top(px(12.)).left_0().right_0().flex().justify_center().child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(12.))
+                    .py(px(6.))
+                    .rounded_full()
+                    .occlude()
+                    .bg(c(BG_SECONDARY))
+                    .border_1()
+                    .border_color(c(BORDER_SUBTLE))
+                    .shadow_md()
+                    .text_size(px(11.5))
+                    .text_color(c(TEXT_SECONDARY))
+                    .child(icon("triangle-alert").size(px(13.)).text_color(c(AMBER_400)))
+                    .child(text)
+                    .children(button.map(|b| {
+                        text_button("saga-again", b).on_click(cx.listener(|this, _, _, cx| this.again(false, cx)))
+                    })),
+            ),
+        )
     }
 }
 
-impl CardPicture {
-    fn paint(&self, ox: f32, oy: f32, s: f32, grain: f32, here: Option<&Line>, window: &mut Window) {
-        // Real scaling, around the card's middle: everything below is painted by this function anyway
-        let grow = (0.9 + 0.1 * self.shown) * (1. + 0.03 * self.hover);
-        let k = s * grow;
-        let grain = if grow == 1. { grain } else { grain.max(FONT_STEP) };
-        let x0 = ox + (self.x + CARD_W / 2.) * s - CARD_W / 2. * k;
-        let y0 = oy + (self.y + CARD_H / 2.) * s - CARD_H / 2. * k;
-        let (w, h) = (CARD_W * k, CARD_H * k);
-        let radius = 12. * k;
-        let body = rect(x0, y0, w, h);
-        if self.root {
-            let ring = 4. * k;
-            let mut q = fill(rect(x0 - ring, y0 - ring, w + 2. * ring, h + 2. * ring), c(BG_PRIMARY))
-                .corner_radii(px(radius + ring))
-                .border_widths(px((2. * k).max(1.)));
-            q.border_color = c(ACCENT);
-            window.paint_quad(q);
-        }
-        let mut q = fill(body, c(BG_SECONDARY)).corner_radii(px(radius)).border_widths(px(1.));
-        q.border_color = mix(c(BORDER_SUBTLE), ca(ACCENT, 0.7), self.hover);
-        window.paint_quad(q);
-
-        let pad = 8. * k;
-        let cover = rect(x0 + pad, y0 + pad, 48. * k, h - 2. * pad);
-        window.paint_quad(fill(cover, c(BG_TERTIARY)).corner_radii(px(6. * k)));
-        if let Some((image, alpha)) = &self.cover {
-            paint_cover(cover, image, Corners::all(px(6. * k)), 1. + 0.05 * self.hover, window);
-            if *alpha < 1. {
-                window.paint_quad(fill(cover, ca(BG_TERTIARY, 1. - alpha)).corner_radii(px(6. * k)));
+fn format_chip(id: &str, text: String, off: bool) -> Stateful<gpui::Div> {
+    div()
+        .id(gpui::SharedString::from(format!("format-{id}")))
+        .role(gpui::Role::CheckBox)
+        .aria_label(text.clone())
+        .aria_selected(!off)
+        .px(px(9.))
+        .py(px(2.))
+        .rounded_full()
+        .border_1()
+        .text_size(px(11.))
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .map(|el| {
+            if off {
+                el.border_color(c(BORDER_SUBTLE)).text_color(c(TEXT_MUTED)).line_through().opacity(0.65)
+            } else {
+                el.border_color(ca(ACCENT, 0.4)).bg(ca(ACCENT, 0.12)).text_color(c(ACCENT))
             }
-        }
+        })
+        .hover(|s| s.border_color(c(ACCENT)).opacity(1.))
+        .child(text)
+}
 
-        let left = x0 + 66. * k;
-        let mut y = y0 + pad;
-        if let Some(label) = &self.label {
-            text(label, left, y, 14., k, grain, c(ACCENT), window);
-            y += 14. * k;
-        }
-        for line in &self.title {
-            text(line, left, y, 16.5, k, grain, c(TEXT_PRIMARY), window);
-            y += 16.5 * k;
-        }
-        let foot = y0 + h - pad - 15. * k;
-        let mut fx = left;
-        if let Some((line, bg, fg)) = &self.chip {
-            let cw = (f32::from(line.width) + 12.) * k;
-            window.paint_quad(fill(rect(fx, foot, cw, 15. * k), *bg).corner_radii(px(4. * k)));
-            text(line, fx + 6. * k, foot, 15., k, grain, *fg, window);
-            fx += cw + 6. * k;
-        }
-        text(&self.facts, fx, foot, 15., k, grain, c(TEXT_MUTED), window);
-
-        // GPUI fades elements, not parts of a canvas: a veil of the background does the same here
-        let rest = if self.on_list || self.root { 0. } else { 0.25 * (1. - self.hover) };
-        let veil = (1. - self.shown).max(self.dim * 0.7).max(rest);
-        if veil > 0.005 {
-            window.paint_quad(fill(body, ca(BG_PRIMARY, veil)).corner_radii(px(radius)));
-        }
-
-        if let Some(badge) = &self.badge {
-            let bw = (f32::from(badge.width) + 8.).max(20.);
-            let (bx, by) = (x0 - 8. * k, y0 - 8. * k);
-            let color = mix(c(BG_PRIMARY), c(ACCENT), self.shown * (1. - 0.6 * self.dim));
-            window.paint_quad(fill(rect(bx, by, bw * k, 20. * k), color).corner_radii(px(10. * k)));
-            let tx = bx + (bw - f32::from(badge.width)) / 2. * k;
-            text(badge, tx, by, 20., k, grain, ca(0xffffff, self.shown * (1. - 0.6 * self.dim)), window);
-        }
-        if let (true, Some(here)) = (self.root, here) {
-            let hw = f32::from(here.width) + 12.;
-            let (bx, by) = (x0 + w - (hw + 12.) * k, y0 - 9. * k);
-            window.paint_quad(fill(rect(bx, by, hw * k, 15. * k), c(ACCENT)).corner_radii(px(8. * k)));
-            text(here, bx + 6. * k, by, 15., k, grain, c(0xffffff), window);
-        }
+impl Focusable for SagaView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
     }
 }
 
 impl Render for SagaView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.open && self.sheet.resting() {
-            if self.board.take().is_some() {
-                // The board's covers go with it
-                self.covers = cx.new(|cx| CoverCache::new(160, cx));
-            }
-            self.clock.stop();
-            return div().into_any_element();
-        }
-        probe::saga_rendered();
+        crate::dev::probe::saga_rendered();
         let mut dt = self.clock.tick();
         if cx.reduce_motion() {
             dt = 10.;
@@ -1021,108 +1036,70 @@ impl Render for SagaView {
         on |= fading;
         // The board's size is known after its first paint
         on |= self.board.as_ref().is_some_and(|b| !b.placed);
-        // Closed: one more frame takes the sheet out, or it would stay there unseen and keep the mouse
-        if on || !self.open {
+        if on {
             window.request_animation_frame();
         } else {
             self.clock.stop();
         }
 
-        let shown = self.sheet.get().clamp(0., 1.);
         let bounds = self.bounds.clone();
-        let subtitle = match &self.board {
-            Some(b) => {
-                let listed = b.faces.values().filter(|f| f.entry.is_some()).count();
-                let made_up = if b.made_up { " · invented links (no relations stored for this anime)" } else { "" };
-                format!("{} anime · {} on your list{made_up}", b.graph.nodes.len(), listed)
-            }
-            None => "Building the saga…".into(),
-        };
-        let story = self.board.as_ref().is_none_or(|b| b.order == Order::Story);
-        let bar = h_flex()
-            .h(px(57.))
-            .flex_shrink_0()
-            .px(px(16.))
-            .gap(px(12.))
-            .bg(c(BG_SECONDARY))
-            .border_b_1()
-            .border_color(c(BORDER_SUBTLE))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::BOLD)
-                            .truncate()
-                            .child(format!("{} · Saga", self.title)),
-                    )
-                    .child(div().text_size(px(11.)).text_color(c(TEXT_MUTED)).truncate().child(subtitle)),
-            )
-            .child(
-                TabBar::new("saga-order")
-                    .segmented()
-                    .selected_index(if story { 0 } else { 1 })
-                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                        this.set_order(if *ix == 0 { Order::Story } else { Order::Release }, cx)
-                    }))
-                    .children([Tab::new().label("Story order"), Tab::new().label("Release order")]),
-            )
-            .child(
-                Button::new("saga-close")
-                    .ghost()
-                    .icon(IconName::Close)
-                    .tooltip("Close (Esc)")
-                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
-            );
-        let zoom = h_flex()
-            .absolute()
+        let view = cx.weak_entity();
+        let empty = self.board.is_none().then(|| {
+            let content = if self.loading {
+                div().flex().flex_col().items_center().gap(px(12.)).child(Spinner::new()).child("Building the saga…")
+            } else {
+                let error = self.error.clone().unwrap_or_default();
+                let error = crate::model::format::unreachable(&error).unwrap_or(error);
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(icon("triangle-alert").size(px(24.)).text_color(c(AMBER_400)))
+                    .child(if error.is_empty() { "The saga could not be loaded.".to_string() } else { error })
+                    .child(text_button("saga-retry", "Try again").on_click(cx.listener(|this, _, _, cx| this.again(false, cx))))
+            };
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(13.))
+                .text_color(c(TEXT_MUTED))
+                .child(content)
+        });
+        let percent = format!("{}%", (self.scale.get() * 100.).round());
+        let zoom = float()
             .bottom(px(12.))
             .right(px(12.))
             .p(px(4.))
-            .gap(px(4.))
-            .rounded(px(12.))
-            .bg(ca(BG_SECONDARY, 0.95))
-            .border_1()
-            .border_color(c(BORDER_SUBTLE))
+            .flex()
+            .items_center()
+            .gap(px(3.))
             .occlude()
             .child(
-                Button::new("zoom-out")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Minus)
+                icon_button("zoom-out", "minus", "Zoom out")
                     .on_click(cx.listener(|this, _, _, cx| this.zoom_at(1. / 1.2, None, cx))),
             )
+            .child(div().w(px(40.)).text_center().text_size(px(11.)).text_color(c(TEXT_MUTED)).child(percent))
             .child(
-                div()
-                    .w(px(40.))
-                    .text_center()
-                    .text_size(px(11.))
-                    .text_color(c(TEXT_MUTED))
-                    .child(format!("{}%", (self.scale.get() * 100.).round())),
+                icon_button("zoom-in", "plus", "Zoom in").on_click(cx.listener(|this, _, _, cx| this.zoom_at(1.2, None, cx))),
             )
             .child(
-                Button::new("zoom-in")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Plus)
-                    .on_click(cx.listener(|this, _, _, cx| this.zoom_at(1.2, None, cx))),
+                icon_button("zoom-fit", "maximize-2", "Fit the window").on_click(cx.listener(|this, _, _, cx| this.fit(cx))),
             )
             .child(
-                Button::new("zoom-fit")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Maximize)
-                    .tooltip("Fit to window")
-                    .on_click(cx.listener(|this, _, _, cx| this.fit(cx))),
+                icon_button("zoom-root", "crosshair", "Back to the anime you came from")
+                    .on_click(cx.listener(|this, _, _, cx| this.center(this.scale.target().max(0.6), cx))),
             )
             .child(
-                Button::new("zoom-root")
-                    .ghost()
-                    .small()
-                    .label("Center")
-                    .on_click(cx.listener(|this, _, _, cx| this.center(1., cx))),
+                icon_button("saga-legend", "info", "Legend")
+                    .when(self.legend, |el| el.text_color(c(ACCENT)).bg(ca(ACCENT, 0.12)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.legend = !this.legend;
+                        cx.notify();
+                    })),
             );
         let cursor = if self.drag.as_ref().is_some_and(|d| d.moved) {
             CursorStyle::ClosedHand
@@ -1131,16 +1108,15 @@ impl Render for SagaView {
         } else {
             CursorStyle::OpenHand
         };
-        v_flex()
+        div()
             .id("saga")
-            .absolute()
-            .left_0()
-            .top(px(24. * (1. - shown)))
+            .key_context("Saga")
+            .track_focus(&self.focus)
             .size_full()
-            .opacity(shown)
-            .occlude()
+            .flex()
+            .flex_col()
             .bg(c(BG_PRIMARY))
-            .child(bar)
+            .child(self.toolbar(cx))
             .child(
                 div()
                     .id("saga-board")
@@ -1149,14 +1125,29 @@ impl Render for SagaView {
                     .min_h_0()
                     .overflow_hidden()
                     .cursor(cursor)
+                    .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                        if !over && this.hovered.take().is_some() {
+                            cx.notify();
+                        }
+                    }))
                     .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| this.wheel(e, cx)))
+                    .on_pinch(cx.listener(|this, e: &PinchEvent, _, cx| this.pinch(e, cx)))
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, _| this.press(e)))
+                    .on_mouse_down(MouseButton::Right, cx.listener(|this, e, window, cx| this.menu(e, window, cx)))
                     .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.moved(e, cx)))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, e: &MouseUpEvent, _, cx| this.release(e, cx)))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|this, e: &MouseUpEvent, _, cx| this.release(e, cx)))
                     .child(
                         canvas(
-                            move |b, _, _| bounds.set(b),
+                            move |b, _, cx| {
+                                // Another size: the board fits its shape to it on the next frame
+                                if bounds.replace(b).size != b.size {
+                                    let view = view.clone();
+                                    cx.defer(move |cx| {
+                                        let _ = view.update(cx, |_, cx| cx.notify());
+                                    });
+                                }
+                            },
                             move |b, _, window, _| {
                                 if let Some(picture) = picture {
                                     picture.paint(b, window);
@@ -1165,8 +1156,11 @@ impl Render for SagaView {
                         )
                         .size_full(),
                     )
+                    .children(empty)
+                    .children(self.notice(cx))
+                    .children(self.hover_panel(cx))
+                    .when(self.legend, |el| el.child(self.legend()))
                     .child(zoom),
             )
-            .into_any_element()
     }
 }

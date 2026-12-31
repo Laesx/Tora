@@ -3,7 +3,7 @@
 use std::sync::{Arc, LazyLock};
 
 use gpui::{
-    div, img, prelude::*, px, AnyView, App, Div, ElementId, Hsla, Image, ImageFormat, Pixels, SharedString, Stateful, Window,
+    div, img, prelude::*, px, AnyView, App, Div, ElementId, FontWeight, Hsla, Image, ImageFormat, Pixels, SharedString, Stateful, Window,
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::Icon;
@@ -164,4 +164,47 @@ pub fn icon_button(id: impl Into<ElementId>, name: &'static str, label: impl Int
         .hover(|s| s.bg(c(BG_TERTIARY)).text_color(c(TEXT_PRIMARY)))
         .tooltip(tip(label))
         .child(icon(name).size(px(14.)))
+}
+
+/// A few choices next to each other, one of them on.
+pub fn segmented<T: Clone + PartialEq + 'static>(
+    id: &'static str,
+    choices: impl IntoIterator<Item = (T, SharedString)>,
+    now: &T,
+    pick: impl Fn(T, &mut App) + Clone + 'static,
+) -> Div {
+    let choices = choices.into_iter().enumerate().map(|(i, (value, label))| {
+        let on = value == *now;
+        let pick = pick.clone();
+        div()
+            .id((id, i))
+            .role(gpui::Role::RadioButton)
+            .aria_label(label.clone())
+            .aria_selected(on)
+            .px(px(10.))
+            .py(px(4.))
+            .rounded(px(7.))
+            .text_size(px(12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .cursor_pointer()
+            .map(|el| {
+                if on {
+                    el.bg(c(ACCENT)).text_color(c(ON_ACCENT))
+                } else {
+                    el.text_color(c(TEXT_SECONDARY)).hover(|s| s.text_color(c(TEXT_PRIMARY)))
+                }
+            })
+            .child(label)
+            .when(!on, |el| el.on_click(move |_, _, cx| pick(value.clone(), cx)))
+    });
+    div()
+        .flex()
+        .flex_none()
+        .gap(px(2.))
+        .p(px(3.))
+        .rounded(px(10.))
+        .bg(c(BG_PRIMARY))
+        .border_1()
+        .border_color(c(BORDER_SUBTLE))
+        .children(choices)
 }

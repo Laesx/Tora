@@ -6,13 +6,13 @@ use gpui::{div, prelude::*, px, App, Context, Div, ExternalPaths, FontWeight, Sh
 use gpui_component::tooltip::Tooltip;
 use tora_core::db::LibraryFolder;
 
-use super::{button, segmented, Group, Row, Settings};
+use super::{button, Group, Row, Settings};
 use crate::model::dates::now_unix;
 use crate::model::format::{bytes, plural, relative};
 use crate::store::{self, session, Tone};
 use crate::ui::dialogs::ask;
 use crate::ui::theme::*;
-use crate::ui::widgets::icon;
+use crate::ui::widgets::{icon, segmented};
 
 pub fn browse(cx: &mut App) {
     let options = gpui::PathPromptOptions { files: false, directories: true, multiple: true, prompt: Some("Add".into()) };

@@ -84,6 +84,32 @@ pub fn build(ids: Vec<i64>, menu: PopupMenu, window: &mut Window, cx: &mut Conte
     }
 }
 
+/// The menu of an anime that may not be on the list (yet).
+pub fn build_any(id: i64, title: String, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
+    if crate::store::list(cx).get(id).is_some() {
+        return build(vec![id], menu, window, cx);
+    }
+    let add = |status: Status, label: &'static str| {
+        PopupMenuItem::new(label)
+            .icon(icon(status_icon(status)).text_color(status_color(status.id())))
+            .on_click(move |_, _, cx| list::add(id, status, cx))
+    };
+    let tracker = session(cx).tracker_name();
+    let copied = title.clone();
+    menu.min_w(gpui::px(230.))
+        .label(title)
+        .item(add(Status::Planning, "Add to Plan to Watch"))
+        .item(add(Status::Current, "Add to Watching"))
+        .item(add(Status::Completed, "Add as Completed"))
+        .separator()
+        .item(item("maximize-2", "Open Page", move |_, cx| nav::open_sheet(Sheet::Anime(id), cx)))
+        .item(item("network", "View Saga", move |_, cx| nav::open_sheet(Sheet::Saga(id), cx)))
+        .item(item("external-link", format!("Open on {tracker}"), move |_, cx| actions::open_page(id, cx)))
+        .item(item("copy", "Copy Title", move |_, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone()))
+        }))
+}
+
 fn single(id: i64, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
     let Some(a) = crate::store::list(cx).get(id).cloned() else { return menu };
     let next = actions::next_episode(id, cx).unwrap_or(1);

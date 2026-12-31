@@ -5,12 +5,12 @@ use gpui_component::color_picker::ColorPicker;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::Sizable as _;
 
-use super::{segmented, switch, Group, Row, Settings};
+use super::{switch, Group, Row, Settings};
 use crate::model::dates::{now_unix, DateStyle, DATE_LOCALES, TIME_FORMATS};
 use crate::model::titles::TitleLanguage;
 use crate::store::{self, prefs, session};
 use crate::ui::theme::*;
-use crate::ui::widgets::icon;
+use crate::ui::widgets::{icon, segmented};
 
 /// Uses a theme with its own accent. While Tora follows a light system, a light one becomes the system's.
 pub fn use_theme(preset: &'static Preset, cx: &mut App) {

@@ -5,6 +5,7 @@ pub mod anime_menu;
 pub mod detail;
 pub mod media_card;
 pub mod palette;
+pub mod saga;
 pub mod settings;
 pub mod sheet;
 pub mod watchlist;

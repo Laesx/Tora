@@ -19,8 +19,10 @@ const BLOCK_GAP: f32 = 56.;
 const BLOCK_HEADER: f32 = 40.;
 const MAX_SATELLITES: usize = 4;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Order {
+    #[default]
     Story,
     Release,
 }
@@ -101,24 +103,35 @@ struct Unit {
     height: f32,
 }
 
-fn units_of(graph: &SagaGraph, line: usize, order: Order, expanded: &HashSet<i64>, nodes: &HashMap<i64, &SagaNode>) -> Vec<Unit> {
+fn units_of(
+    graph: &SagaGraph,
+    line: usize,
+    order: Order,
+    expanded: &HashSet<i64>,
+    nodes: &HashMap<i64, &SagaNode>,
+    visible: &impl Fn(i64) -> bool,
+) -> Vec<Unit> {
     let mut units: Vec<Unit> = graph.lines[line]
         .columns
         .iter()
-        .map(|col| {
-            let expandable = col.satellites.len() > MAX_SATELLITES;
-            let shown = if expanded.contains(&col.head) { col.satellites.len() } else { MAX_SATELLITES };
-            let satellites: Vec<i64> = col.satellites.iter().copied().take(shown).collect();
-            Unit {
-                head: col.head,
+        .filter_map(|col| {
+            // A hidden main anime leaves its place to the first one that hung off it
+            let mut left = std::iter::once(col.head).chain(col.satellites.iter().copied()).filter(|id| visible(*id));
+            let head = left.next()?;
+            let all: Vec<i64> = left.collect();
+            let expandable = all.len() > MAX_SATELLITES;
+            let shown = if expanded.contains(&col.head) { all.len() } else { MAX_SATELLITES };
+            let satellites: Vec<i64> = all.iter().copied().take(shown).collect();
+            Some(Unit {
+                head,
                 key: col.head,
-                hidden: col.satellites.len() - satellites.len(),
+                hidden: all.len() - satellites.len(),
                 expandable,
                 height: CARD_H
                     + satellites.len() as f32 * (CARD_H + SAT_GAP)
                     + if expandable { SAT_GAP + MORE_H } else { 0. },
                 satellites,
-            }
+            })
         })
         .collect();
     if order == Order::Release {
@@ -153,11 +166,19 @@ fn curve(a: &Card, b: &Card) -> Vec<Seg> {
     vec![Seg::Move(ax, y1), Seg::Cubic([ax, y1 + c], [bx, y2 - c], [bx, y2])]
 }
 
-pub fn layout(graph: &SagaGraph, order: Order, aspect: f32, expanded: &HashSet<i64>) -> Layout {
+/// `visible`: anime to show; the one the saga was opened from always is.
+pub fn layout(
+    graph: &SagaGraph,
+    order: Order,
+    aspect: f32,
+    expanded: &HashSet<i64>,
+    visible: impl Fn(&SagaNode) -> bool,
+) -> Layout {
     let nodes: HashMap<i64, &SagaNode> = graph.nodes.iter().map(|n| (n.media.id, n)).collect();
     let edges: HashMap<(i64, i64), &SagaEdge> = graph.edges.iter().map(|e| (edge_key(e.a, e.b), e)).collect();
+    let visible = |id: i64| id == graph.root || nodes.get(&id).is_some_and(|n| visible(n));
     let lines: Vec<Vec<Unit>> =
-        (0..graph.lines.len()).map(|i| units_of(graph, i, order, expanded, &nodes)).collect();
+        (0..graph.lines.len()).map(|i| units_of(graph, i, order, expanded, &nodes, &visible)).collect();
     let max_units = lines.iter().map(Vec::len).max().unwrap_or(1).max(1);
 
     // As many columns per row as makes the board's shape closest to the window's

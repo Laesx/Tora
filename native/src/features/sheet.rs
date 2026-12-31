@@ -4,6 +4,7 @@ use gpui::{div, prelude::*, px, App, Context, Entity, FocusHandle, Focusable, Fo
 
 use crate::app::keymap;
 use crate::features::anime::AnimePage;
+use crate::features::saga::SagaView;
 use crate::model::navigation::{Direction, Sheet};
 use crate::store::{self, nav, Store};
 use crate::ui::motion::{Clock, Spring, SHEET};
@@ -17,6 +18,7 @@ pub struct SheetHost {
     fade: Spring,
     clock: Clock,
     page: Entity<AnimePage>,
+    saga: Entity<SagaView>,
 }
 
 impl SheetHost {
@@ -24,7 +26,8 @@ impl SheetHost {
         store::follow(&[Store::Session], cx);
         cx.observe_in(&store::nav_entity(cx), window, |this, _, window, cx| this.follow(window, cx)).detach();
         let page = cx.new(|cx| AnimePage::new(false, window, cx));
-        let mut this = Self { shown: None, open: false, fade: Spring::at(0.), clock: Clock::default(), page };
+        let saga = cx.new(SagaView::new);
+        let mut this = Self { shown: None, open: false, fade: Spring::at(0.), clock: Clock::default(), page, saga };
         this.follow(window, cx);
         this
     }
@@ -39,12 +42,22 @@ impl SheetHost {
         match wanted {
             Some(sheet) => {
                 self.shown = Some(sheet);
-                if let Sheet::Anime(id) = sheet {
-                    self.page.update(cx, |p, cx| p.show(id, window, cx));
+                match sheet {
+                    Sheet::Anime(id) => {
+                        self.saga.update(cx, |s, _| s.leave());
+                        self.page.update(cx, |p, cx| p.show(id, window, cx));
+                    }
+                    Sheet::Saga(id) => {
+                        self.page.update(cx, |p, cx| p.leave(cx));
+                        self.saga.update(cx, |s, cx| s.show(id, cx));
+                    }
                 }
                 window.focus(&self.focus_handle(cx), cx);
             }
-            None => self.page.update(cx, |p, cx| p.leave(cx)),
+            None => {
+                self.page.update(cx, |p, cx| p.leave(cx));
+                self.saga.update(cx, |s, _| s.leave());
+            }
         }
         cx.notify();
     }
@@ -56,7 +69,10 @@ impl SheetHost {
 
 impl Focusable for SheetHost {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.page.focus_handle(cx)
+        match self.shown {
+            Some(Sheet::Saga(_)) => self.saga.focus_handle(cx),
+            _ => self.page.focus_handle(cx),
+        }
     }
 }
 
@@ -107,7 +123,10 @@ impl Render for SheetHost {
             .occlude()
             .opacity(shown)
             .bg(c(BG_PRIMARY))
-            .child(self.page.clone())
+            .map(|el| match self.shown {
+                Some(Sheet::Saga(_)) => el.child(self.saga.clone()),
+                _ => el.child(self.page.clone()),
+            })
             .child(
                 div()
                     .absolute()
