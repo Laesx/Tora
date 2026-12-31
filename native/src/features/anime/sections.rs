@@ -43,7 +43,7 @@ fn section_icon(section: Section) -> &'static str {
         Section::Staff => "clapperboard",
         Section::Recommendations => "thumbs-up",
         Section::Following => "user-check",
-        Section::History => "history",
+        Section::History => "clock",
         Section::More => "sticky-note",
     }
 }

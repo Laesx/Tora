@@ -9,6 +9,7 @@ pub mod activity;
 pub mod events;
 pub mod list;
 pub mod nav;
+pub mod playing;
 pub mod prefs;
 pub mod session;
 
@@ -26,6 +27,7 @@ use crate::app::identity::Dirs;
 use activity::Activity;
 use list::ListStore;
 use nav::Nav;
+use playing::Playing;
 use prefs::Prefs;
 use session::Session;
 
@@ -35,6 +37,7 @@ pub struct Stores {
     pub session: Entity<Session>,
     pub activity: Entity<Activity>,
     pub nav: Entity<Nav>,
+    pub playing: Entity<Playing>,
 }
 
 impl Global for Stores {}
@@ -65,11 +68,13 @@ pub fn init(core: Arc<AppCore>, events: UnboundedReceiver<CoreEvent>, cx: &mut A
         session: cx.new(|_| Session::default()),
         activity: cx.new(|_| Activity::default()),
         nav: cx.new(|_| Nav::default()),
+        playing: cx.new(|_| Playing::default()),
     };
     cx.set_global(stores);
     events::listen(events, cx);
     session::load(cx);
     list::load(cx);
+    playing::load(cx);
 }
 
 pub fn ready(cx: &App) -> bool {
@@ -104,6 +109,14 @@ pub fn nav(cx: &App) -> &Nav {
     cx.global::<Stores>().nav.read(cx)
 }
 
+pub fn playing(cx: &App) -> &Playing {
+    cx.global::<Stores>().playing.read(cx)
+}
+
+pub fn playing_entity(cx: &App) -> Entity<Playing> {
+    cx.global::<Stores>().playing.clone()
+}
+
 /// A store a view can follow.
 #[derive(Clone, Copy)]
 pub enum Store {
@@ -112,6 +125,7 @@ pub enum Store {
     Nav,
     Prefs,
     Activity,
+    Playing,
 }
 
 /// Redraws the view when one of the stores changes. Reading a store while rendering is not enough: a
@@ -124,6 +138,7 @@ pub fn follow<V: 'static>(stores: &[Store], cx: &mut gpui::Context<V>) {
             Store::Nav => cx.observe(&nav_entity(cx), |_, _, cx| cx.notify()),
             Store::Prefs => cx.observe(&prefs_entity(cx), |_, _, cx| cx.notify()),
             Store::Activity => cx.observe(&activity_entity(cx), |_, _, cx| cx.notify()),
+            Store::Playing => cx.observe(&playing_entity(cx), |_, _, cx| cx.notify()),
         }
         .detach();
     }

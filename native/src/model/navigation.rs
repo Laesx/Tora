@@ -61,8 +61,7 @@ impl Tab {
     /// The roadmap phase that brings it; `None` when it is here
     pub fn arrives_in(self) -> Option<u8> {
         match self {
-            Self::Watchlist => None,
-            Self::NowPlaying => Some(4),
+            Self::Watchlist | Self::NowPlaying => None,
             Self::Seasons | Self::Search | Self::Schedule | Self::History | Self::Stats => Some(5),
             Self::Torrents => Some(6),
         }

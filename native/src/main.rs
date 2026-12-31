@@ -134,6 +134,7 @@ fn main() {
     application.on_reopen(window::show);
     application.run(move |cx: &mut App| {
         gpui_component::init(cx);
+        app::notify::init(cx);
         store::init_prefs(&launch.dirs, cx);
         cx.set_global(launch);
         ui::theme::apply(&ui::theme::PRESETS[0], ui::theme::PRESETS[0].accent, cx);

@@ -200,6 +200,7 @@ impl Panels {
         let page = self.page.unwrap_or_else(|| pages.iter().position(|(_, to)| next <= *to).unwrap_or(0)).min(pages.len() - 1);
 
         let title = actions::title(a.id, cx);
+        let playing = store::playing(cx).episode_of(a.id);
         let (from, to) = pages[page];
         let cells = (from..=to).map(|ep| {
             let file = files.get(&ep);
@@ -207,6 +208,7 @@ impl Panels {
             let away = file.is_some_and(|f| offline.contains(&f.folder_id));
             let copies = copies.get(&ep).copied().unwrap_or(0);
             let (bg, fg, border) = match (file.is_some(), watched) {
+                _ if playing == Some(ep) => (c(ACCENT), c(ON_ACCENT), c(ACCENT)),
                 _ if away => (ca(BG_TERTIARY, 0.5), c(TEXT_MUTED), ca(TEXT_MUTED, 0.5)),
                 (true, false) => (ca(ACCENT, 0.18), c(ACCENT), ca(ACCENT, 0.6)),
                 (true, true) => (ca(EMERALD_500, 0.16), c(EMERALD_400), ca(EMERALD_500, 0.45)),
@@ -214,6 +216,7 @@ impl Panels {
                 (false, false) => (c(BG_TERTIARY), c(TEXT_MUTED), c(BORDER_SUBTLE)),
             };
             let tip = match (file.is_some(), away, copies) {
+                _ if playing == Some(ep) => format!("Episode {ep} is playing"),
                 (_, true, _) => format!("Episode {ep}: its folder is offline"),
                 (true, _, n) if n > 1 => format!("Play episode {ep} ({n} releases)"),
                 (true, ..) => format!("Play episode {ep}"),

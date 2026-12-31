@@ -25,7 +25,7 @@ impl SheetHost {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         store::follow(&[Store::Session], cx);
         cx.observe_in(&store::nav_entity(cx), window, |this, _, window, cx| this.follow(window, cx)).detach();
-        let page = cx.new(|cx| AnimePage::new(false, window, cx));
+        let page = cx.new(|cx| AnimePage::new(None, window, cx));
         let saga = cx.new(SagaView::new);
         let mut this = Self { shown: None, open: false, fade: Spring::at(0.), clock: Clock::default(), page, saga };
         this.follow(window, cx);

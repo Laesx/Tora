@@ -245,14 +245,19 @@ pub fn apply(changed: Vec<AnimeEntry>, removed: &[i64], cx: &mut App) {
 
 /// Reads these entries again (their files changed).
 pub fn reload(ids: Vec<i64>, cx: &mut App) {
+    reload_then(ids, |_| {}, cx);
+}
+
+pub fn reload_then(ids: Vec<i64>, done: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     if ids.is_empty() {
         return;
     }
-    run(cx, |core| async move { core.blocking(move |db| db.get_anime_entries_by_ids(&ids)).await }, |entries, cx| {
+    run(cx, |core| async move { core.blocking(move |db| db.get_anime_entries_by_ids(&ids)).await }, move |entries, cx| {
         if let Ok(entries) = entries {
             // Only those on the list: an anime deleted meanwhile doesn't come back
             let known = entries.into_iter().filter(|a| super::list(cx).get(a.id).is_some()).collect();
             apply(known, &[], cx);
+            done(cx);
         }
     });
 }

@@ -8,7 +8,7 @@ use tora_core::library::progress::{ScanProgress, ScanResult};
 use tora_core::sync::SyncSummary;
 
 use super::activity::{self, End};
-use super::{list, nav, session, toast, Tone};
+use super::{list, nav, playing, session, toast, Tone};
 use crate::model::dates::now_unix;
 use crate::model::format::{duration_ms, unreachable};
 use crate::model::scores::ScoreFormat;
@@ -31,7 +31,7 @@ pub fn listen(mut events: UnboundedReceiver<CoreEvent>, cx: &mut App) {
 fn handle(event: CoreEvent, cx: &mut App) {
     match event {
         CoreEvent::LibraryChanged(summary) => {
-            list::reload(summary.changed_anime_ids, cx);
+            playing::library_changed(summary.changed_anime_ids, cx);
             // Their file counts, seen only there; opening Settings reads them again
             if super::nav(cx).settings {
                 session::reload_folders(cx);
@@ -92,11 +92,11 @@ fn handle(event: CoreEvent, cx: &mut App) {
         CoreEvent::RelationsUpdated { last_modified } => {
             toast(cx, Tone::Info, format!("Anime relations updated ({last_modified})"));
         }
+        CoreEvent::PlaybackChanged(now) => playing::changed(now.map(|s| *s), cx),
+        CoreEvent::PlaybackScrobbled(session) => playing::scrobbled(&session, cx),
+        CoreEvent::NowPlayingLabel(label) => playing::set_label(label, cx),
         // Their screens come in later phases (docs/native-ui-roadmap.md)
-        CoreEvent::PlaybackChanged(_)
-        | CoreEvent::PlaybackScrobbled(_)
-        | CoreEvent::NowPlayingLabel(_)
-        | CoreEvent::TorrentFeedsRefreshed { .. }
+        CoreEvent::TorrentFeedsRefreshed { .. }
         | CoreEvent::TorrentsAutoDownloaded(_)
         | CoreEvent::HistoryProgress(_)
         | CoreEvent::HistoryUpdated { .. } => {}

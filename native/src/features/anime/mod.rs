@@ -1,6 +1,6 @@
 //! Everything about one anime: the page over a tab, and what Now Playing shows under its playback.
 
-mod hero;
+pub mod hero;
 mod sections;
 
 use std::collections::{HashMap, HashSet};
@@ -16,6 +16,7 @@ use tora_core::trackers::{FollowingPage, MediaDetails, MediaMetadata, MediaRelat
 use hero::Slots;
 
 use crate::features::detail::Panels;
+use crate::features::nowplaying::{self, NowPlaying};
 use crate::model::anime_page::{columns, Section};
 use crate::model::details::split_relations;
 use crate::store::{self, session, Store, Tone};
@@ -70,8 +71,8 @@ struct Flight {
 
 pub struct AnimePage {
     id: Option<i64>,
-    /// Shown by Now Playing, under its playback
-    playing: bool,
+    /// Shown by Now Playing: its playback is in the hero, its link panel below
+    playing: Option<Entity<NowPlaying>>,
     /// Newest last
     pages: Vec<(i64, AnimePageData)>,
     /// The account they belong to
@@ -95,8 +96,9 @@ pub struct AnimePage {
 }
 
 impl AnimePage {
-    pub fn new(playing: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        store::follow(&[Store::List, Store::Session], cx);
+    pub fn new(playing: Option<Entity<NowPlaying>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Playing too: the episode is marked
+        store::follow(&[Store::List, Store::Session, Store::Playing], cx);
         // A section that was opened may need something that wasn't fetched
         cx.observe(&store::prefs_entity(cx), |this, _, cx| {
             this.fetch(Refresh::No, cx);
@@ -357,7 +359,10 @@ impl Render for AnimePage {
             };
             return frame.child(content);
         };
-        let slots = Slots::default();
+        let (slots, below, footer) = match &self.playing {
+            Some(playing) => (nowplaying::slots(cx), playing.read(cx).link_panel(), nowplaying::window_title(cx)),
+            None => (Slots::default(), None, None),
+        };
         let width = crate::app::shell::page_width(window, cx);
         let inner = width - PAD * 2.;
         let hero = self.hero(&anime, width, slots, window, cx);
@@ -392,9 +397,11 @@ impl Render for AnimePage {
                                 .flex()
                                 .flex_col()
                                 .gap(px(GAP))
+                                .children(below)
                                 .children(stale)
                                 .children(related)
-                                .child(div().flex().items_start().gap(px(GAP)).children(columns)),
+                                .child(div().flex().items_start().gap(px(GAP)).children(columns))
+                                .children(footer),
                         ),
                     ),
             )

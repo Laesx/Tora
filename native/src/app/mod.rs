@@ -7,6 +7,7 @@ pub mod identity;
 pub mod import;
 pub mod keymap;
 pub mod logger;
+pub mod notify;
 pub mod shell;
 pub mod sidebar;
 pub mod single_instance;

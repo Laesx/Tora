@@ -16,6 +16,8 @@ use super::activity_cards::ActivityCards;
 use super::keymap::{self, *};
 use super::sidebar::{self, Sidebar};
 use crate::features::anime_menu;
+use crate::features::nowplaying::banner::{self, Banner};
+use crate::features::nowplaying::NowPlaying;
 use crate::features::palette::{self, Palette};
 use crate::features::settings::Settings;
 use crate::features::detail::{self, Drawer};
@@ -42,6 +44,8 @@ pub struct Shell {
     covers: Entity<CoverCache>,
     list: Entity<ListView>,
     toolbar: Entity<Toolbar>,
+    banner: Entity<Banner>,
+    now_playing: Entity<NowPlaying>,
     sheet: Entity<SheetHost>,
     drawer: Entity<Drawer>,
     settings: Entity<Settings>,
@@ -107,13 +111,15 @@ pub fn show_shortcuts(window: &mut Window, cx: &mut App) {
 
 impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        store::follow(&[Store::Nav, Store::Prefs, Store::Session], cx);
+        store::follow(&[Store::Nav, Store::Prefs, Store::Session, Store::Playing], cx);
         Self {
             sidebar: cx.new(Sidebar::new),
             cards: cx.new(ActivityCards::new),
             covers: cx.new(|cx| CoverCache::new(96, cx)),
             list: cx.new(ListView::new),
             toolbar: cx.new(|cx| Toolbar::new(window, cx)),
+            banner: cx.new(Banner::new),
+            now_playing: cx.new(|cx| NowPlaying::new(window, cx)),
             sheet: cx.new(|cx| SheetHost::new(window, cx)),
             drawer: cx.new(|cx| Drawer::new(window, cx)),
             settings: cx.new(|cx| Settings::new(window, cx)),
@@ -193,6 +199,9 @@ impl Shell {
 
     fn page(&self, window: &Window, cx: &App) -> gpui::AnyElement {
         let tab = store::nav(cx).tab;
+        if tab == Tab::NowPlaying {
+            return self.now_playing.clone().cached(StyleRefinement::default().size_full()).into_any_element();
+        }
         match tab.arrives_in() {
             Some(phase) => empty(
                 "hammer",
@@ -275,7 +284,11 @@ impl Shell {
             return self.list.update(cx, |_, cx| cx.notify());
         }
         let behind = store::nav(cx).palette || store::nav(cx).settings;
-        let panels = [self.drawer.read(cx).panels.clone(), self.sheet.read(cx).page().read(cx).panels().clone()];
+        let panels = [
+            self.drawer.read(cx).panels.clone(),
+            self.sheet.read(cx).page().read(cx).panels().clone(),
+            self.now_playing.read(cx).page().read(cx).panels().clone(),
+        ];
         if !behind && panels.iter().any(|p| p.update(cx, |p, cx| p.close_calendar(cx))) {
             return self.focus_page(window, cx);
         }
@@ -297,6 +310,8 @@ impl Shell {
         } else if nav.sheet.is_some() {
             nav::close_sheet(cx);
             self.focus_page(window, cx);
+        } else if nav.tab == Tab::NowPlaying && self.now_playing.update(cx, |p, cx| p.back(cx)) {
+            self.focus_page(window, cx);
         } else if !store::list(cx).selection.is_empty() {
             list::select(cx, |s| s.clear());
         } else if !store::list(cx).view.search.is_empty() {
@@ -311,6 +326,7 @@ impl Shell {
         let page = match nav.sheet {
             Some(_) if !nav.settings => self.sheet.focus_handle(cx),
             _ if nav.on_list() => self.list.focus_handle(cx),
+            _ if nav.tab == Tab::NowPlaying && !nav.settings => self.now_playing.focus_handle(cx),
             _ => self.focus.clone(),
         };
         window.focus(&page, cx);
@@ -460,15 +476,27 @@ impl Render for Shell {
                     .child(self.sidebar.clone().cached(region(Some(sidebar::WIDTH))))
                     .child(
                         div()
-                            .relative()
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .overflow_hidden()
-                            .pr(px(docked_width(window, cx)))
-                            .child(self.page(window, cx))
-                            .child(self.sheet.clone().cached(StyleRefinement::default().absolute().inset_0()))
-                            .child(self.drawer.clone().cached(sheet(detail::WIDTH))),
+                            .flex()
+                            .flex_col()
+                            .when(banner::shown(cx), |el| {
+                                let strip = StyleRefinement::default().w_full().h(px(banner::HEIGHT)).flex_none();
+                                el.child(self.banner.clone().cached(strip))
+                            })
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .w_full()
+                                    .overflow_hidden()
+                                    .pr(px(docked_width(window, cx)))
+                                    .child(self.page(window, cx))
+                                    .child(self.sheet.clone().cached(StyleRefinement::default().absolute().inset_0()))
+                                    .child(self.drawer.clone().cached(sheet(detail::WIDTH))),
+                            ),
                     ),
             )
             .child(div().absolute().left(px(sidebar::WIDTH + 16.)).bottom(px(16.)).child(self.cards.clone()))

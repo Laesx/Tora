@@ -12,6 +12,7 @@ pub mod filters;
 pub mod format;
 pub mod fuzzy;
 pub mod navigation;
+pub mod playing;
 pub mod releases;
 pub mod rows;
 pub mod scores;

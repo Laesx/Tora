@@ -49,7 +49,7 @@ pub fn badge(text: impl Into<SharedString>, color: Hsla) -> Div {
         .text_color(color)
         .text_size(px(11.))
         .font_weight(FontWeight::SEMIBOLD)
-        .child(text.into())
+        .children(Some(text.into()).filter(|t: &SharedString| !t.is_empty()))
 }
 
 /// The one thing to do (`strong`), or the others next to it.
@@ -217,7 +217,7 @@ impl AnimePage {
             })
             .child(badge(enum_label(&a.format), c(TEXT_SECONDARY)).bg(ca(BG_TERTIARY, 0.9)))
             .children(a.average_score.filter(|n| *n > 0).map(|n| {
-                badge(format!("{n}%"), c(AMBER_400)).child(icon("star").size(px(11.)).text_color(c(AMBER_400)))
+                badge("", c(AMBER_400)).child(icon("star").size(px(11.)).text_color(c(AMBER_400))).child(format!("{n}%"))
             }));
 
         let line = slots.line.unwrap_or_else(|| {
@@ -339,7 +339,7 @@ impl AnimePage {
                 .items_start()
                 .gap(px(24.))
                 .px(px(24.))
-                .pt(px(if self.playing { 40. } else { 104. }))
+                .pt(px(if self.playing.is_some() { 64. } else { 104. }))
                 .child(cover)
                 .child(
                     div()
