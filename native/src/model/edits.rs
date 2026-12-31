@@ -78,6 +78,14 @@ pub fn parse(text: &str, a: &AnimeEntry, format: ScoreFormat) -> Option<Edit> {
     Some(Edit::Status(status))
 }
 
+/// Where a text may split into an anime's name and an edit: "frieren score 8" → ("frieren", "score 8"). The
+/// longest edit first ("plan to watch").
+pub fn splits(text: &str) -> Vec<(&str, &str)> {
+    let mut spaces: Vec<usize> = text.char_indices().rev().filter(|(_, c)| *c == ' ').map(|(i, _)| i).take(3).collect();
+    spaces.reverse();
+    spaces.into_iter().map(|i| (text[..i].trim(), text[i..].trim())).filter(|(a, b)| !a.is_empty() && !b.is_empty()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,5 +122,16 @@ mod tests {
         assert_eq!(ten("score"), None);
         assert_eq!(ten("play"), None);
         assert_eq!(Edit::Score(80.).label(ScoreFormat::Point10), "Set score to 8/10");
+    }
+
+    #[test]
+    fn an_edit_after_a_name() {
+        let a = entry(1, "Show");
+        let found = |text: &str| splits(text).into_iter().find_map(|(name, edit)| Some((name.to_string(), parse(edit, &a, ScoreFormat::Point10)?)));
+        assert_eq!(found("frieren score 8"), Some(("frieren".into(), Edit::Score(80.))));
+        assert_eq!(found("sora no oto plan to watch"), Some(("sora no oto".into(), Edit::Status(Status::Planning))));
+        assert_eq!(found("frieren +1"), Some(("frieren".into(), Edit::Progress(1))));
+        assert_eq!(found("score 8"), None);
+        assert_eq!(found("sora no oto"), None);
     }
 }

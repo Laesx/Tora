@@ -90,6 +90,11 @@ fn entries_of(progress: &SyncProgress) -> Option<usize> {
 }
 
 impl Activity {
+    /// A scan of the whole library is running (the watcher's own small ones don't count).
+    pub fn scanning(&self) -> bool {
+        self.scan.as_ref().is_some_and(|s| s.progress.result.is_none() && s.progress.kind != tora_core::library::progress::ScanKind::Folders)
+    }
+
     /// Starts what is due later. A new timer replaces the work's last one.
     fn arm(&mut self, cx: &mut Context<Self>) {
         for (i, next) in [self.scan_next.take(), self.sync_next.take()].into_iter().enumerate() {

@@ -56,6 +56,8 @@ pub struct Data {
     pub keys: BTreeMap<String, String>,
     /// Anime opened from the palette, newest first
     pub recent: Vec<i64>,
+    /// Commands run from it, newest first
+    pub recent_commands: Vec<String>,
 }
 
 impl Default for Data {
@@ -73,6 +75,7 @@ impl Default for Data {
             drawer_docked: false,
             keys: BTreeMap::new(),
             recent: Vec::new(),
+            recent_commands: Vec::new(),
         }
     }
 }

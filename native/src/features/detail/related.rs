@@ -64,9 +64,9 @@ impl Drawer {
                 )
                 .map(|el| match entry {
                     Some(e) => {
-                        let (_, color) = status_badge(&e.user_status);
+                        let (badge, text) = status_badge(&e.user_status);
                         let total = e.episodes.map_or("?".to_string(), |n| n.to_string());
-                        el.child(tag(format!("{} {}/{total}", status_label(&e.user_status), e.user_progress), color))
+                        el.child(tag(format!("{} {}/{total}", status_label(&e.user_status), e.user_progress), text).bg(badge))
                             .on_click(move |_, _, cx| {
                                 list::select(cx, |s| s.only(id));
                                 nav::open_drawer(id, cx)

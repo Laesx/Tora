@@ -1,4 +1,506 @@
+//! Settings: a sheet over the window with its sections, and one search over all of them.
+
+mod appearance;
+mod library;
+mod shortcuts;
+mod tracker;
+
+use gpui::{
+    div, prelude::*, px, AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, FontWeight,
+    ScrollHandle, SharedString, Stateful, Subscription, Window,
+};
+use gpui_component::color_picker::{ColorPickerEvent, ColorPickerState};
+use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::Sizable as _;
+
+use crate::model::fuzzy::{Query, Record};
+use crate::store::{self, nav, session, Store};
+use crate::ui::covers::CoverCache;
+use crate::ui::theme::*;
+use crate::ui::widgets::icon;
+
+pub use appearance::use_theme;
+
 /// Index of the Tracker section
-pub const TRACKER: usize = 1;
+pub const TRACKER: usize = Section::Tracker as usize;
 /// Index of the Library section
-pub const LIBRARY: usize = 2;
+pub const LIBRARY: usize = Section::Library as usize;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Appearance,
+    Tracker,
+    Library,
+    Shortcuts,
+}
+
+impl Section {
+    pub const ALL: [Self; 4] = [Self::Appearance, Self::Tracker, Self::Library, Self::Shortcuts];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Appearance => "Appearance",
+            Self::Tracker => "Tracker",
+            Self::Library => "Library",
+            Self::Shortcuts => "Shortcuts",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Appearance => "palette",
+            Self::Tracker => "user",
+            Self::Library => "hard-drive",
+            Self::Shortcuts => "keyboard",
+        }
+    }
+}
+
+/// An option the search and the palette find by its name and these words.
+pub struct Opt {
+    pub section: Section,
+    pub label: &'static str,
+    pub words: &'static [&'static str],
+}
+
+const fn opt(section: Section, label: &'static str, words: &'static [&'static str]) -> Opt {
+    Opt { section, label, words }
+}
+
+pub const OPTIONS: &[Opt] = &[
+    opt(Section::Appearance, "Theme", &["color", "dark", "light", "appearance"]),
+    opt(Section::Appearance, "Accent color", &["theme", "highlight"]),
+    opt(Section::Appearance, "Follow the system", &["automatic", "dark mode", "light mode", "night"]),
+    opt(Section::Appearance, "Theme while the system is light", &["automatic", "day"]),
+    opt(Section::Appearance, "Title language", &["romaji", "english", "native", "japanese"]),
+    opt(Section::Appearance, "Date format", &["day", "month", "year", "region"]),
+    opt(Section::Appearance, "Clock", &["time", "24h", "12h", "hours"]),
+    opt(Section::Appearance, "Skip openings and endings in time left", &["duration", "op", "ed", "minutes"]),
+    opt(Section::Appearance, "Reopen where I left off", &["start", "launch", "last page"]),
+    opt(Section::Appearance, "Dock the details", &["drawer", "side panel", "wide"]),
+    opt(Section::Tracker, "Accounts", &["sign in", "sign out", "login", "logout", "anilist", "myanimelist", "mal"]),
+    opt(Section::Tracker, "Add an account", &["sign in", "login", "anilist", "myanimelist", "mal"]),
+    opt(Section::Tracker, "Score format", &["rating", "stars", "points"]),
+    opt(Section::Tracker, "What each tracker supports", &["features", "anilist", "myanimelist"]),
+    opt(Section::Library, "Folders", &["library", "files", "episodes", "add", "remove", "drive", "offline"]),
+    opt(Section::Library, "Scan network folders", &["nas", "share", "rclone", "interval", "mount"]),
+    opt(Section::Library, "Rescan", &["scan", "refresh", "files"]),
+];
+
+/// One option: its name and hint on the left, its control on the right, or below when it is `wide`.
+struct Row {
+    label: SharedString,
+    hint: SharedString,
+    control: AnyElement,
+    wide: bool,
+}
+
+impl Row {
+    fn new(label: impl Into<SharedString>, hint: impl Into<SharedString>, control: impl IntoElement) -> Self {
+        Self { label: label.into(), hint: hint.into(), control: control.into_any_element(), wide: false }
+    }
+
+    fn wide(label: impl Into<SharedString>, hint: impl Into<SharedString>, control: impl IntoElement) -> Self {
+        Self { wide: true, ..Self::new(label, hint, control) }
+    }
+
+    fn matches(&self, q: &Query) -> bool {
+        let words = OPTIONS.iter().find(|o| o.label == self.label.as_ref()).map_or(&[][..], |o| o.words);
+        Record::new([self.label.as_ref()], words.iter().copied()).score(q).is_some()
+    }
+}
+
+struct Group {
+    title: &'static str,
+    rows: Vec<Row>,
+}
+
+pub struct Settings {
+    open: bool,
+    section: Section,
+    search: Entity<InputState>,
+    focus: FocusHandle,
+    before: Option<FocusHandle>,
+    scroll: ScrollHandle,
+    covers: Entity<CoverCache>,
+    accent: Entity<ColorPickerState>,
+    /// The shortcut waiting for its new keys
+    recording: Option<shortcuts::Recording>,
+    /// A shortcut that just lost its keys to another one
+    notice: Option<SharedString>,
+    _subscriptions: Vec<Subscription>,
+}
+
+/// A few choices next to each other, one of them on.
+fn segmented<T: Clone + PartialEq + 'static>(
+    id: &'static str,
+    choices: impl IntoIterator<Item = (T, SharedString)>,
+    now: &T,
+    pick: impl Fn(T, &mut App) + Clone + 'static,
+) -> Div {
+    let choices = choices.into_iter().enumerate().map(|(i, (value, label))| {
+        let on = value == *now;
+        let pick = pick.clone();
+        div()
+            .id((id, i))
+            .role(gpui::Role::RadioButton)
+            .aria_label(label.clone())
+            .aria_selected(on)
+            .px(px(10.))
+            .py(px(4.))
+            .rounded(px(7.))
+            .text_size(px(12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .cursor_pointer()
+            .map(|el| {
+                if on {
+                    el.bg(c(ACCENT)).text_color(c(ON_ACCENT))
+                } else {
+                    el.text_color(c(TEXT_SECONDARY)).hover(|s| s.text_color(c(TEXT_PRIMARY)))
+                }
+            })
+            .child(label)
+            .when(!on, |el| el.on_click(move |_, _, cx| pick(value.clone(), cx)))
+    });
+    div()
+        .flex()
+        .flex_none()
+        .gap(px(2.))
+        .p(px(3.))
+        .rounded(px(10.))
+        .bg(c(BG_PRIMARY))
+        .border_1()
+        .border_color(c(BORDER_SUBTLE))
+        .children(choices)
+}
+
+fn switch(id: &'static str, label: &'static str, on: bool, set: impl Fn(bool, &mut App) + 'static) -> impl IntoElement {
+    gpui_component::switch::Switch::new(id)
+        .checked(on)
+        .accessibility_label(label)
+        .on_change(move |on, _, cx| set(*on, cx))
+}
+
+fn button(id: impl Into<gpui::ElementId>, name: &'static str, label: impl Into<SharedString>) -> Stateful<Div> {
+    let label = label.into();
+    div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(label.clone())
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .h(px(28.))
+        .px(px(10.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(c(BORDER_SUBTLE))
+        .bg(c(BG_TERTIARY))
+        .text_size(px(12.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .cursor_pointer()
+        .hover(|s| s.border_color(ca(ACCENT, 0.5)))
+        .child(icon(name).size(px(13.)))
+        .child(label)
+}
+
+impl Settings {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        store::follow(&[Store::Session, Store::Prefs, Store::Activity], cx);
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
+        let accent = cx.new(|cx| ColorPickerState::new(window, cx));
+        let subscriptions = vec![
+            cx.observe_in(&store::nav_entity(cx), window, |this, _, window, cx| this.follow(window, cx)),
+            cx.subscribe(&search, |this, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.scroll.set_offset(gpui::Point::default());
+                    cx.notify();
+                }
+            }),
+            cx.subscribe(&accent, |_, _, event, cx| {
+                if let ColorPickerEvent::Change(Some(color)) = event {
+                    appearance::set_accent(hex_of(*color), cx);
+                }
+            }),
+        ];
+        Self {
+            open: false,
+            section: Section::Appearance,
+            search,
+            focus: cx.focus_handle(),
+            before: None,
+            scroll: ScrollHandle::new(),
+            covers: cx.new(|cx| CoverCache::new(8, cx)),
+            accent,
+            recording: None,
+            notice: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let nav = store::nav(cx);
+        let (open, section, setting) = (nav.settings, nav.settings_section, nav.setting);
+        if open && (!self.open || setting.is_some()) {
+            self.section = Section::ALL[section.min(Section::ALL.len() - 1)];
+            let text = setting.unwrap_or_default();
+            self.search.update(cx, |input, cx| input.set_value(text, window, cx));
+            store::nav_entity(cx).update(cx, |nav, _| nav.setting = None);
+            self.scroll.set_offset(gpui::Point::default());
+        }
+        if open == self.open {
+            return;
+        }
+        self.open = open;
+        self.recording = None;
+        self.notice = None;
+        cx.notify();
+        if open {
+            self.before = window.focused(cx);
+            window.focus(&self.focus, cx);
+            session::reload_accounts(cx);
+            session::reload_folders(cx);
+        } else {
+            let ours = self.focus.contains_focused(window, cx) || window.focused(cx).is_none();
+            if let Some(before) = self.before.take().filter(|_| ours) {
+                window.focus(&before, cx);
+            }
+        }
+    }
+
+    /// Esc: out of a recording or a search first. Returns whether there was one.
+    pub fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.recording.take().is_some() {
+            cx.notify();
+            return true;
+        }
+        if self.search.read(cx).value().is_empty() {
+            return false;
+        }
+        self.search.update(cx, |input, cx| input.set_value("", window, cx));
+        window.focus(&self.focus, cx);
+        cx.notify();
+        true
+    }
+
+    fn groups(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
+        match section {
+            Section::Appearance => self.appearance(window, cx),
+            Section::Tracker => self.tracker(cx),
+            Section::Library => self.library(cx),
+            Section::Shortcuts => self.shortcuts(cx),
+        }
+    }
+
+    fn group(&self, group: Group) -> Div {
+        let last = group.rows.len().saturating_sub(1);
+        let rows = group.rows.into_iter().enumerate().map(|(i, row)| {
+            let text = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(row.label))
+                .when(!row.hint.is_empty(), |el| {
+                    el.child(div().text_size(px(11.5)).text_color(c(TEXT_MUTED)).child(row.hint))
+                });
+            let el = div().px(px(16.)).py(px(11.)).when(i < last, |el| el.border_b_1().border_color(c(BORDER_SUBTLE)));
+            if row.wide {
+                el.flex().flex_col().gap(px(10.)).child(text).child(row.control)
+            } else {
+                el.flex().items_center().justify_between().gap(px(20.)).child(text).child(row.control)
+            }
+        });
+        let rows: Vec<_> = rows.collect();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(div().px(px(4.)).text_size(px(12.)).font_weight(FontWeight::BOLD).text_color(c(TEXT_SECONDARY)).child(group.title))
+            .child(
+                div()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(c(BORDER_SUBTLE))
+                    .bg(ca(BG_TERTIARY, 0.4))
+                    .children(rows),
+            )
+    }
+}
+
+/// `#rrggbb` of a color.
+fn hex_of(color: gpui::Hsla) -> u32 {
+    let rgb = color.to_rgb();
+    let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u32;
+    byte(rgb.r) << 16 | byte(rgb.g) << 8 | byte(rgb.b)
+}
+
+impl Render for Settings {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.open {
+            return div().into_any_element();
+        }
+        let q = Query::new(&self.search.read(cx).value());
+        let mut groups = Vec::new();
+        if q.is_empty() {
+            groups = self.groups(self.section, window, cx);
+        } else {
+            for section in Section::ALL {
+                for mut group in self.groups(section, window, cx) {
+                    group.rows.retain(|r| r.matches(&q));
+                    if !group.rows.is_empty() {
+                        groups.push(group);
+                    }
+                }
+            }
+        }
+        let nothing = groups.is_empty();
+        let groups: Vec<_> = groups.into_iter().map(|g| self.group(g)).collect();
+        let sections = Section::ALL.into_iter().map(|section| {
+            let on = q.is_empty() && section == self.section;
+            div()
+                .id(section.label())
+                .role(gpui::Role::Tab)
+                .aria_label(section.label())
+                .aria_selected(on)
+                .flex()
+                .items_center()
+                .gap(px(9.))
+                .h(px(32.))
+                .px(px(10.))
+                .rounded(px(9.))
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .cursor_pointer()
+                .map(|el| {
+                    if on {
+                        el.bg(ca(ACCENT, 0.16)).text_color(c(ACCENT))
+                    } else {
+                        el.text_color(c(TEXT_SECONDARY)).hover(|s| s.bg(c(BG_TERTIARY)).text_color(c(TEXT_PRIMARY)))
+                    }
+                })
+                .child(icon(section.icon()).size(px(15.)))
+                .child(section.label())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.section = section;
+                    this.recording = None;
+                    this.notice = None;
+                    this.search.update(cx, |input, cx| input.set_value("", window, cx));
+                    this.scroll.set_offset(gpui::Point::default());
+                    cx.notify();
+                }))
+        });
+        let sections: Vec<_> = sections.collect();
+        let size = window.viewport_size();
+        let height = (f32::from(size.height) - 90.).clamp(320., 720.);
+        let panel = div()
+            .track_focus(&self.focus)
+            .id("settings")
+            .role(gpui::Role::Dialog)
+            .aria_label("Settings")
+            .key_context("Settings")
+            .w(px(940.))
+            .max_w_full()
+            .h(px(height))
+            .flex()
+            .rounded(px(18.))
+            .border_1()
+            .border_color(c(BORDER_SUBTLE))
+            .bg(c(BG_SECONDARY))
+            .shadow(vec![BoxShadow {
+                color: ca(0x000000, 0.5),
+                offset: gpui::point(px(0.), px(12.)),
+                blur_radius: px(40.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            .overflow_hidden()
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .w(px(200.))
+                    .flex_none()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .p(px(14.))
+                    .border_r_1()
+                    .border_color(c(BORDER_SUBTLE))
+                    .bg(ca(BG_PRIMARY, 0.5))
+                    .child(div().px(px(4.)).pb(px(8.)).text_size(px(16.)).font_weight(FontWeight::BOLD).child("Settings"))
+                    .child(
+                        div().pb(px(8.)).child(
+                            Input::new(&self.search)
+                                .small()
+                                .cleanable(true)
+                                .prefix(icon("search").size(px(13.)).text_color(c(TEXT_MUTED)))
+                                .aria_label("Search settings"),
+                        ),
+                    )
+                    .children(sections),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(
+                        div()
+                            .id("settings-body")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(22.))
+                                    .p(px(22.))
+                                    .children(groups)
+                                    .when(nothing, |el| {
+                                        el.child(div().text_size(px(13.)).text_color(c(TEXT_MUTED)).child("No setting is called that"))
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("close-settings")
+                            .role(gpui::Role::Button)
+                            .aria_label("Close")
+                            .absolute()
+                            .top(px(12.))
+                            .right(px(14.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(28.))
+                            .rounded(px(8.))
+                            .bg(c(BG_SECONDARY))
+                            .text_color(c(TEXT_SECONDARY))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(c(BG_TERTIARY)).text_color(c(TEXT_PRIMARY)))
+                            .child(icon("x").size(px(16.)))
+                            .on_click(|_, _, cx| nav::close_settings(cx)),
+                    )
+                    .vertical_scrollbar(&self.scroll),
+            );
+        div()
+            .image_cache(self.covers.clone())
+            .id("settings-back")
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(24.))
+            .bg(ca(0x000000, 0.45))
+            .occlude()
+            .on_click(|_, _, cx| nav::close_settings(cx))
+            .child(panel)
+            .into_any_element()
+    }
+}

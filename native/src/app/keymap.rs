@@ -242,6 +242,23 @@ pub fn change(id: &str, keys: Option<String>, cx: &mut App) -> Option<SharedStri
     taken.map(|s| s.label.clone())
 }
 
+/// Every shortcut has its own keys again.
+pub fn reset_all(cx: &mut App) {
+    let before = crate::store::prefs(cx).keys.clone();
+    prefs::edit(cx, |p| p.keys.clear());
+    apply_changes(&before, cx);
+}
+
+/// A pressed key as it is stored: "secondary-s", the same on every system.
+pub fn text_of(key: &Keystroke, cx: &App) -> String {
+    let os = cx.platform_info().os;
+    let text = key.unparse(os);
+    let main = if MAC { "cmd-" } else { "ctrl-" };
+    // Only when it still means the same
+    let portable = text.replacen(main, "secondary-", 1);
+    if Keystroke::parse_with_os(&portable, os).ok().as_ref() == Keystroke::parse_with_os(&text, os).ok().as_ref() { portable } else { text }
+}
+
 fn parse(keys: &str, cx: &App) -> Option<Keystroke> {
     Keystroke::parse_with_os(keys, cx.platform_info().os).ok()
 }

@@ -16,6 +16,8 @@ use super::activity_cards::ActivityCards;
 use super::keymap::{self, *};
 use super::sidebar::{self, Sidebar};
 use crate::features::anime_menu;
+use crate::features::palette::{self, Palette};
+use crate::features::settings::Settings;
 use crate::features::detail::{self, Drawer};
 use crate::features::watchlist::list_view::{set_mode, ListView};
 use crate::features::watchlist::toolbar::{self, Toolbar};
@@ -40,6 +42,8 @@ pub struct Shell {
     list: Entity<ListView>,
     toolbar: Entity<Toolbar>,
     drawer: Entity<Drawer>,
+    settings: Entity<Settings>,
+    palette: Entity<Palette>,
     popups: Entity<PopupHost>,
     focus: FocusHandle,
     hint: Option<Task<()>>,
@@ -109,6 +113,8 @@ impl Shell {
             list: cx.new(ListView::new),
             toolbar: cx.new(|cx| Toolbar::new(window, cx)),
             drawer: cx.new(|cx| Drawer::new(window, cx)),
+            settings: cx.new(|cx| Settings::new(window, cx)),
+            palette: cx.new(|cx| Palette::new(window, cx)),
             popups: popup::host(cx),
             focus: cx.focus_handle(),
             hint: None,
@@ -263,9 +269,13 @@ impl Shell {
         }
         let nav = store::nav(cx);
         if nav.palette {
-            nav::set_palette(false, cx);
+            if !self.palette.update(cx, |p, cx| p.out(window, cx)) {
+                nav::set_palette(false, cx);
+            }
         } else if nav.settings {
-            nav::close_settings(cx);
+            if !self.settings.update(cx, |s, cx| s.back(window, cx)) {
+                nav::close_settings(cx);
+            }
         } else if self.drawer.read(cx).typing(window, cx) {
             // Out of the field first; leaving it saves it
             self.focus_page(window, cx);
@@ -307,7 +317,7 @@ impl Shell {
                 let scope = Scope::TABS[*i].clone();
                 list::show(cx, |v| v.scope = scope);
             })
-            .on_action(|_: &OpenPalette, _, cx| nav::set_palette(!store::nav(cx).palette, cx))
+            .on_action(|_: &OpenPalette, window, cx| palette::toggle(window, cx))
             .on_action(|_: &OpenSettings, _, cx| {
                 if store::nav(cx).settings { nav::close_settings(cx) } else { nav::open_settings(0, cx) }
             })
@@ -367,6 +377,11 @@ pub fn page_width(window: &Window, cx: &App) -> f32 {
 fn docked_width(window: &Window, cx: &App) -> f32 {
     let nav = store::nav(cx);
     if nav.drawer.is_some() && nav.tab == Tab::Watchlist && detail::docked(window, cx) { detail::WIDTH } else { 0. }
+}
+
+/// What lies over the whole window.
+fn over() -> gpui::Div {
+    div().absolute().inset_0().flex()
 }
 
 /// A cached region over the right edge of the page.
@@ -439,13 +454,9 @@ impl Render for Shell {
                     ),
             )
             .child(div().absolute().left(px(sidebar::WIDTH + 16.)).bottom(px(16.)).child(self.cards.clone()))
+            .when(store::nav(cx).settings, |el| el.child(over().child(self.settings.clone().cached(region(None)))))
+            .when(store::nav(cx).palette, |el| el.child(over().child(self.palette.clone().cached(region(None)))))
             .child(self.popups.clone())
             .when(crate::dev::probe::enabled(), |el| el.child(crate::dev::probe::frame_end_marker()))
     }
-}
-
-/// Puts text on the clipboard and says so.
-pub fn copy(text: String, what: &str, cx: &mut App) {
-    cx.write_to_clipboard(ClipboardItem::new_string(text));
-    store::toast(cx, store::Tone::Info, format!("Copied {what}"));
 }

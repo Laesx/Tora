@@ -306,13 +306,24 @@ pub fn startup_scan(cx: &mut App) {
     run(cx, |core| async move { core.quick_scan_library().await }, |_, cx| reload_folders(cx));
 }
 
-pub fn add_folder(path: String, cx: &mut App) {
-    run(cx, |core| async move { core.add_library_folder(path, None).await }, |folders, cx| match folders {
+/// Adds folders to the library, then reads them.
+pub fn add_folders(paths: Vec<String>, cx: &mut App) {
+    let work = |core: std::sync::Arc<tora_core::app::AppCore>| async move {
+        let mut folders = Vec::new();
+        for path in paths {
+            folders = core.add_library_folder(path, None).await?;
+        }
+        Ok(folders)
+    };
+    run(cx, work, |folders, cx| match folders {
         Ok(folders) => {
             edit(cx, |s| s.folders = folders);
             rescan(cx);
         }
-        Err(e) => toast(cx, Tone::Error, format!("The folder could not be added: {e}")),
+        Err(e) => {
+            reload_folders(cx);
+            toast(cx, Tone::Error, format!("The folder could not be added: {e}"));
+        }
     });
 }
 

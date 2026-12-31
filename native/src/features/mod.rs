@@ -2,5 +2,6 @@
 
 pub mod anime_menu;
 pub mod detail;
+pub mod palette;
 pub mod settings;
 pub mod watchlist;

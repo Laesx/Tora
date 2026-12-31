@@ -15,6 +15,8 @@ pub struct Nav {
     pub settings: bool,
     /// The section Settings opens on
     pub settings_section: usize,
+    /// The setting it was opened for (its label), taken by it
+    pub setting: Option<&'static str>,
     history: History,
     /// How far the list is scrolled (the list says so, without a redraw)
     pub scroll: f32,
@@ -114,6 +116,12 @@ pub fn open_settings(section: usize, cx: &mut App) {
         nav.settings = true;
         nav.settings_section = section;
     });
+}
+
+/// Opens Settings on one of its options.
+pub fn open_setting(section: usize, label: &'static str, cx: &mut App) {
+    edit(cx, |nav| nav.setting = Some(label));
+    open_settings(section, cx);
 }
 
 pub fn close_settings(cx: &mut App) {

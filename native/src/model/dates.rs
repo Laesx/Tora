@@ -44,7 +44,6 @@ pub fn now_unix() -> i64 {
     Local::now().timestamp()
 }
 
-/// Today where the user is, as stored: `2026-11-04`
 /// A number below `n`, for things like "open a random anime": the clock is random enough.
 pub fn random(n: usize) -> usize {
     let nanos = Local::now().timestamp_nanos_opt().unwrap_or(0) as u64;
@@ -52,6 +51,7 @@ pub fn random(n: usize) -> usize {
     (nanos.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 33) as usize % n.max(1)
 }
 
+/// Today where the user is, as stored: `2026-11-04`
 pub fn today_iso() -> String {
     Local::now().date_naive().to_string()
 }

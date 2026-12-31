@@ -23,7 +23,7 @@ pub struct Sidebar {
     _menu_closed: Option<Subscription>,
 }
 
-fn tab_icon(tab: Tab) -> &'static str {
+pub fn tab_icon(tab: Tab) -> &'static str {
     match tab {
         Tab::NowPlaying => "circle-play",
         Tab::Watchlist => "list",
