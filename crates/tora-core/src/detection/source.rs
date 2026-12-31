@@ -37,6 +37,14 @@ pub fn for_this_system() -> std::sync::Arc<dyn PlaybackSource> {
     std::sync::Arc::new(AnisthesiaSource)
 }
 
+/// The players that source knows. A player missing from the settings counts as on.
+pub fn known_players() -> Vec<PlayerDefinition> {
+    #[cfg(target_os = "macos")]
+    return super::open_files::players();
+    #[cfg(not(target_os = "macos"))]
+    super::anisthesia::default_players()
+}
+
 /// Asked every few seconds, on a blocking thread.
 pub trait PlaybackSource: Send + Sync {
     /// What an enabled player has open now. The media stays the same while its player is paused.

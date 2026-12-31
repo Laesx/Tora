@@ -24,6 +24,19 @@ const PLAYERS: &[(&str, &str, &str)] = &[
     ("movist-pro", "Movist Pro", "Movist Pro"),
 ];
 
+pub fn players() -> Vec<PlayerDefinition> {
+    let player = |(id, name, executable): &(&str, &str, &str)| PlayerDefinition {
+        id: id.to_string(),
+        name: name.to_string(),
+        executables: vec![executable.to_string()],
+        window_classes: Vec::new(),
+        title_prefixes: Vec::new(),
+        title_suffixes: Vec::new(),
+        enabled: true,
+    };
+    PLAYERS.iter().map(player).collect()
+}
+
 const PROX_FDTYPE_VNODE: u32 = 1;
 const PROC_PIDLISTFDS: c_int = 1;
 const PROC_PIDFDVNODEPATHINFO: c_int = 2;

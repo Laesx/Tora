@@ -11,7 +11,8 @@ use tora_core::app::{AppCore, CoreConfig};
 
 use super::identity::{self, Dirs};
 use super::import;
-use super::window::{set_stage, Stage};
+use super::tray;
+use super::window::{self, set_stage, Stage};
 use crate::model::format::plural;
 use crate::store::{self, nav, session, Tone};
 use crate::ui::theme::*;
@@ -22,6 +23,8 @@ use crate::ui::widgets::{icon, mark};
 pub struct Launch {
     pub dirs: Dirs,
     pub runtime: tokio::runtime::Handle,
+    /// Started with the computer: the settings say whether a window opens
+    pub quiet: bool,
 }
 
 impl Global for Launch {}
@@ -41,21 +44,30 @@ pub fn begin(cx: &mut App) {
         let events = Arc::new(move |event| {
             let _ = tx.unbounded_send(event);
         });
-        AppCore::start_with_source(config, handle, events, tora_core::detection::source::for_this_system())
+        let core = AppCore::start_with_source(config, handle, events, tora_core::detection::source::for_this_system())?;
+        // Known before anything shows: the theme, and whether a window opens at all
+        let settings = core.db.get_settings().map_err(|e| e.to_string())?;
+        Ok((core, settings))
     });
     cx.spawn(async move |cx| {
         let started = started.await.unwrap_or_else(|e| Err(format!("It stopped unexpectedly: {e}")));
         cx.update(|cx| match started {
-            Ok(core) => {
+            Ok((core, settings)) => {
                 store::init(core, rx, cx);
+                session::set_settings(settings.clone(), cx);
+                tray::init(&settings, cx);
                 crate::features::nowplaying::mini::init(cx);
                 restore_page(cx);
                 set_stage(Stage::Running, cx);
                 session::startup_scan(cx);
+                if cx.global::<Launch>().quiet && !tray::starts_hidden(&settings) {
+                    window::show(cx);
+                }
             }
             Err(e) => {
                 log::error!(target: "app", "Tora can't start: {e}");
                 set_stage(Stage::Problem { title: "Tora can't open its library".into(), details: e, can_start: true }, cx);
+                window::show(cx);
             }
         });
     })

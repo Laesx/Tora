@@ -60,7 +60,13 @@ impl Main {
                 cx.defer(session::apply_theme);
             }
         });
-        let mut this = Self { content: Content::Opening, _subscriptions: vec![stage, bounds, appearance] };
+        let visibility = window.observe_window_visibility(|visibility, window, cx| {
+            // Windows only reports minimized ones
+            if cfg!(windows) && !visibility.is_visible() && super::tray::takes_minimized(cx) {
+                window.remove_window();
+            }
+        });
+        let mut this = Self { content: Content::Opening, _subscriptions: vec![stage, bounds, appearance, visibility] };
         this.enter(window, cx);
         this
     }

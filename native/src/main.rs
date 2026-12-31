@@ -18,12 +18,13 @@ use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::unbounded;
 use futures::StreamExt as _;
-use gpui::{App, Menu, MenuItem, OsAction};
+use gpui::{App, Menu, MenuItem, OsAction, QuitMode};
 
 use app::identity::{Dirs, APP_NAME};
 use app::keymap::{self, *};
 use app::single_instance::{self, Instance};
 use app::start::{self, Launch};
+use app::tray;
 use app::window::{self, Stage};
 use store::prefs;
 use ui::covers::CoverHttp;
@@ -126,10 +127,14 @@ fn main() {
         Ok(http) => Arc::new(http),
         Err(e) => exit_with(&format!("Tora can't start its network client: {e:#}")),
     };
-    let launch = Launch { dirs, runtime: runtime.handle().clone() };
+    let quiet = crash.is_none() && dirs.has_library() && args.iter().any(|a| a == tray::AUTOSTART_ARG);
+    let launch = Launch { dirs, runtime: runtime.handle().clone(), quiet };
 
-    let application =
-        gpui_platform::application().with_assets(gpui_kit_assets::AllAssets).with_http_client(http);
+    let application = gpui_platform::application()
+        .with_assets(gpui_kit_assets::AllAssets)
+        .with_http_client(http)
+        // `tray::window_closed` decides
+        .with_quit_mode(QuitMode::Explicit);
     // A click on the Dock icon
     application.on_reopen(window::show);
     application.run(move |cx: &mut App| {
@@ -141,12 +146,7 @@ fn main() {
         keymap::install(cx);
         window_actions(cx);
         menus(cx);
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                store::set_window(None, cx);
-            }
-        })
-        .detach();
+        cx.on_window_closed(|cx, id| tray::window_closed(id, cx)).detach();
         cx.on_app_quit(|cx| {
             if store::ready(cx) {
                 store::list::save_steps_blocking(cx);
@@ -168,6 +168,8 @@ fn main() {
             ),
             None => start::begin(cx),
         }
-        window::show(cx);
+        if !quiet {
+            window::show(cx);
+        }
     });
 }

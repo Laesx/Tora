@@ -16,11 +16,13 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct Dirs {
     pub data: PathBuf,
     pub logs: PathBuf,
+    /// The app's own folder, not one chosen for a test
+    pub own: bool,
 }
 
 impl Dirs {
-    fn at(data: PathBuf) -> Self {
-        Self { logs: data.join("logs"), data }
+    fn at(data: PathBuf, own: bool) -> Self {
+        Self { logs: data.join("logs"), data, own }
     }
 
     /// `--data <folder>` or `TORA_PREVIEW_DATA` (tests, trying things out), else the preview's own folder.
@@ -33,13 +35,13 @@ impl Dirs {
             .filter(|p| !p.trim().is_empty());
         let Some(chosen) = chosen else {
             let base = dirs::data_dir().ok_or("This system has no folder for app data")?;
-            return Ok(Self::at(base.join(IDENTIFIER)));
+            return Ok(Self::at(base.join(IDENTIFIER), true));
         };
         let chosen = std::path::absolute(&chosen).map_err(|e| format!("{chosen}: {e}"))?;
         if tora_folder().is_some_and(|tora| same_folder(&tora, &chosen)) {
             return Err("That is the installed Tora's data folder: the preview only reads it, in its first run's import".into());
         }
-        Ok(Self::at(chosen))
+        Ok(Self::at(chosen, false))
     }
 
     pub fn has_library(&self) -> bool {
@@ -75,7 +77,7 @@ mod tests {
     #[test]
     fn the_preview_has_its_own_folder() {
         let dirs = Dirs::resolve(&args(&["--data", "/somewhere/else"])).unwrap();
-        assert!(dirs.data.ends_with("else") && dirs.logs.ends_with("logs"));
+        assert!(dirs.data.ends_with("else") && dirs.logs.ends_with("logs") && !dirs.own);
         assert_ne!(IDENTIFIER, TORA_IDENTIFIER);
     }
 

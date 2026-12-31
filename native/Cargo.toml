@@ -40,15 +40,15 @@ dirs = "6"
 sys-locale = "0.3"
 # The kit's calendar speaks its dates
 jiff = "1"
+# The tray icon and its picture; on Linux without the default features, which need GTK: `ksni` talks to the
+# desktop over D-Bus
+tray-icon = { version = "0.25", default-features = false, features = ["ksni"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+# Starting with the computer
+auto-launch = "0.6"
 # NFKD for the search (compiled data; already in GPUI's tree)
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 
 [profile.release]
 # Same as a plain cargo release: no LTO, so the cold build time is comparable to an ordinary build.
 debug = false
-
-[dev-dependencies]
-# The app shell spike (examples/shell_spike.rs)
-image = { version = "0.25", default-features = false, features = ["png"] }
-# On Linux without its default features: they need GTK, `ksni` talks to the desktop over D-Bus
-tray-icon = { version = "0.25", default-features = false, features = ["ksni"] }

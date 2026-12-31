@@ -1,9 +1,14 @@
 //! Settings: a sheet over the window with its sections, and one search over all of them.
 
 mod appearance;
+mod fields;
 mod library;
+mod playback;
 mod shortcuts;
+mod system;
 mod tracker;
+
+use std::collections::HashMap;
 
 use gpui::{
     div, prelude::*, px, AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, FontWeight,
@@ -32,17 +37,22 @@ pub enum Section {
     Appearance,
     Tracker,
     Library,
+    Playback,
+    System,
     Shortcuts,
 }
 
 impl Section {
-    pub const ALL: [Self; 4] = [Self::Appearance, Self::Tracker, Self::Library, Self::Shortcuts];
+    pub const ALL: [Self; 6] =
+        [Self::Appearance, Self::Tracker, Self::Library, Self::Playback, Self::System, Self::Shortcuts];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Appearance => "Appearance",
             Self::Tracker => "Tracker",
             Self::Library => "Library",
+            Self::Playback => "Playback",
+            Self::System => "System",
             Self::Shortcuts => "Shortcuts",
         }
     }
@@ -52,6 +62,8 @@ impl Section {
             Self::Appearance => "palette",
             Self::Tracker => "user",
             Self::Library => "hard-drive",
+            Self::Playback => "circle-play",
+            Self::System => "monitor",
             Self::Shortcuts => "keyboard",
         }
     }
@@ -86,6 +98,24 @@ pub const OPTIONS: &[Opt] = &[
     opt(Section::Library, "Folders", &["library", "files", "episodes", "add", "remove", "drive", "offline"]),
     opt(Section::Library, "Scan network folders", &["nas", "share", "rclone", "interval", "mount"]),
     opt(Section::Library, "Rescan", &["scan", "refresh", "files"]),
+    opt(Section::Playback, "Update mode", &["automatic", "manual", "scrobble", "progress"]),
+    opt(Section::Playback, "Update after", &["delay", "countdown", "seconds", "scrobble"]),
+    opt(Section::Playback, "Wait for the player to close", &["scrobble", "end", "delay"]),
+    opt(Section::Playback, "Only count while the player is in front", &["focus", "foreground", "countdown"]),
+    opt(Section::Playback, "Detect media players", &["detection", "recognition", "mpv", "vlc", "scrobble"]),
+    opt(Section::Playback, "Only files in my library", &["detection", "streams", "browser"]),
+    opt(Section::Playback, "Open Now Playing for a known episode", &["detection", "focus", "tab"]),
+    opt(Section::Playback, "Open Now Playing for an unknown file", &["detection", "focus", "tab", "link"]),
+    opt(Section::Playback, "Players", &["detection", "mpv", "vlc", "mpc", "potplayer", "iina"]),
+    opt(Section::Playback, "Small playback window", &["mini player", "always on top", "picture in picture"]),
+    opt(Section::Playback, "Show it on Discord", &["rich presence", "status"]),
+    opt(Section::Playback, "Open episodes with", &["player", "mpv", "vlc", "app", "path"]),
+    opt(Section::Playback, "Tell me when the next episode is on disk", &["notification", "ready", "new episode"]),
+    opt(Section::System, if cfg!(target_os = "macos") { "Menu bar icon" } else { "Tray icon" }, &["tray", "menu bar", "background"]),
+    opt(Section::System, "Close to the tray", &["hide", "background", "close button"]),
+    opt(Section::System, "Minimize to the tray", &["hide", "background"]),
+    opt(Section::System, "Start with the computer", &["autostart", "login", "boot", "startup", "windows"]),
+    opt(Section::System, "Start without a window", &["hidden", "tray", "startup", "login"]),
 ];
 
 /// One option: its name and hint on the left, its control on the right, or below when it is `wide`.
@@ -94,15 +124,22 @@ struct Row {
     hint: SharedString,
     control: AnyElement,
     wide: bool,
+    /// Belongs to the option above it; `false`: that one is off, so this one does nothing
+    under: Option<bool>,
 }
 
 impl Row {
     fn new(label: impl Into<SharedString>, hint: impl Into<SharedString>, control: impl IntoElement) -> Self {
-        Self { label: label.into(), hint: hint.into(), control: control.into_any_element(), wide: false }
+        Self { label: label.into(), hint: hint.into(), control: control.into_any_element(), wide: false, under: None }
     }
 
     fn wide(label: impl Into<SharedString>, hint: impl Into<SharedString>, control: impl IntoElement) -> Self {
         Self { wide: true, ..Self::new(label, hint, control) }
+    }
+
+    fn under(mut self, on: bool) -> Self {
+        self.under = Some(on);
+        self
     }
 
     fn matches(&self, q: &Query) -> bool {
@@ -125,6 +162,7 @@ pub struct Settings {
     scroll: ScrollHandle,
     covers: Entity<CoverCache>,
     accent: Entity<ColorPickerState>,
+    fields: HashMap<&'static str, fields::Field>,
     /// The shortcut waiting for its new keys
     recording: Option<shortcuts::Recording>,
     /// A shortcut that just lost its keys to another one
@@ -191,6 +229,7 @@ impl Settings {
             scroll: ScrollHandle::new(),
             covers: cx.new(|cx| CoverCache::new(8, cx)),
             accent,
+            fields: HashMap::new(),
             recording: None,
             notice: None,
             _subscriptions: subscriptions,
@@ -247,6 +286,8 @@ impl Settings {
             Section::Appearance => self.appearance(window, cx),
             Section::Tracker => self.tracker(cx),
             Section::Library => self.library(cx),
+            Section::Playback => self.playback(window, cx),
+            Section::System => self.system(cx),
             Section::Shortcuts => self.shortcuts(cx),
         }
     }
@@ -264,12 +305,20 @@ impl Settings {
                 .when(!row.hint.is_empty(), |el| {
                     el.child(div().text_size(px(11.5)).text_color(c(TEXT_MUTED)).child(row.hint))
                 });
-            let el = div().px(px(16.)).py(px(11.)).when(i < last, |el| el.border_b_1().border_color(c(BORDER_SUBTLE)));
-            if row.wide {
+            let el = div()
+                .relative()
+                .px(px(16.))
+                .py(px(11.))
+                .when(row.under.is_some(), |el| el.pl(px(34.)))
+                .when(row.under == Some(false), |el| el.opacity(0.45))
+                .when(i < last, |el| el.border_b_1().border_color(c(BORDER_SUBTLE)));
+            let el = if row.wide {
                 el.flex().flex_col().gap(px(10.)).child(text).child(row.control)
             } else {
                 el.flex().items_center().justify_between().gap(px(20.)).child(text).child(row.control)
-            }
+            };
+            // Over the control: it can't be changed now
+            el.when(row.under == Some(false), |el| el.child(div().absolute().inset_0().block_mouse_except_scroll()))
         });
         let rows: Vec<_> = rows.collect();
         div()
