@@ -122,6 +122,6 @@ Tora is free software under the [GNU General Public License v3.0 or later](LICEN
 
 Bundled third-party code keeps its own license:
 
-- [Anitomy](https://github.com/erengy/anitomy) (`src-tauri/vendor/anitomy`): [MPL-2.0](src-tauri/vendor/anitomy/LICENSE)
-- [Anisthesia](https://github.com/erengy/anisthesia) (`src-tauri/vendor/anisthesia`): [MIT](src-tauri/vendor/anisthesia/LICENSE)
-- [anime-relations](https://github.com/erengy/anime-relations) (`src-tauri/vendor/anime-relations`): [CC0-1.0](src-tauri/vendor/anime-relations/LICENSE)
+- [Anitomy](https://github.com/erengy/anitomy) (`crates/tora-core/vendor/anitomy`): [MPL-2.0](crates/tora-core/vendor/anitomy/LICENSE)
+- [Anisthesia](https://github.com/erengy/anisthesia) (`crates/tora-core/vendor/anisthesia`): [MIT](crates/tora-core/vendor/anisthesia/LICENSE)
+- [anime-relations](https://github.com/erengy/anime-relations) (`crates/tora-core/vendor/anime-relations`): [CC0-1.0](crates/tora-core/vendor/anime-relations/LICENSE)

@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context as _, Result};
 use rusqlite::Connection;
-use tora_lib::db::storage::{account_file_of, ACCOUNTS_DIR};
-use tora_lib::db::{AnimeEntry, Database};
+use tora_core::db::storage::{account_file_of, ACCOUNTS_DIR};
+use tora_core::db::{AnimeEntry, Database};
 
 /// The data to show: `--data <path>` or `TORA_NATIVE_DATA`, never a default (the prototype must not
 /// read the app's own `%APPDATA%\Tora` unless asked to).

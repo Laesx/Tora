@@ -1,5 +1,5 @@
 //! MyAnimeList (API v2). Facts behind every choice here are in `docs/trackers.md`; response fixtures in
-//! `src-tauri/fixtures/trackers/mal`.
+//! `crates/tora-core/fixtures/trackers/mal`.
 //!
 //! Ids are MAL's own: a MAL list entry's local id is its MAL anime id (`mal_id` too, so anime-relations rules
 //! apply by id). Values are translated to AniList's vocabulary (statuses, formats, relation types, 0–100

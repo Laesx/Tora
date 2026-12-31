@@ -12,10 +12,10 @@ pub mod remote;
 pub mod traits;
 
 use crate::db::{AnimeEntry, Database};
+use crate::events::{AutoDownload, CoreEvent, EventSink};
 use board::{build_board, BoardInput, FeedRelease, TorrentBoard};
 use feed::RawRelease;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
@@ -630,7 +630,7 @@ fn newly_finished(newest: Vec<remote::RemoteTorrent>, after: Option<i64>) -> (i6
 /// the path mappings and handed to `found` once this PC shows it (the library adds it as the watcher
 /// would; `found` returns how many paths are in a library folder).
 pub fn spawn_finished_watch(db: Arc<Database>, found: Arc<dyn Fn(Vec<PathBuf>) -> usize + Send + Sync>) {
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
         // (the connection's address, the newest finish time seen on it)
         let mut seen: Option<(String, i64)> = None;
@@ -745,9 +745,9 @@ pub fn spawn_finished_watch(db: Arc<Database>, found: Arc<dyn Fn(Vec<PathBuf>) -
 pub fn spawn_refresh_loop(
     db: Arc<Database>,
     cache: Arc<TorrentCache>,
-    emit: Arc<dyn Fn(&str, Value) + Send + Sync>,
+    emit: EventSink,
 ) {
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
         tick.tick().await;
         loop {
@@ -768,7 +768,7 @@ pub fn spawn_refresh_loop(
             if cache.refresh(&feeds, false, Some(max_age), settings.torrent_auto_download).await == 0 {
                 continue;
             }
-            emit("torrent-feeds-refreshed", json!({ "at": chrono::Utc::now().timestamp() }));
+            emit(CoreEvent::TorrentFeedsRefreshed { at: chrono::Utc::now().timestamp() });
             if !settings.torrent_auto_download {
                 continue;
             }
@@ -793,18 +793,16 @@ pub fn spawn_refresh_loop(
                 continue;
             }
             let titles: Vec<String> = requests.iter().map(|r| r.title.clone()).collect();
-            match download_releases(db.clone(), cache.clone(), requests).await {
-                Ok(summary) => emit(
-                    "torrent-auto-downloaded",
-                    json!({
-                        "count": summary.results.iter().filter(|r| r.ok).count(),
-                        "failed": summary.results.iter().filter(|r| !r.ok).map(|r| r.message.clone()).collect::<Vec<_>>(),
-                        "titles": titles,
-                        "bound_anime_ids": summary.bound_anime_ids,
-                    }),
-                ),
-                Err(e) => emit("torrent-auto-downloaded", json!({ "count": 0, "failed": [e], "titles": [] })),
-            }
+            let result = match download_releases(db.clone(), cache.clone(), requests).await {
+                Ok(summary) => AutoDownload {
+                    count: summary.results.iter().filter(|r| r.ok).count(),
+                    failed: summary.results.into_iter().filter(|r| !r.ok).map(|r| r.message).collect(),
+                    titles,
+                    bound_anime_ids: summary.bound_anime_ids,
+                },
+                Err(e) => AutoDownload { failed: vec![e], ..Default::default() },
+            };
+            emit(CoreEvent::TorrentsAutoDownloaded(result));
         }
     });
 }

@@ -27,8 +27,8 @@ use gpui_component::{
     tab::{Tab, TabBar},
     v_flex, IconName, Sizable as _,
 };
-use tora_lib::db::AnimeEntry;
-use tora_lib::sync::{SagaGraph, SagaLinkKind};
+use tora_core::db::AnimeEntry;
+use tora_core::sync::{SagaGraph, SagaLinkKind};
 
 use crate::covers::{optimized_cover_url, paint_cover, CoverCache};
 use crate::motion::{mix, Clock, Spring, FADE, FOLLOW, REFLOW, SHEET};

@@ -8,17 +8,14 @@
 //! Events: `anilist-history-progress` ([`AniListHistoryStatus`]) after every page and state change,
 //! `anilist-history-updated` `{ added }` when a refresh stored new activity.
 
-use super::{TrackerSyncService, EVENT_AUTH_INVALID};
+use super::TrackerSyncService;
 use crate::db::storage::ACCOUNT_CHANGED;
 use crate::db::{AniListHistoryState, AniListHistoryStatus, ImportStatus};
+use crate::events::CoreEvent;
 use crate::trackers::{ActivityPage, ActivityPageQuery, Tracker, TrackerError, TrackerFeature, ACTIVITY_PAGE_SIZE};
-use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-
-pub const EVENT_HISTORY_PROGRESS: &str = "anilist-history-progress";
-pub const EVENT_HISTORY_UPDATED: &str = "anilist-history-updated";
 
 /// Spacing between import pages (AniList: 30 requests / minute).
 pub(super) const HISTORY_PAGE_INTERVAL: Duration = Duration::from_millis(2100);
@@ -73,10 +70,7 @@ impl TrackerSyncService {
 
     async fn emit_history_status(&self) {
         match self.history_status().await {
-            Ok(status) => self.emit(
-                EVENT_HISTORY_PROGRESS,
-                serde_json::to_value(&status).unwrap_or(Value::Null),
-            ),
+            Ok(status) => self.emit(CoreEvent::HistoryProgress(status)),
             Err(e) => log::warn!(target: "sync", "reading the history import state failed: {}", e),
         }
     }
@@ -267,7 +261,7 @@ impl TrackerSyncService {
     async fn import_pages(&self, epoch: u64, state: &mut AniListHistoryState) -> Result<(), Stop> {
         let failed = |e: TrackerError, svc: &Self| {
             if matches!(e, TrackerError::Unauthorized(_)) {
-                svc.emit(EVENT_AUTH_INVALID, json!({ "message": e.to_string() }));
+                svc.emit(CoreEvent::AuthInvalid { message: e.to_string() });
             }
             Stop::Failed(e.to_string())
         };
@@ -432,7 +426,7 @@ impl TrackerSyncService {
             started.elapsed().as_millis()
         );
         if added > 0 {
-            self.emit(EVENT_HISTORY_UPDATED, json!({ "added": added }));
+            self.emit(CoreEvent::HistoryUpdated { added });
         }
         Ok(added)
     }

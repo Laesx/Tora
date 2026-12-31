@@ -16,7 +16,7 @@ use gpui_component::{
     scroll::ScrollableElement as _,
     v_flex, IconName,
 };
-use tora_lib::db::AnimeEntry;
+use tora_core::db::AnimeEntry;
 
 use crate::covers::optimized_cover_url;
 use crate::motion::{Clock, Spring, SETTLE, SHEET};

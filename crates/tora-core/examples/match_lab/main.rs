@@ -19,9 +19,9 @@ use std::process::Command;
 use rusqlite::{params, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tora_lib::db::storage::{account_file_of, ACCOUNTS_DIR};
-use tora_lib::db::Database;
-use tora_lib::library::scanner::parse_library_file;
+use tora_core::db::storage::{account_file_of, ACCOUNTS_DIR};
+use tora_core::db::Database;
+use tora_core::library::scanner::parse_library_file;
 
 const ADDRESS: &str = "127.0.0.1:4719";
 const PAGE: &str = include_str!("index.html");
@@ -46,7 +46,7 @@ fn main() {
 }
 
 fn repo_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("src-tauri has a parent").to_path_buf()
+    Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("crates/tora-core is in the repo").to_path_buf()
 }
 
 fn lab_dir() -> PathBuf {

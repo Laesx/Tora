@@ -30,13 +30,13 @@ use crate::db::{
     TrackerAccount,
 };
 use crate::detection::anisthesia::DetectedMediaSession;
+use crate::events::{AccountSwitch, CoreEvent, EventSink, SyncErrorInfo};
 use crate::library::scanner::ScanSummary;
 use crate::trackers::{
     AccessTokens, AiringScheduleItem, SeasonalAnime, Tracker, TrackerEntryUpdate, TrackerError, TrackerFeature,
     TrackerRegistry, TrackerUserProfile, MEDIA_DETAILS_CHUNK,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -53,23 +53,8 @@ pub use saga::{
 };
 mod history;
 mod progress;
-pub use history::{EVENT_HISTORY_PROGRESS, EVENT_HISTORY_UPDATED};
-use progress::{PullProgress, SyncStep};
-pub use progress::{SyncProgress, EVENT_SYNC_PROGRESS};
-
-/// Event sink, decoupled from Tauri so the service is testable. In the app:
-/// `Arc::new(move |name, payload| { let _ = app.emit(name, payload); })`.
-pub type SyncEmitter = Arc<dyn Fn(&str, Value) + Send + Sync>;
-
-pub const EVENT_SYNC_STARTED: &str = "tracker-sync-started";
-pub const EVENT_LIST_SYNCED: &str = "tracker-list-synced";
-pub const EVENT_SYNC_FAILED: &str = "tracker-sync-failed";
-pub const EVENT_SYNC_ERROR: &str = "tracker-sync-error";
-pub const EVENT_AUTH_INVALID: &str = "tracker-auth-invalid";
-pub const EVENT_ENTRY_SYNCED: &str = "tracker-entry-synced";
-/// Same event (and `ScanSummary` payload) the library scanner / watcher emits.
-pub const EVENT_LIBRARY_CHANGED: &str = "library-changed";
-pub const EVENT_ACCOUNT_SWITCHED: &str = "tracker-account-switched";
+use progress::PullProgress;
+pub use progress::{SyncProgress, SyncStep};
 
 const MAX_RETRY_AFTER_SECS: u64 = 90;
 
@@ -634,7 +619,7 @@ const CUSTOM_LIST_PUSH_DELAY: Duration = Duration::from_millis(1500);
 pub struct TrackerSyncService {
     db: Arc<Database>,
     trackers: Arc<TrackerRegistry>,
-    emit: SyncEmitter,
+    emit: EventSink,
     active_session: Arc<Mutex<Option<DetectedMediaSession>>>,
     /// Serializes everything that talks to the tracker (pushes, deletion flushes, pulls).
     op_lock: tokio::sync::Mutex<()>,
@@ -670,7 +655,7 @@ impl TrackerSyncService {
     pub fn new(
         db: Arc<Database>,
         trackers: Arc<TrackerRegistry>,
-        emit: SyncEmitter,
+        emit: EventSink,
         active_session: Arc<Mutex<Option<DetectedMediaSession>>>,
     ) -> Self {
         Self {
@@ -861,8 +846,8 @@ impl TrackerSyncService {
         &self.trackers
     }
 
-    fn emit(&self, event: &str, payload: Value) {
-        (self.emit)(event, payload);
+    fn emit(&self, event: CoreEvent) {
+        (self.emit)(event);
     }
 
     fn emit_entry_error(
@@ -882,19 +867,16 @@ impl TrackerSyncService {
             media_id,
             err
         );
-        self.emit(
-            EVENT_SYNC_ERROR,
-            json!({
-                "anime_id": anime_id,
-                "media_id": media_id,
-                "title": title,
-                "kind": err.kind(),
-                "message": err.to_string(),
-                "operation": operation,
-            }),
-        );
+        self.emit(CoreEvent::SyncError(SyncErrorInfo {
+            anime_id,
+            media_id,
+            title: title.to_string(),
+            kind: err.kind(),
+            message: err.to_string(),
+            operation: operation.to_string(),
+        }));
         if matches!(err, TrackerError::Unauthorized(_)) {
-            self.emit(EVENT_AUTH_INVALID, json!({ "message": err.to_string() }));
+            self.emit(CoreEvent::AuthInvalid { message: err.to_string() });
         }
     }
 
@@ -1129,7 +1111,7 @@ impl TrackerSyncService {
             Ok(names) => names,
             Err(e) => {
                 if matches!(e, TrackerError::Unauthorized(_)) {
-                    self.emit(EVENT_AUTH_INVALID, json!({ "message": e.to_string() }));
+                    self.emit(CoreEvent::AuthInvalid { message: e.to_string() });
                 }
                 return Err(e.to_string());
             }
@@ -1329,7 +1311,7 @@ impl TrackerSyncService {
                     })
                     .await;
                 if let Ok(updated) = refreshed {
-                    self.emit(EVENT_ENTRY_SYNCED, json!({ "entry": updated }));
+                    self.emit(CoreEvent::EntrySynced(Box::new(updated)));
                 }
                 Ok(true)
             }
@@ -1559,17 +1541,14 @@ impl TrackerSyncService {
         if let Some(id) = matched {
             self.unmatch_active_session(&[id]);
         }
-        self.emit(
-            EVENT_ACCOUNT_SWITCHED,
-            json!({
-                "previous_tracker": outcome.previous_owner.as_ref().map(|o| o.tracker.clone()),
-                "previous_user_id": outcome.previous_owner.as_ref().map(|o| o.user_id),
-                "tracker": tracker,
-                "user_id": user_id,
-                "username": username,
-                "new_account": outcome.new_account,
-            }),
-        );
+        self.emit(CoreEvent::AccountSwitched(AccountSwitch {
+            previous_tracker: outcome.previous_owner.as_ref().map(|o| o.tracker.clone()),
+            previous_user_id: outcome.previous_owner.as_ref().map(|o| o.user_id),
+            tracker: tracker.to_string(),
+            user_id,
+            username: username.to_string(),
+            new_account: outcome.new_account,
+        }));
     }
 
     /// Fetch the signed-in account's profile again and store its name and avatar (the tokens and the list
@@ -1656,7 +1635,7 @@ impl TrackerSyncService {
             return Ok(SyncSummary::default());
         }
         let progress_guard = InProgressGuard(&self.in_progress, &self.pull_progress);
-        self.emit(EVENT_SYNC_STARTED, json!({ "reason": reason }));
+        self.emit(CoreEvent::SyncStarted { reason: reason.to_string() });
         self.pull_progress.start(reason);
         // Refreshes a token about to expire, so the account read under the lock below has a working one
         let _ = self.current_account().await;
@@ -1687,10 +1666,7 @@ impl TrackerSyncService {
                 if let Ok(mut last) = self.last_synced_at.lock() {
                     *last = Some(chrono::Utc::now().timestamp());
                 }
-                self.emit(
-                    EVENT_LIST_SYNCED,
-                    serde_json::to_value(&summary).unwrap_or(Value::Null),
-                );
+                self.emit(CoreEvent::ListSynced(summary.clone()));
                 self.spawn_targeted_matching(rematch_ids);
                 // Imported AniList activity: after the list event, so the sync spinner never waits for it
                 self.spawn_history_refresh(reason);
@@ -1702,12 +1678,12 @@ impl TrackerSyncService {
             }) => {
                 let message = error.to_string();
                 log::warn!(target: "sync", "pull({}) failed: {}", reason, message);
-                self.emit(
-                    EVENT_SYNC_FAILED,
-                    json!({ "reason": reason, "message": message }),
-                );
+                self.emit(CoreEvent::SyncFailed {
+                    reason: reason.to_string(),
+                    message: message.clone(),
+                });
                 if matches!(error, TrackerError::Unauthorized(_)) && !auth_reported {
-                    self.emit(EVENT_AUTH_INVALID, json!({ "message": message }));
+                    self.emit(CoreEvent::AuthInvalid { message: message.clone() });
                 }
                 Err(message)
             }
@@ -1964,10 +1940,7 @@ impl TrackerSyncService {
                             changed_anime_ids: ids,
                             ..Default::default()
                         };
-                        emit(
-                            EVENT_LIBRARY_CHANGED,
-                            serde_json::to_value(&summary).unwrap_or(Value::Null),
-                        );
+                        emit(CoreEvent::LibraryChanged(summary));
                     }
                 }
                 // The switch rematched the whole library for the new account already
@@ -2290,6 +2263,7 @@ impl TrackerSyncService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{json, Value};
     use crate::db::test_entry;
     use crate::db::CustomListToggle;
     use crate::db::{HistoryQuery, HistorySource, ImportStatus};
@@ -3076,15 +3050,28 @@ mod tests {
         }
     }
 
+    /// Name and payload, as the React front-end gets them
     type Events = Arc<Mutex<Vec<(String, Value)>>>;
+
+    const EVENT_SYNC_STARTED: &str = "tracker-sync-started";
+    const EVENT_SYNC_PROGRESS: &str = "tracker-sync-progress";
+    const EVENT_LIST_SYNCED: &str = "tracker-list-synced";
+    const EVENT_SYNC_FAILED: &str = "tracker-sync-failed";
+    const EVENT_SYNC_ERROR: &str = "tracker-sync-error";
+    const EVENT_AUTH_INVALID: &str = "tracker-auth-invalid";
+    const EVENT_ENTRY_SYNCED: &str = "tracker-entry-synced";
+    const EVENT_LIBRARY_CHANGED: &str = "library-changed";
+    const EVENT_ACCOUNT_SWITCHED: &str = "tracker-account-switched";
+    const EVENT_HISTORY_PROGRESS: &str = "anilist-history-progress";
+    const EVENT_HISTORY_UPDATED: &str = "anilist-history-updated";
 
     fn service(db: Arc<Database>, mock: Arc<MockTracker>) -> (Arc<TrackerSyncService>, Events) {
         let mut trackers = TrackerRegistry::new();
         trackers.register(mock);
         let events: Events = Arc::new(Mutex::new(Vec::new()));
         let sink = events.clone();
-        let emit: SyncEmitter = Arc::new(move |name: &str, payload: Value| {
-            sink.lock().unwrap().push((name.to_string(), payload));
+        let emit: EventSink = Arc::new(move |event: CoreEvent| {
+            sink.lock().unwrap().push((event.name().to_string(), event.payload()));
         });
         let svc = TrackerSyncService::new(db, Arc::new(trackers), emit, Arc::new(Mutex::new(None)))
             .with_min_request_interval(Duration::from_millis(0))
@@ -3123,7 +3110,7 @@ mod tests {
         let db = Arc::new(Database::open_in_memory().unwrap());
         let anilist: Arc<dyn Tracker> = Arc::new(crate::trackers::anilist::AniListPlugin::new());
         let other: Arc<dyn Tracker> = Arc::new(OtherTracker(Arc::new(MockTracker::default())));
-        let emit: SyncEmitter = Arc::new(|_: &str, _: Value| {});
+        let emit: EventSink = Arc::new(|_: CoreEvent| {});
         let svc = TrackerSyncService::new(db, Arc::new(TrackerRegistry::new()), emit, Arc::new(Mutex::new(None)));
 
         let a = svc.limiter(&anilist);
@@ -3698,8 +3685,8 @@ mod tests {
     async fn pull_progress_counts_sent_changes_and_rate_limit_waits() {
         let events: Events = Arc::new(Mutex::new(Vec::new()));
         let sink = events.clone();
-        let progress = PullProgress::new(Arc::new(move |name: &str, payload: Value| {
-            sink.lock().unwrap().push((name.to_string(), payload));
+        let progress = PullProgress::new(Arc::new(move |event: CoreEvent| {
+            sink.lock().unwrap().push((event.name().to_string(), event.payload()));
         }));
         // A flush outside a pull reports nothing
         progress.sent_one();

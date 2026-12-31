@@ -5,23 +5,21 @@
 //! [`apply_settings`] refreshes them after every settings save or restore.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::Arc;
 
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, Window, Wry};
+use tauri::{AppHandle, Manager, Window, Wry};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
-use crate::db::AppSettings;
-use crate::AppState;
+use tora_core::app::AppCore;
+use tora_core::db::AppSettings;
 
 const TRAY_ID: &str = "main";
 const MAIN_WINDOW: &str = "main";
 /// Command-line flag of the Windows startup entry (`tauri_plugin_autostart::init`).
 pub const AUTOSTART_ARG: &str = "--autostart";
-/// Carries the full `AppSettings` after the backend changed them (tray detection toggle).
-pub const EVENT_SETTINGS_CHANGED: &str = "settings-changed";
 /// What `tauri_plugin_window_state` remembers of the main window. Not fullscreen (F11 is per
 /// session) and not visibility (`setup` decides it).
 pub const WINDOW_STATE_FLAGS: StateFlags =
@@ -33,8 +31,6 @@ pub struct TrayState {
     close_to_tray: AtomicBool,
     now_playing: MenuItem<Wry>,
     detection: CheckMenuItem<Wry>,
-    /// Last now-playing label shown, so the poll only touches the tray when it changes.
-    last_label: Mutex<Option<String>>,
 }
 
 /// Builds the tray icon (hidden when the setting is off) and registers [`TrayState`].
@@ -97,7 +93,6 @@ pub fn init(app: &AppHandle, settings: &AppSettings) -> tauri::Result<()> {
         close_to_tray: AtomicBool::new(settings.close_to_tray),
         now_playing,
         detection,
-        last_label: Mutex::new(None),
     });
     Ok(())
 }
@@ -198,23 +193,13 @@ pub fn hide_to_tray(window: &Window) {
 }
 
 /// "Watching Frieren · Ep 5" in the tooltip and the menu's first line; None = nothing playing.
-/// Only touches the tray when the label changes (the media poll calls this every pass).
-pub fn set_now_playing(app: &AppHandle, label: Option<String>) {
+pub fn set_now_playing(app: &AppHandle, label: Option<&str>) {
     let Some(state) = app.try_state::<TrayState>() else {
         return;
     };
-    {
-        let Ok(mut last) = state.last_label.lock() else {
-            return;
-        };
-        if *last == label {
-            return;
-        }
-        last.clone_from(&label);
-    }
-    let _ = state.now_playing.set_text(label.as_deref().unwrap_or("Nothing playing"));
+    let _ = state.now_playing.set_text(label.unwrap_or("Nothing playing"));
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let tooltip = match &label {
+        let tooltip = match label {
             Some(label) => format!("Tora — {}", label),
             None => "Tora".to_string(),
         };
@@ -222,51 +207,28 @@ pub fn set_now_playing(app: &AppHandle, label: Option<String>) {
     }
 }
 
-pub fn now_playing_label(title: &str, episode: Option<u32>) -> String {
-    match episode {
-        Some(ep) => format!("Watching {} · Ep {}", title, ep),
-        None => format!("Watching {}", title),
+/// The "Media detection" check mark.
+pub fn show_detection(app: &AppHandle, on: bool) {
+    if let Some(tray) = app.try_state::<TrayState>() {
+        let _ = tray.detection.set_checked(on);
     }
 }
 
-/// Tray "Playback detection": flips `recognition_enabled` (the poll reads it on its next pass) and
-/// tells the frontend, so a later Settings save doesn't put the old value back.
+/// Tray "Media detection". The engine tells the frontend ([`CoreEvent::SettingsChanged`]), so a later
+/// Settings save doesn't put the old value back.
+///
+/// [`CoreEvent::SettingsChanged`]: tora_core::events::CoreEvent::SettingsChanged
 fn toggle_detection(app: &AppHandle) {
     let app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let Some(state) = app.try_state::<AppState>() else {
+    tauri::async_runtime::spawn(async move {
+        let Some(core) = app.try_state::<Arc<AppCore>>().map(|c| c.inner().clone()) else {
             return;
         };
-        let db = state.db.clone();
-        let result = db.get_settings().and_then(|mut settings| {
-            // Unreadable stored settings: never overwrite them with defaults from here
-            if settings.settings_recovered {
-                return Err("stored settings are unreadable".to_string());
-            }
-            settings.recognition_enabled = !settings.recognition_enabled;
-            db.save_settings(&settings)?;
-            db.get_settings()
-        });
-        match result {
-            Ok(settings) => {
-                log::info!(
-                    target: "playback",
-                    "detection {} from the tray",
-                    if settings.recognition_enabled { "on" } else { "off" }
-                );
-                if let Some(tray) = app.try_state::<TrayState>() {
-                    let _ = tray.detection.set_checked(settings.recognition_enabled);
-                }
-                let _ = app.emit(EVENT_SETTINGS_CHANGED, &settings);
-            }
-            Err(e) => {
-                log::warn!(target: "settings", "tray detection toggle failed: {}", e);
-                // Put the check mark back to what is stored
-                let stored = db.get_settings().map(|s| s.recognition_enabled).unwrap_or(true);
-                if let Some(tray) = app.try_state::<TrayState>() {
-                    let _ = tray.detection.set_checked(stored);
-                }
-            }
+        if let Err(e) = core.toggle_detection().await {
+            log::warn!(target: "settings", "tray detection toggle failed: {}", e);
+            // The click changed the check mark already: put it back to what is stored
+            let stored = core.blocking(|db| db.get_settings()).await;
+            show_detection(&app, stored.map(|s| s.recognition_enabled).unwrap_or(true));
         }
     });
 }

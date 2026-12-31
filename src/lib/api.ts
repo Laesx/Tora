@@ -62,7 +62,7 @@ import {
 } from "./types";
 import { errorText, log } from "./log";
 
-/** The last failure logged per command, so a repeating poll failure is logged once a minute */
+/** The last failure logged per command, so a repeating failure is logged once a minute */
 const lastFailure = new Map<string, { text: string; at: number }>();
 
 /**
@@ -245,8 +245,8 @@ export const toraApi = {
   /** Manual update mode: update the list to the detected episode */
   confirmPlaybackUpdate: () => invoke<DetectedMediaSession | null>("confirm_playback_update"),
 
-  pollMediaRecognition: () =>
-    invoke<DetectedMediaSession | null>("poll_media_recognition"),
+  /** What is playing right now; changes arrive as `playback-changed` */
+  getPlaybackSession: () => invoke<DetectedMediaSession | null>("get_playback_session"),
 
   linkDetectedEpisodeToAnime: (animeId: number, aliasTitle: string) =>
     invoke<DetectedMediaSession | null>("link_detected_episode_to_anime", {

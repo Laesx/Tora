@@ -8,7 +8,7 @@
 # .exe, so the next `run` could not rebuild it. A later `run` saves its report and shows it on the open page.
 $ErrorActionPreference = "Stop"
 $tauri = Join-Path $PSScriptRoot "..\src-tauri"
-cargo build --quiet --release --manifest-path (Join-Path $tauri "Cargo.toml") --example match_lab
+cargo build --quiet --release --manifest-path (Join-Path $tauri "Cargo.toml") -p tora-core --example match_lab
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $bin = Join-Path ([System.IO.Path]::GetTempPath()) "tora-match-lab"

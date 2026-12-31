@@ -1,5 +1,5 @@
 //! Live progress of a library scan: which step it is on and what each folder is doing, sent as
-//! `library-scan-progress` while a scan runs. One scan runs at a time (`Database::run_scan`).
+//! `CoreEvent::ScanProgress` while a scan runs; the last one of a scan has its `result`. One scan runs at a time (`Database::run_scan`).
 //!
 //! There is no percentage: how many files a folder holds isn't known until it was read. Counts are only paired
 //! with a total where the total is known (parsing, matching).
@@ -10,9 +10,6 @@ use serde::Serialize;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
-
-/// Payload: [`ScanProgress`]. The last one of a scan has its `result`.
-pub const EVENT_SCAN_PROGRESS: &str = "library-scan-progress";
 
 /// Counters are sent at most this often; a new step or folder state goes out at once.
 const EMIT_EVERY_MS: u64 = 100;

@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use tora_lib::sync::{SagaEdge, SagaGraph, SagaLinkKind, SagaNode};
+use tora_core::sync::{SagaEdge, SagaGraph, SagaLinkKind, SagaNode};
 
 pub const CARD_W: f32 = 224.;
 pub const CARD_H: f32 = 88.;

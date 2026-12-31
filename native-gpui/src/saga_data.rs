@@ -5,9 +5,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use tora_lib::db::{AnimeEntry, Database};
-use tora_lib::sync::{build_saga, SagaGraph};
-use tora_lib::trackers::{MediaMetadata, MediaRelation, SeasonalAnime};
+use tora_core::db::{AnimeEntry, Database};
+use tora_core::sync::{build_saga, SagaGraph};
+use tora_core::trackers::{MediaMetadata, MediaRelation, SeasonalAnime};
 
 const WALKED: [&str; 8] =
     ["PREQUEL", "SEQUEL", "PARENT", "SIDE_STORY", "SUMMARY", "COMPILATION", "CONTAINS", "ALTERNATIVE"];

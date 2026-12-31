@@ -557,9 +557,9 @@ fn spawn_child(exe: &Path, inv: &Invocation) -> Result<(), String> {
 /// Opens a `.torrent` file or magnet with the system's default handler.
 fn open_default(target: &str) -> Result<(), String> {
     let result = if target.starts_with("magnet:") {
-        tauri_plugin_opener::open_url(target, None::<&str>)
+        crate::system::open_url(target)
     } else {
-        tauri_plugin_opener::open_path(target, None::<&str>)
+        crate::system::open_path(target)
     };
     result.map_err(|e| format!("Couldn't open the torrent with the default application: {}", e))
 }

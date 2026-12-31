@@ -4,7 +4,7 @@
 //! real list's covers are (memory of the cover cache). Ids start at 9,000,000
 //! (anime-relations has rules for small real ids). Covers point at a few AniList CDN pictures, repeated.
 
-use tora_lib::db::{AnimeEntry, Database};
+use tora_core::db::{AnimeEntry, Database};
 
 const COVERS: &[&str] = &[
     "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1-CXtrrkMpJ8Zq.png",

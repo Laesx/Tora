@@ -1,13 +1,9 @@
 //! What the running pull is doing, sent as `tracker-sync-progress`. It ends with the pull's
 //! `tracker-list-synced` / `tracker-sync-failed`: there is no final progress event.
 
-use super::SyncEmitter;
+use crate::events::{CoreEvent, EventSink};
 use serde::Serialize;
-use serde_json::Value;
 use std::sync::Mutex;
-
-/// Payload: [`SyncProgress`].
-pub const EVENT_SYNC_PROGRESS: &str = "tracker-sync-progress";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -36,12 +32,12 @@ pub struct SyncProgress {
 }
 
 pub(super) struct PullProgress {
-    emit: SyncEmitter,
+    emit: EventSink,
     running: Mutex<Option<SyncProgress>>,
 }
 
 impl PullProgress {
-    pub(super) fn new(emit: SyncEmitter) -> Self {
+    pub(super) fn new(emit: EventSink) -> Self {
         Self {
             emit,
             running: Mutex::new(None),
@@ -113,7 +109,7 @@ impl PullProgress {
         let Ok(mut running) = self.running.lock() else { return };
         let Some(progress) = running.as_mut() else { return };
         if apply(progress) {
-            (self.emit)(EVENT_SYNC_PROGRESS, serde_json::to_value(&*progress).unwrap_or(Value::Null));
+            (self.emit)(CoreEvent::SyncProgress(progress.clone()));
         }
     }
 }

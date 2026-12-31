@@ -1,7 +1,7 @@
 # Trackers: capabilities and API facts
 
 Source of truth for what each tracker can do, checked against the live APIs (2026-11-24). Fixtures of the real
-responses (personal values replaced) live in `src-tauri/fixtures/trackers/{anilist,mal}`. Update this file when
+responses (personal values replaced) live in `crates/tora-core/fixtures/trackers/{anilist,mal}`. Update this file when
 an API changes or a tracker is added.
 
 Model: one active tracker at a time, and each tracker offers only what it supports natively: nothing is filled in
@@ -10,7 +10,7 @@ its own database (`db/storage.rs`), so switching trackers or accounts loses noth
 dropped (2026-11-25: too few users for the work).
 
 In code, each tracker's descriptor lists the optional features it has (`TrackerFeature` in
-`src-tauri/src/trackers/mod.rs`, with a note for partial support); the app hides or turns off the rest, and
+`crates/tora-core/src/trackers/mod.rs`, with a note for partial support); the app hides or turns off the rest, and
 Settings → Tracker shows the table.
 
 ## Capability matrix
@@ -38,7 +38,7 @@ Settings → Tracker shows the table.
 
 ## AniList
 
-Adapter: `src-tauri/src/trackers/anilist.rs` (tracker id `anilist`). Every feature.
+Adapter: `crates/tora-core/src/trackers/anilist.rs` (tracker id `anilist`). Every feature.
 
 - GraphQL `https://graphql.anilist.co`. **Current limit: 30 requests / minute** (`X-RateLimit-Limit: 30`), lower
   than the documented 90. Pace ~2.1 s per request in long jobs (as the activity import does); 700 ms otherwise.
@@ -47,7 +47,7 @@ Adapter: `src-tauri/src/trackers/anilist.rs` (tracker id `anilist`). Every featu
 
 ## MyAnimeList (API v2)
 
-Adapter: `src-tauri/src/trackers/mal.rs` (tracker id `mal`). Unverified on the live API so far: whether an empty
+Adapter: `crates/tora-core/src/trackers/mal.rs` (tracker id `mal`). Unverified on the live API so far: whether an empty
 `start_date` / `finish_date` clears a date (the adapter never sends one).
 
 - Base `https://api.myanimelist.net/v2`. Public endpoints work with the header `X-MAL-CLIENT-ID` alone.
@@ -93,8 +93,8 @@ answers.
 ## Adding a tracker
 
 1. **Facts first:** check the API live (auth, list, season, details, rate limits) and save fixtures under
-   `src-tauri/fixtures/trackers/<id>/`; add a column to the matrix and a section here.
-2. **Adapter:** `src-tauri/src/trackers/<id>.rs` implementing `Tracker` (descriptor: id, name, `AuthMethod`,
+   `crates/tora-core/fixtures/trackers/<id>/`; add a column to the matrix and a section here.
+2. **Adapter:** `crates/tora-core/src/trackers/<id>.rs` implementing `Tracker` (descriptor: id, name, `AuthMethod`,
    `TrackerLinks` templates, `features`) and its parts (`TrackerAuth`, `ListSync`, `Catalog`, optionally
    `AccountExtras`). Return the neutral types in AniList's vocabulary (statuses, formats, relation types, 0–100
    scores); the local id is the tracker's own anime id. Unit-test the parsers against the fixtures.

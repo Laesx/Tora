@@ -1,5 +1,5 @@
 // Sets the app version everywhere it is stored: package.json, tauri.conf.json (what the updater and the
-// release workflow's tag check read), Cargo.toml and Tora's entry in Cargo.lock.
+// release workflow's tag check read), both Cargo.toml files and their entries in Cargo.lock.
 //
 //   pnpm bump patch | minor | major | 1.2.3
 //
@@ -15,7 +15,9 @@ const FILES = [
   ["package.json", /^(\s*"version":\s*")([^"]+)/m],
   ["src-tauri/tauri.conf.json", /^(\s*"version":\s*")([^"]+)/m],
   ["src-tauri/Cargo.toml", /^(\[package\][^[]*?^version\s*=\s*")([^"]+)/m],
+  ["crates/tora-core/Cargo.toml", /^(\[package\][^[]*?^version\s*=\s*")([^"]+)/m],
   ["src-tauri/Cargo.lock", /^(name = "tora"\r?\nversion = ")([^"]+)/m],
+  ["src-tauri/Cargo.lock", /^(name = "tora-core"\r?\nversion = ")([^"]+)/m],
 ];
 
 const arg = process.argv[2];

@@ -27,7 +27,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 futures = "0.3"
 bytes = "1"
 # The engine: database types and `Database::list_anime_entries`, nothing else (no tracker, no sync).
-tora_lib = { path = "../src-tauri", package = "tora" }
+tora-core = { path = "../crates/tora-core" }
 rusqlite = { version = "0.32", features = ["bundled"] }
 anyhow = "1"
 log = "0.4"

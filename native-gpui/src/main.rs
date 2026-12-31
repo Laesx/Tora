@@ -55,7 +55,7 @@ pub struct Shell {
 }
 
 impl Shell {
-    fn new(source: PathBuf, entries: Arc<Vec<tora_lib::db::AnimeEntry>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(source: PathBuf, entries: Arc<Vec<tora_core::db::AnimeEntry>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let max_covers = std::env::var("TORA_COVER_CACHE").ok().and_then(|v| v.parse().ok()).unwrap_or(96);
         let covers = cx.new(|cx| CoverCache::new(max_covers, cx));
         let toolbar = cx.new(|cx| Toolbar::new(&entries, window, cx));

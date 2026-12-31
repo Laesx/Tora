@@ -4904,18 +4904,7 @@ checksum = "06bdbd8cfc056b8d2e2e85f29b56a3bdbecb527cef81eb39e3e7b98af4652770"
 name = "tora"
 version = "0.9.0"
 dependencies = [
- "cc",
- "chrono",
- "dirs 7.0.0",
- "discord-rich-presence",
- "getrandom 0.2.17",
  "log",
- "once_cell",
- "quick-xml 0.37.5",
- "rayon",
- "regex",
- "reqwest 0.12.28",
- "rusqlite",
  "serde",
  "serde_json",
  "tauri",
@@ -4928,12 +4917,36 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
+ "tokio",
+ "tora-core",
+ "webview2-com",
+ "windows-core",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "tora-core"
+version = "0.9.0"
+dependencies = [
+ "cc",
+ "chrono",
+ "dirs 7.0.0",
+ "discord-rich-presence",
+ "getrandom 0.2.17",
+ "log",
+ "once_cell",
+ "open",
+ "quick-xml 0.37.5",
+ "rayon",
+ "regex",
+ "reqwest 0.12.28",
+ "rusqlite",
+ "serde",
+ "serde_json",
  "tiny_http",
  "tokio",
  "urlencoding",
  "walkdir",
- "webview2-com",
- "windows-core",
  "windows-sys 0.59.0",
 ]
 

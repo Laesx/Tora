@@ -1,5 +1,5 @@
-# Anitomy is vendored from a fork (src-tauri\vendor\anitomy.source says which commit). Change it in the fork,
-# then copy it here with this script; never edit src-tauri\vendor\anitomy directly. See AGENTS.md section 2.
+# Anitomy is vendored from a fork (crates\tora-core\vendor\anitomy.source says which commit). Change it in the fork,
+# then copy it here with this script; never edit crates\tora-core\vendor\anitomy directly. See AGENTS.md section 2.
 #
 #   scripts/sync-anitomy.ps1 -Fork D:\dev\anitomy [-Ref tora]   replace the vendored copy with <Ref> of a local fork clone
 #   scripts/sync-anitomy.ps1 -Check                             the vendored copy (working tree) is exactly the recorded commit
@@ -10,9 +10,9 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$vendorRel = "src-tauri/vendor/anitomy"
+$vendorRel = "crates/tora-core/vendor/anitomy"
 $vendor = Join-Path $repo $vendorRel
-$sourceFile = Join-Path $repo "src-tauri\vendor\anitomy.source"
+$sourceFile = Join-Path $repo "crates\tora-core\vendor\anitomy.source"
 
 function Invoke-Git([string]$Dir, [string[]]$GitArgs) {
   $out = & git -C $Dir @GitArgs
@@ -47,10 +47,10 @@ if ($Check) {
   $recorded = (Read-Source)["tree"]
   $actual = Get-WorkingTreeHash
   if ($recorded -ne $actual) {
-    [Console]::Error.WriteLine("src-tauri\vendor\anitomy differs from the recorded fork commit (tree $actual, expected $recorded). Make the change in the fork and sync it.")
+    [Console]::Error.WriteLine("crates\tora-core\vendor\anitomy differs from the recorded fork commit (tree $actual, expected $recorded). Make the change in the fork and sync it.")
     exit 1
   }
-  Write-Host "src-tauri\vendor\anitomy is the recorded fork commit (tree $actual)"
+  Write-Host "crates\tora-core\vendor\anitomy is the recorded fork commit (tree $actual)"
   exit 0
 }
 
@@ -88,4 +88,4 @@ if ($actual -ne $tree) {
   Write-Warning "the copy hashes to $actual, the fork commit to $tree (line endings?). Check before committing."
 }
 Write-Host "vendored $Ref ($($commit.Substring(0, 7))) from $url; upstream base $($base.Substring(0, 7))"
-git -C $repo status --short -- $vendorRel "src-tauri/vendor/anitomy.source"
+git -C $repo status --short -- $vendorRel "crates/tora-core/vendor/anitomy.source"

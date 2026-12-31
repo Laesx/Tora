@@ -8,8 +8,8 @@ Core capabilities:
 - **Anime Filename Parsing & Relations (`erengy/anitomy` + `erengy/anime-relations`)**: Direct C++23 FFI bindings to upstream `anitomy` combined with Taiga's `ExtendAnimeTitle`, title normalization, season isolation, parent folder fallback for numeric filenames, fuzzy matching, and sequential episode redirection (`anime-relations.txt`).
 - **Multi-Drive Video Library Scanner & Native Win32 IOCP Watcher**: Two-tier filesystem scanner (full `scan_all_library_folders` and incremental `quick_scan_library_folders`) paired with a zero-polling native Win32 IOCP `ReadDirectoryChangesW` directory monitor (`LibraryMonitorHandle`, 0.00% idle CPU) that coalesces file bursts (250ms), auto-binds anime subfolders (`custom_folder`), and updates SQLite in microseconds.
 - **O(1) In-Memory Title Matcher Index (`AnimeMatcherIndex`)**: High-speed matching engine leveraging SQLite WAL persistence, season-isolated core title fuzzy matching, user-linked aliases (`title_aliases`), and custom folder overrides.
-- **Tracker Layer**: one `Tracker` per service (`src-tauri/src/trackers/mod.rs`), made of parts (`TrackerAuth`, `ListSync`, `Catalog`, `AccountExtras`) in a `TrackerRegistry`, two trackers: **AniList GraphQL v2** (`src-tauri/src/trackers/anilist.rs`, every feature) and **MyAnimeList API v2** (`src-tauri/src/trackers/mal.rs`, characters / staff / source manga through Jikan), and typed `TrackerError`s. One tracker is active at a time; each account has its own database. Capabilities, API facts and how to add a tracker: `docs/trackers.md` (Kitsu was evaluated and dropped).
-- **Unified Tracker Sync Service (`TrackerSyncService`)**: Single pipeline (`src-tauri/src/sync/mod.rs`) for every list mutation and every AniList sync — validation, status/date derivation, SQLite writes, retry queue (`sync_pending` + deletion tombstones), rate limiting, newest-wins pull merge, and error events.
+- **Tracker Layer**: one `Tracker` per service (`crates/tora-core/src/trackers/mod.rs`), made of parts (`TrackerAuth`, `ListSync`, `Catalog`, `AccountExtras`) in a `TrackerRegistry`, two trackers: **AniList GraphQL v2** (`crates/tora-core/src/trackers/anilist.rs`, every feature) and **MyAnimeList API v2** (`crates/tora-core/src/trackers/mal.rs`, characters / staff / source manga through Jikan), and typed `TrackerError`s. One tracker is active at a time; each account has its own database. Capabilities, API facts and how to add a tracker: `docs/trackers.md` (Kitsu was evaluated and dropped).
+- **Unified Tracker Sync Service (`TrackerSyncService`)**: Single pipeline (`crates/tora-core/src/sync/mod.rs`) for every list mutation and every AniList sync — validation, status/date derivation, SQLite writes, retry queue (`sync_pending` + deletion tombstones), rate limiting, newest-wins pull merge, and error events.
 - **Torrents (Nyaa feeds, priority & filters, Taiga-style client launch)**: User-defined RSS feeds from any site (Nyaa, SubsPlease, …) plus `%title%` search feeds, cached in RAM (manual Refresh + background interval), one card per anime with auto-selected releases (global release-priority tiers, strict per-anime fansub overrides, Hide/Select filters in a text query language with a form editor), and downloads handed to the user's torrent app on the command line (qBittorrent `--save-path` / `--skip-dialog`, like Taiga) or to a remote qBittorrent's Web API (a seedbox, directly or through a qui proxy URL) into per-anime folders.
 - **High-Performance Virtualized UI**: Viewport-windowed virtual lists/grids (`VirtualWatchlist.tsx` for Grid, Compact, and Table modes; virtualized indexed episode explorer in `LibraryManagerView.tsx`), AniList CDN image downscaling (`getOptimizedCoverUrl`), and optimistic debounced episode stepping (+1 button) with sort position preservation.
 
@@ -42,10 +42,10 @@ pnpm tauri build
 ### Rust Backend & C++ FFI Tests
 ```powershell
 # Run all Rust + C++ FFI unit tests (Anitomy, Anisthesia, Anime Relations, SQLite Matcher, Scanner & Watcher)
-cargo test --manifest-path src-tauri/Cargo.toml
+cargo test --manifest-path src-tauri/Cargo.toml --workspace
 
 # Check Rust compilation quickly
-cargo check --manifest-path src-tauri/Cargo.toml
+cargo check --manifest-path src-tauri/Cargo.toml --workspace
 
 ```
 
@@ -65,7 +65,7 @@ scripts/match-lab.ps1 serve
 # named after the anime; never changes an existing check), so a person reviews only the rest. Counts without --write
 python scripts/match-lab-accept-obvious.py --write
 
-# Copy Anitomy from a local clone of the fork (never edit src-tauri\vendor\anitomy directly); -Check verifies the copy
+# Copy Anitomy from a local clone of the fork (never edit crates\tora-core\vendor\anitomy directly); -Check verifies the copy
 scripts/sync-anitomy.ps1 -Fork D:\path\to\anitomy -Ref tora
 scripts/sync-anitomy.ps1 -Check
 ```
@@ -100,7 +100,7 @@ Tora/
 │   │   ├── useAnimeList.ts               # The list + drawer / selection / quick-menu state; `setList`, `replaceEntries`, `applyDelta`, `refreshEntries`, list mutations
 │   │   ├── useEpisodeStepper.ts          # Optimistic debounced +1 / -1 (`stepEpisode`, position-locking `snapshots`)
 │   │   ├── useTrackerSync.ts             # AniList pull state (spinner, last synced, manual sync) + sync event handlers
-│   │   ├── useMediaPoll.ts               # 2.5 s player recognition poll (`inFlight` guard), new-session / scrobbled callbacks
+│   │   ├── usePlaybackSession.ts         # What is playing, from the engine's `playback-changed` events; new-session / scrobbled callbacks
 │   │   ├── useAppEvents.ts               # Registers every Tauri listener before the initial load
 │   │   ├── useCustomListsState.ts        # AniList custom lists state, membership maps, counts, `CustomListsContext` value
 │   │   ├── useAniListHistory.ts          # AniList activity import state (`anilist-history-*` events), actions, import modal open state
@@ -252,61 +252,77 @@ Tora/
 │       ├── mem-compare.ps1               # Release-builds the working tree (and `-Ref <git ref>`, cached by hash), runs mem-tour on each, prints averages + diff
 │       ├── mem-tour.ps1                  # One build on the bench data: DevTools-driven tour of every tab, then anime opened from the watchlist (`-Pages`), memory per phase (start / tours / pages / settled / minimized / restored)
 │       └── bench-data.py                 # Signed-out copy of the library for benchmarks (%APPDATA%\ToraBenchPristine)
-└── src-tauri/                            # Tauri v2 Rust Backend & Native C++ Bindings
-    ├── Cargo.toml                        # Rust dependencies (rusqlite bundled, tokio, rayon, reqwest, tauri v2)
-    ├── build.rs                          # Compiles vendored C++ `anitomy` (/std:c++latest) & `anisthesia` (/std:c++20)
-    ├── cpp/
-    │   ├── tora_ffi.h                    # C ABI header bridging C++ Anitomy & Anisthesia to Rust
-    │   └── tora_ffi.cpp                  # C++ implementation calling `anitomy::parse` & `anisthesia::win::GetResults`
-    ├── examples/match_lab/               # Match lab (`main.rs`: snapshot / run / review server; `index.html`: the review page)
-    ├── vendor/
-    │   ├── anitomy/                      # `erengy/anitomy` C++23 source, copied from the `Laesx/anitomy` fork (never edited here)
-    │   ├── anitomy.source                # Fork commit and tree hash of that copy, upstream base (`scripts/sync-anitomy.ps1`)
-    │   ├── anisthesia/                   # Upstream `erengy/anisthesia` C++20 source + `data/players.anisthesia`
-    │   └── anime-relations/              # Upstream `erengy/anime-relations` (`anime-relations.txt`); a rule added here must also go upstream as a PR (bump `last_modified`): a newer downloaded copy replaces this one
+├── crates/
+│   └── tora-core/                        # The engine: everything that isn't interface, no UI toolkit
+│       ├── Cargo.toml                    # Member of src-tauri's workspace (its lockfile and target folder)
+│       ├── build.rs                      # Compiles vendored C++ `anitomy` (/std:c++latest) & `anisthesia` (/std:c++20)
+│       ├── cpp/
+│       │   ├── tora_ffi.h                    # C ABI header bridging C++ Anitomy & Anisthesia to Rust
+│       │   └── tora_ffi.cpp                  # C++ implementation calling `anitomy::parse` & `anisthesia::win::GetResults`
+│       ├── examples/match_lab/               # Match lab (`main.rs`: snapshot / run / review server; `index.html`: the review page)
+│       ├── fixtures/                         # Tracker response fixtures (`docs/trackers.md`), used by tests
+│       ├── vendor/
+│       │   ├── anitomy/                      # `erengy/anitomy` C++23 source, copied from the `Laesx/anitomy` fork (never edited here)
+│       │   ├── anitomy.source                # Fork commit and tree hash of that copy, upstream base (`scripts/sync-anitomy.ps1`)
+│       │   ├── anisthesia/                   # Upstream `erengy/anisthesia` C++20 source + `data/players.anisthesia`
+│       │   └── anime-relations/              # Upstream `erengy/anime-relations` (`anime-relations.txt`); a rule added here must also go upstream as a PR (bump `last_modified`): a newer downloaded copy replaces this one
+│       └── src/
+│           ├── lib.rs                        # Modules, `USER_AGENT`
+│           ├── events.rs                     # `CoreEvent` (what the engine tells an app: name + payload), `EventSink`
+│           ├── system.rs                     # Open files / links, play a file, show a file in Explorer / Finder, regional locale
+│           ├── app/mod.rs                    # `AppCore`: opens the database, starts the loops, `blocking`; tracker state, stats, app info
+│           ├── app/playback.rs               # Player check every 2.5 s, session, countdown, scrobble, link / confirm / dismiss, tray label, Discord
+│           ├── app/library.rs                # Library folders, scans, playing a file, network rescan loop
+│           ├── app/settings.rs               # Save settings, detection toggle, remote qBittorrent connection
+│           ├── app/sign_in.rs                # Browser sign-in, account switch, the `127.0.0.1:8096` listener
+│           ├── data_migration.rs             # Moves data from the old `app.tora.anime` identifier's folders (runs in `run()` before the builder)
+│           ├── logging.rs                    # Log folder, panic hook, log tail
+│           ├── sign_in.rs                    # Code sign-in (MyAnimeList): pending PKCE verifier + state between the browser and the listener's redirect, the result page
+│           ├── discord.rs                    # Discord Rich Presence worker thread ("Watching <anime>", cover, episode, AniList + GitHub buttons)
+│           ├── db/mod.rs                     # SQLite schema, `AnimeMatcherIndex` (title vs folder rules, season-isolated fuzzy matching, relations by ID) & aliases
+│           ├── db/settings.rs                # Lenient `get_settings`, JSON config keys, rolling settings backups & restore
+│           ├── db/accounts.rs                # The signed-in `TrackerAccount` (tokens, never in settings) and the `ListOwner`; moves the old AniList settings fields out
+│           ├── db/storage.rs                 # Device database + one database per account (`accounts/<tracker>-<user>.db`, attached as `acct`): account keys, `switch_account`, the one-time split
+│           ├── db/activity.rs                # Imported AniList activity tables, import state, merged History query (`list_history`), timeline
+│           ├── detection/
+│           │   ├── mod.rs                    # Module declaration
+│           │   ├── source.rs                 # `PlaybackSource` (what finds the playing file; Anisthesia is the first), `PlayingMedia`
+│           │   ├── anitomy.rs                # Safe Rust wrapper over `tora_anitomy_parse`, pure `parse_filename` (parent folders, title extension), Taiga title normalization
+│           │   ├── anisthesia.rs             # Safe Rust wrapper over `tora_anisthesia_detect_windows` + player registry
+│           │   └── relations.rs              # Parser & lookup engine for `erengy/anime-relations` (by ID, or by exact title)
+│           ├── library/
+│           │   ├── mod.rs                    # Library module declaration
+│           │   ├── progress.rs               # Live scan progress: `ScanProgressHub` (in `Database`), `ScanJob` (steps, per-folder states, throttled counters)
+│           │   └── scanner.rs                # Fast filesystem scanner, Win32 IOCP directory watcher, batch episode matcher, folder links, one-time match repair
+│           ├── trackers/
+│           │   ├── mod.rs                    # `Tracker` + parts (`TrackerAuth`, `ListSync`, `Catalog`, `AccountExtras`), `TrackerDescriptor` (sign-in method, link templates, `TrackerFeature`s), `TrackerRegistry`, neutral data types
+│           │   ├── anilist.rs                # AniList GraphQL v2: profile, list fetch / save / delete, catalog, custom lists, activity
+│           │   └── mal.rs                    # MyAnimeList API v2: code sign-in + token refresh, profile, list fetch / save / delete, search, seasons, anime page (metadata, relations, recommendations); characters, staff and source manga from Jikan
+│           ├── sync/mod.rs                   # `TrackerSyncService`: unified push/pull/delete pipeline, `normalize_change`, rate limiter
+│           ├── sync/history.rs               # AniList activity import (resumable, paced) and the refresh after each pull
+│           ├── sync/progress.rs              # What the running pull is doing (`tracker-sync-progress`)
+│           ├── sync/details.rs               # The anime page's data (`get_anime_page`): metadata, details, followed users in one request
+│           ├── sync/saga.rs                  # Saga walk (one batched request per ring) and the pure `build_saga` graph (lines: prequel / sequel chains + satellites)
+│           ├── updates.rs                    # anime-relations download + hot-swap (cached in app data), GitHub releases changelog
+│           └── torrents/
+│               ├── mod.rs                    # `TorrentCache` (RAM feeds + session sent set), `get_board`, `download_releases`, refresh loop
+│               ├── config.rs                 # Feeds / filters / priority tiers / fansub overrides (app_settings JSON keys), legacy rule conversion
+│               ├── feed.rs                   # Generic RSS 2.0 fetch & parse (`RawRelease`, Anitomy once per item), hash normalization, `%title%` search URLs
+│               ├── traits.rs                 # Codec / bit depth / audio / source / resolution / batch range from Anitomy + title
+│               ├── query.rs                  # Torrent query language: tokenizer, parser, canonical text, evaluation (`ReleaseFacts`)
+│               ├── board.rs                  # Matching + selection pipeline → `TorrentBoard` of `AnimeReleaseCard`s
+│               ├── client.rs                 # Torrent app detection, per-client args (Taiga table), .torrent download, save-folder resolution, launch
+│               └── remote.rs                 # A remote qBittorrent's Web API (`RemoteClient` connection, sign-in, add with save path), path mappings
+└── src-tauri/                            # The Tauri v2 app around the engine
+    ├── Cargo.toml                        # Workspace root; Tauri, its plugins, `tora-core`
     └── src/
-        ├── data_migration.rs             # Moves data from the old `app.tora.anime` identifier's folders (runs in `run()` before the builder)
-        ├── logging.rs                    # `tauri-plugin-log` setup (`%APPDATA%\Tora\logs\tora.log`, rotated), panic hook, log tail
-        ├── memory.rs                     # Per-process memory (core + WebView2 processes) for Diagnostics, WebView2 low memory target while minimized
-        ├── lib.rs                        # Tauri state (`AppState`), async commands, background monitor & media poll loop, WebView2 accelerator keys off (release)
-        ├── sign_in.rs                    # Code sign-in (MyAnimeList): pending PKCE verifier + state between the browser and the listener's redirect, the result page
-        ├── tray.rs                       # Tray icon + menu (now playing, Show, detection toggle, Quit), minimize / close to tray, start with Windows
-        ├── webview_failures.rs           # WebView2 `ProcessFailed`: logs every failure, reloads on a dead renderer, restarts Tora on a dead browser process (capped)
-        ├── discord.rs                    # Discord Rich Presence worker thread ("Watching <anime>", cover, episode, AniList + GitHub buttons)
         ├── main.rs                       # Tauri binary entrypoint
-        ├── db/mod.rs                     # SQLite schema, `AnimeMatcherIndex` (title vs folder rules, season-isolated fuzzy matching, relations by ID) & aliases
-        ├── db/settings.rs                # Lenient `get_settings`, JSON config keys, rolling settings backups & restore
-        ├── db/accounts.rs                # The signed-in `TrackerAccount` (tokens, never in settings) and the `ListOwner`; moves the old AniList settings fields out
-        ├── db/storage.rs                 # Device database + one database per account (`accounts/<tracker>-<user>.db`, attached as `acct`): account keys, `switch_account`, the one-time split
-        ├── db/activity.rs                # Imported AniList activity tables, import state, merged History query (`list_history`), timeline
-        ├── detection/
-        │   ├── mod.rs                    # `DetectedMediaSession` and `FilenameTestResult` types
-        │   ├── anitomy.rs                # Safe Rust wrapper over `tora_anitomy_parse`, pure `parse_filename` (parent folders, title extension), Taiga title normalization
-        │   ├── anisthesia.rs             # Safe Rust wrapper over `tora_anisthesia_detect_windows` + player registry
-        │   └── relations.rs              # Parser & lookup engine for `erengy/anime-relations` (by ID, or by exact title)
-        ├── library/
-        │   ├── mod.rs                    # Library module declaration
-        │   ├── progress.rs               # Live scan progress: `ScanProgressHub` (in `Database`), `ScanJob` (steps, per-folder states, throttled counters)
-        │   └── scanner.rs                # Fast filesystem scanner, Win32 IOCP directory watcher, batch episode matcher, folder links, one-time match repair
-        ├── trackers/
-        │   ├── mod.rs                    # `Tracker` + parts (`TrackerAuth`, `ListSync`, `Catalog`, `AccountExtras`), `TrackerDescriptor` (sign-in method, link templates, `TrackerFeature`s), `TrackerRegistry`, neutral data types
-        │   ├── anilist.rs                # AniList GraphQL v2: profile, list fetch / save / delete, catalog, custom lists, activity
-        │   └── mal.rs                    # MyAnimeList API v2: code sign-in + token refresh, profile, list fetch / save / delete, search, seasons, anime page (metadata, relations, recommendations); characters, staff and source manga from Jikan
-        ├── sync/mod.rs                   # `TrackerSyncService`: unified push/pull/delete pipeline, `normalize_change`, rate limiter
-        ├── sync/history.rs               # AniList activity import (resumable, paced) and the refresh after each pull
-        ├── sync/progress.rs              # What the running pull is doing (`tracker-sync-progress`)
-        ├── sync/details.rs               # The anime page's data (`get_anime_page`): metadata, details, followed users in one request
-        ├── sync/saga.rs                  # Saga walk (one batched request per ring) and the pure `build_saga` graph (lines: prequel / sequel chains + satellites)
-        ├── updates.rs                    # anime-relations download + hot-swap (cached in app data), GitHub releases changelog
-        └── torrents/
-            ├── mod.rs                    # `TorrentCache` (RAM feeds + session sent set), `get_board`, `download_releases`, refresh loop
-            ├── config.rs                 # Feeds / filters / priority tiers / fansub overrides (app_settings JSON keys), legacy rule conversion
-            ├── feed.rs                   # Generic RSS 2.0 fetch & parse (`RawRelease`, Anitomy once per item), hash normalization, `%title%` search URLs
-            ├── traits.rs                 # Codec / bit depth / audio / source / resolution / batch range from Anitomy + title
-            ├── query.rs                  # Torrent query language: tokenizer, parser, canonical text, evaluation (`ReleaseFacts`)
-            ├── board.rs                  # Matching + selection pipeline → `TorrentBoard` of `AnimeReleaseCard`s
-            ├── client.rs                 # Torrent app detection, per-client args (Taiga table), .torrent download, save-folder resolution, launch
-            └── remote.rs                 # A remote qBittorrent's Web API (`RemoteClient` connection, sign-in, add with save path), path mappings
+        ├── lib.rs                        # `run()`: plugins, window, starts `AppCore`, forwards its events; WebView2 accelerator keys off (release)
+        ├── commands.rs                   # The frontend's commands, one call each into `AppCore`
+        ├── logging.rs                    # `tauri-plugin-log` setup (`%APPDATA%\Tora\logs\tora.log`, rotated)
+        ├── memory.rs                     # Per-process memory (core + WebView2 processes) for Diagnostics, WebView2 low memory target while minimized
+        ├── tray.rs                       # Tray icon + menu (now playing, Show, detection toggle, Quit), minimize / close to tray, start with Windows
+        └── webview_failures.rs           # WebView2 `ProcessFailed`: logs every failure, reloads on a dead renderer, restarts Tora on a dead browser process (capped)
 ```
 
 ---
@@ -314,9 +330,9 @@ Tora/
 ## Critical Architectural Rules & Invariants
 
 ### 1. Never Block the Tauri Main (UI) Thread
-- **All** `@tauri::command` functions in `src-tauri/src/lib.rs` that touch SQLite, filesystem I/O, network requests, or Win32 window enumeration **must** be `async fn` and offload synchronous work via `tokio::task::spawn_blocking`.
+- **All** `@tauri::command` functions (`src-tauri/src/commands.rs`) that touch SQLite, filesystem I/O, network requests, or Win32 window enumeration **must** be `async fn`; synchronous work goes through `AppCore::blocking` (`spawn_blocking`).
 - On Windows, Tauri runs the Win32 message pump on the main thread; synchronous SQLite locks or Win32 `EnumWindows` / UI Automation calls on the main thread will freeze the UI.
-- In React (`src/app/useMediaPoll.ts`), background polling (`pollMediaRecognition`) must use an `inFlight` guard so asynchronous poll calls never stack up concurrently.
+- The engine reports, the interface never polls: player detection runs in `AppCore` (`app/playback.rs`), one check at a time, and `src/app/usePlaybackSession.ts` only listens.
 
 ### 1a. App Identifier & Data Folders
 - The identifier is `Tora` (`tauri.conf.json`); Tauri derives `%APPDATA%\Tora` (SQLite library, backups, cached relations, .torrent files, logs) and `%LOCALAPPDATA%\Tora` (WebView2 profile) from it. `%LOCALAPPDATA%\Tora` is also the NSIS per-user install folder, so the WebView2 profile sits next to `tora.exe`.
@@ -330,11 +346,17 @@ Tora/
 - Renamed fields go in `RENAMED_FIELDS` (old key → new key) so the old value carries over.
 - Rolling snapshots of `main` + the torrent config keys live in `app_data\backups\settings-*.json` (startup, then at most hourly on change, newest 20). A restore snapshots first; the tracker account is never backed up or restored (section 8a). A snapshot records its account database (`account`); account keys are only restored into that account (backups from before account databases count as AniList's). Add any new user-config `app_settings` key to `BACKED_UP_KEYS`.
 
+### 1c. Engine and Apps
+- **`crates/tora-core` is everything that isn't interface**, and depends on no UI toolkit: never add `tauri` to it. `src-tauri` is a shell (window, tray, WebView2, updater plugin, one-line commands); `native-gpui` uses the same crate. A new feature's logic goes in the engine, as a method of `AppCore` (`src/app/`) or of the service it belongs to; its command only calls it.
+- `src-tauri/Cargo.toml` is the workspace root (`members = ["../crates/tora-core"]`), so the lockfile and `src-tauri/target` stay where they were. Both crates carry the same version (`USER_AGENT` uses the engine's); `scripts/bump-version.mjs` updates both.
+- **`AppCore::start(CoreConfig, Handle, EventSink)`** opens the database and starts every loop on the given tokio runtime. In the engine use `tokio::spawn` from async code and `AppCore`'s own handle elsewhere.
+- **`CoreEvent`** (`events.rs`) is the only way the engine tells an app something. The sink is called synchronously and in order, so an event sent before a command returns arrives before its result; it must not block. `name()` / `payload()` are the frontend's event names and JSON (`on_core_event` in `src-tauri/src/lib.rs` forwards them). `NowPlayingLabel` is for the tray only.
+
 ### 2. Native C++ FFI (`anitomy` & `anisthesia`)
-- Do **not** rewrite Anitomy or Anisthesia in Rust. Both libraries are compiled directly from `src-tauri/vendor/anitomy` and `src-tauri/vendor/anisthesia` via `src-tauri/build.rs` and exposed through `src-tauri/cpp/tora_ffi.h` / `tora_ffi.cpp`.
+- Do **not** rewrite Anitomy or Anisthesia in Rust. Both libraries are compiled directly from `crates/tora-core/vendor/anitomy` and `crates/tora-core/vendor/anisthesia` via `crates/tora-core/build.rs` and exposed through `crates/tora-core/cpp/tora_ffi.h` / `tora_ffi.cpp`.
 - `anitomy` requires `/std:c++latest` (C++23 `std::views::slide`, `std::ranges`), while `anisthesia` is compiled with `/std:c++20` and links against `oleacc.lib` and `uiautomationcore.lib`.
 - The vendored Anitomy is `2.0.0-alpha`, upstream's `develop` rewrite. Taiga 1.4.1 builds against the older released line (`master`, commit `a538eff`). They were compared on a real library of 11,595 files (November 2026): the release found 10,872 episode numbers, the rewrite 10,886; the release fails on dotted names (`Show.S03E01.Title...`) and `01. Title`, the rewrite on "Title 13 - Episode title". So the rewrite stays, and `parse_filename` covers its gaps (section 3). Compare again before swapping.
-- **Anitomy is changed in the fork, `Laesx/anitomy`, never in `src-tauri/vendor/anitomy`.** Its branches: `develop` tracks upstream unchanged; `fix/<name>` holds one fix plus its case in `test/data.json`, cut from `develop` and opened as a PR to `erengy/anitomy`; `tora` = `develop` + our merged fixes, the branch Tora vendors. `scripts/sync-anitomy.ps1 -Fork <clone> -Ref tora` copies it (`git archive`) and writes `src-tauri/vendor/anitomy.source` (commit, tree hash, upstream base); `-Check` fails when the copy differs from the recorded tree. A fix moves into the fork when it is about one name (a checksum read as a type, a release group's number read as the episode); what needs the path or the list stays in `parse_filename`, as in Taiga. Clone the fork outside the repo (e.g. `D:\dev\anitomy`, `upstream` = erengy); run the sync from PowerShell (Git Bash's `tar` can't read Windows paths). `build.rs` watches `vendor/anitomy/include`, so a sync rebuilds the FFI.
+- **Anitomy is changed in the fork, `Laesx/anitomy`, never in `crates/tora-core/vendor/anitomy`.** Its branches: `develop` tracks upstream unchanged; `fix/<name>` holds one fix plus its case in `test/data.json`, cut from `develop` and opened as a PR to `erengy/anitomy`; `tora` = `develop` + our merged fixes, the branch Tora vendors. `scripts/sync-anitomy.ps1 -Fork <clone> -Ref tora` copies it (`git archive`) and writes `crates/tora-core/vendor/anitomy.source` (commit, tree hash, upstream base); `-Check` fails when the copy differs from the recorded tree. A fix moves into the fork when it is about one name (a checksum read as a type, a release group's number read as the episode); what needs the path or the list stays in `parse_filename`, as in Taiga. Clone the fork outside the repo (e.g. `D:\dev\anitomy`, `upstream` = erengy); run the sync from PowerShell (Git Bash's `tar` can't read Windows paths). `build.rs` watches `vendor/anitomy/include`, so a sync rebuilds the FFI.
 - **macOS**: both libraries build with Apple's Clang (Anisthesia without its Windows parts, so it detects nothing). `.cargo/config.toml` sets the oldest macOS to 13.3, which Anitomy's C++ library features need. Run cargo from inside the repo, or that file isn't read.
 - `anitomy_corpus` (`detection/anitomy.rs`) runs upstream's corpus (`test/data.json`) through Tora's FFI and build flags, compared like upstream's `test/main.cpp --test-data`. `ANITOMY_CORPUS_KNOWN_FAILURES` lists the cases the vendored version parses differently: a fork change that breaks another case fails the test, and one that fixes a listed case must remove it.
 - `tora_anitomy_parse` takes `flags` (`TORA_ANITOMY_NO_*`): directory names are parsed without episode, episode title and extension, as Taiga does.
@@ -342,14 +364,14 @@ Tora/
 ### 3. Episode Recognition: Parse, Then Match
 A match is a **pure function of (path, parse, index)**: nothing is remembered from an earlier match, the parser never rewrites what a name says, and relations are applied by ID after the anime is known (as Taiga does). Two steps, never mixed:
 
-**Parse** (`parse_filename` in `src-tauri/src/detection/anitomy.rs`), depends only on the input string:
+**Parse** (`parse_filename` in `crates/tora-core/src/detection/anitomy.rs`), depends only on the input string:
 1. **C++ Anitomy tokenization**: raw `Title`, `Season`, `Episode`, `ReleaseGroup`, `VideoResolution`, etc. Anitomy v2 strips `S02` / `2nd Season` / `Part 2` out of the title.
 2. **Fallbacks**: a number that starts the name (`leading_number`, only used when the anime is known from its folder). Opening / ending / preview types never carry an episode number. Name-only misreads are fixed in the fork, not here: `[ED204890]` read as an ending, `[Y-467] Movie Title` read as episode 467, "Title 13 - Episode title" without an episode (the `tora` branch's `fix/*` commits, cases in `test/data.json`).
 3. **Parent folders** (the two nearest, like Taiga's `GetTitleFromPath`): a season-only folder gives the season, the first titled one gives `parent_title` (an ordering prefix like `06 - ` is dropped) and replaces a weak title (`01.mkv`). When the season only came from a folder, `own_title` keeps the title without it ("Season 2\Non Non Biyori Repeat - 01").
 4. **`ExtendAnimeTitle`**: appends `Season N` / `Part N` when `season > 1` or `part > 1`.
 5. **No relations, no list**: `parse_filename` must never call `relations_db()` or look at the user's entries.
 
-**Match** (`AnimeMatcherIndex` in `src-tauri/src/db/mod.rs`): `title_candidates(norm)` (alias, every entry with that exact title, one unambiguous fuzzy match; memoizable per title) then `resolve(&cands, &parsed, path)`:
+**Match** (`AnimeMatcherIndex` in `crates/tora-core/src/db/mod.rs`): `title_candidates(norm)` (alias, every entry with that exact title, one unambiguous fuzzy match; memoizable per title) then `resolve(&cands, &parsed, path)`:
 1. A user alias (`title_aliases`) wins.
 2. **Title against folder**. The folder is the *nearest* linked ancestor (`custom_folders`, whole path segments via `normalize_dir_key`, Unicode case-insensitive; several entries may share a folder).
    - the exact title and the folder agree: that entry;
@@ -368,7 +390,7 @@ Rules that keep it that way:
 - Relation lookups are by ID (`find_by_id`, `season_by_id`) or by **exact** title (`find_by_exact_title`): never by title prefix.
 - **Releases and extras** (`src/lib/releases.ts`): a release is a folder, split by release group only when two groups hold the same episode there. Every "play episode N" (`playLocalEpisode`, the drawer, Now Playing) goes through `pickEpisodeFile` / `episodeFileMap`: the pinned release (`release_preferences` app_settings key, anime id → release key, local only, backed up, per account), else the oldest release on disk (earliest file date), then the most complete. A file with no episode number is an extra, labeled by `local_episodes.extra_kind` (`anitomy::extra_kind`, from the parse alone: opening / ending / preview / special / recap).
 - Stored matches are versioned by `LIBRARY_MATCH_VERSION` (`library/scanner.rs`). Bump it when a parser or matcher change should reach files that are already indexed: the next startup scan runs `repair_library_matches` (normalizes titles again, rematches everything, clears folder links the files contradict).
-- **Check every parser / matcher change in the match lab before shipping** (`src-tauri/examples/match_lab`, commands above). `run` copies the current snapshot, runs `Database::rematch_from_index` on the copy (the one-time repair without the disk walk: deterministic for a snapshot and the code) and saves a report: each file's parse and result (AniList ID, episode, `match_kind`), the folder links, the list. The review page scores every report against `.match-lab/truth.json`, the user's checked answer per file (`anilist_id: null` = must stay unmatched; an ID with `episode: null` = an extra): **wrong anime** and **unexpected** (matched, should not be) are the costly verdicts, then missed, wrong episode, correct, unreviewed. Keep a change only if it adds no costly verdict. Reports store raw output, so a corrected truth rescores every report. `verdict()` exists in `main.rs` (CLI summary, Reports view counts) and `index.html` (Review view): keep them equal.
+- **Check every parser / matcher change in the match lab before shipping** (`crates/tora-core/examples/match_lab`, commands above). `run` copies the current snapshot, runs `Database::rematch_from_index` on the copy (the one-time repair without the disk walk: deterministic for a snapshot and the code) and saves a report: each file's parse and result (AniList ID, episode, `match_kind`), the folder links, the list. The review page scores every report against `.match-lab/truth.json`, the user's checked answer per file (`anilist_id: null` = must stay unmatched; an ID with `episode: null` = an extra): **wrong anime** and **unexpected** (matched, should not be) are the costly verdicts, then missed, wrong episode, correct, unreviewed. Keep a change only if it adds no costly verdict. Reports store raw output, so a corrected truth rescores every report. `verdict()` exists in `main.rs` (CLI summary, Reports view counts) and `index.html` (Review view): keep them equal.
 
 ### 4. Zero-Polling Win32 IOCP Directory Monitoring & Incremental Scanning
 - **Native Win32 IOCP Monitor (`LibraryMonitorHandle`)**:
@@ -378,7 +400,7 @@ Rules that keep it that way:
   - Dynamically reloads watched directory handles on folder add/remove by posting a zero-key completion packet (`PostQueuedCompletionStatus`).
   - **Recovers on its own** (`win32_monitor::Monitor`): a folder that can't be watched (offline share, unplugged drive, a read that failed after a disconnect or sleep) goes to the `tora-library-probe` thread, which probes it off the monitor thread (an unreachable share blocks ~20 s per probe) every 30 s (`RETRY_INTERVAL`), or at once on `retry_offline_folders` (Settings → Library "Retry now", `RETRY_KEY`). Once it can be read it is watched again and rescanned (`MonitorMsg::Rescan` → `Database::quick_scan_folders`); so is a folder whose read overflowed (too many changes at once).
   - **Watched network folders are checked too** (`is_network_folder`: a UNC path or a `DRIVE_REMOTE` drive, never a local disk, which reports its own errors and could be woken from sleep): a network drive can stay mounted while its server is gone (an rclone / WinFsp mount), and its pending read then never fails. The prober checks those every 30 s (`ProbeMsg::Watched`); one that can't be read goes back to the monitor (`LOST_KEY` → `drop_unreadable`: the read is cancelled, the folder is offline and waits like the others). `retry_offline_folders` and a full scan (`scan_library`, F5) check every folder at once.
-  - **A mount announces no change made on its server** (rclone: files qBittorrent wrote on a seedbox), so network folders that can be read are quick-scanned every `library_network_rescan_minutes` (default 30, 0 = never; Settings → Library → Network folders; `spawn_network_rescan_loop` in `lib.rs` → `LibraryMonitorHandle::rescan_folders`), and downloads that finish on a remote qBittorrent are added as soon as this PC shows them (`torrents::spawn_finished_watch` → `paths_appeared`, section 9). Both go through the watcher's worker (`MonitorMsg`), never alongside a watcher batch.
+  - **A mount announces no change made on its server** (rclone: files qBittorrent wrote on a seedbox), so network folders that can be read are quick-scanned every `library_network_rescan_minutes` (default 30, 0 = never; Settings → Library → Network folders; `spawn_network_rescan_loop` in `app/library.rs` → `LibraryMonitorHandle::rescan_folders`), and downloads that finish on a remote qBittorrent are added as soon as this PC shows them (`torrents::spawn_finished_watch` → `paths_appeared`, section 9). Both go through the watcher's worker (`MonitorMsg`), never alongside a watcher batch.
   - Every watched entry has exactly one read pending. Completion keys are never reused; a reload cancels the reads (`CancelIoEx`) and keeps the entries in `retired` until their abort completion arrives, because the kernel writes into the `OVERLAPPED` until then.
 - **Atomic Delta Handling (`Database::handle_directory_change_events`)**:
   - Handles `Added`, `Removed`, and `Renamed` notifications in a single SQLite transaction without full directory rescans.
@@ -414,20 +436,20 @@ Rules that keep it that way:
   - `update_require_focus` (auto only): the deadline pauses on a poll where the player's process doesn't own the foreground window (`foreground_process_id`) and resumes at `now + remaining` once it does.
   - Closing the player (or playing another file) ends the session in every mode; a manual offer that wasn't used is dropped with it.
   - Default delay: `recognition_delay_seconds` = 120 (saved settings keep their value).
-- **Library only** (`recognition_library_only`, default off): a new session starts only for library media (`Database::is_library_media`: a path that is indexed or under an enabled library folder; without a path, an indexed file's name with or without its extension). Anything else is nothing playing (no banner, Discord, tray or scrobble); a miss is cached per player + title for 30 s (`AppState.ignored_media`) and logged once.
+- **Library only** (`recognition_library_only`, default off): a new session starts only for library media (`Database::is_library_media`: a path that is indexed or under an enabled library folder; without a path, an indexed file's name with or without its extension). Anything else is nothing playing (no banner, Discord, tray or scrobble); a miss is cached per player + title for 30 s (`Playback.ignored_media`) and logged once.
 - **Files on a share**: Windows reports a player's open file by its network address (`\\server\share\…`, from `GetFinalPathNameByHandle`), while the library has it under the drive letter mapped to that share. A new session's path goes through `Database::library_path_form` first (`mapped_drive_forms`: each drive letter's `WNetGetConnectionW`, cached a minute; the first form that is indexed or inside a library folder), so the library-only check, `match_playback`'s indexed-row lookup and the session's path all use the library's form.
-- **Discord Rich Presence** (`discord.rs`, `discord_presence_enabled`, default on): `poll_media_recognition` sends the matched, open session (or None) to `DiscordPresence` every poll; its worker thread owns the IPC pipe, skips unchanged presences, reconnects after 15 s. The anime's display data (title, cover, "View on <tracker>" button from the active tracker's name and anime link) is cached per (id, title language) and cleared on every sign-in or account switch (`after_sign_in`). Never call Discord IPC from a command or the async runtime.
+- **Discord Rich Presence** (`discord.rs`, `discord_presence_enabled`, default on): `AppCore::poll_playback` sends the matched, open session (or None) to `DiscordPresence` every poll; its worker thread owns the IPC pipe, skips unchanged presences, reconnects after 15 s. The anime's display data (title, cover, "View on <tracker>" button from the active tracker's name and anime link) is cached per (id, title language) and cleared on every sign-in or account switch (`after_sign_in`). Never call Discord IPC from a command or the async runtime.
 - **Auto-Sync Progression**:
   - Once `elapsed_seconds >= settings.recognition_delay_seconds` (auto mode; held while waiting for the player to close):
     - If `new_progress >= total_episodes`, the status automatically transitions to `COMPLETED`.
     - If the entry was in `PLANNING`, it transitions to `CURRENT`.
     - The watch history entry is recorded (`scrobbled_to_tracker = false`) and the change goes through `TrackerSyncService::apply_local_update_with_history`, which pushes to AniList and marks the history row scrobbled only after the push succeeds.
-    - The `active_session` lock is only held to decide; it is released before any DB write or `.await`.
+    - The session's lock is only held to decide; it is released before any DB write or `.await`.
 - **Optimistic Episode Stepping (+1 Button) with Debounce**:
   - In React (`stepEpisode` in `src/app/useEpisodeStepper.ts`, reached through `useAnimeActions()`), clicking `+` / `−` next to an anime's progress bar (`components/ProgressStepper.tsx`) applies an instant 0ms optimistic UI update to the badge count.
   - Card sorting position in the watchlist is locked using the stepper's `snapshots` during rapid successive clicks to prevent jarring layout jumps.
   - A debounce timer coalesces repeated clicks, persisting the final state to SQLite and AniList once clicking stops.
-  - Active recognition session state (`active_session.matched_current_progress`) is kept in immediate sync when an entry is updated.
+  - Active recognition session state (`matched_current_progress`) is kept in immediate sync when an entry is updated.
 
 ### 5b. The Webview Is Not a Browser
 - Release builds turn off WebView2 browser accelerator keys (`disable_browser_accelerator_keys` in `lib.rs` setup: Ctrl+J downloads, Ctrl+F / P / R / U, zoom, DevTools); keys still reach the page. Debug builds keep them for DevTools.
@@ -439,8 +461,8 @@ Rules that keep it that way:
 - The main window is created hidden (`"visible": false`); `setup` shows it unless Windows launched Tora (`--autostart`, `tauri-plugin-autostart`) with `start_hidden` on, or it was restarted after a WebView2 crash while hidden in the tray.
 - **A crashed WebView2 is a black window** (`webview_failures.rs`, registered in `setup`). Its `ProcessFailed` event logs every failure (target `webview`: kind, reason, exit code). A dead page renderer reloads the page. A dead browser process closes the webview for good (later WebView2 calls fail with `0x8007139F`, as the memory target warning showed), so Tora restarts itself after 1.5 s (`request_restart`), at most 3 times in a row within 2 minutes of each other (`TORA_WEBVIEW_RESTARTS`, carried in the environment the restarted process inherits; then an error dialog). The crashes seen so far were access violations inside RivaTuner Statistics Server's `RTSSHooks64.dll` (MSI Afterburner's overlay), injected into `msedgewebview2.exe`, a few seconds after startup. WebView2 keeps the dumps in `%LOCALAPPDATA%\Tora\EBWebView\Crashpad\reports`; `watson_metadata` names the module that faulted.
 - `on_window_event` reads only the `TrayState` atomics (close / minimize to tray), never SQLite. `tray::apply_settings` refreshes them, the tray visibility, the detection check mark and the startup entry after every `save_app_settings` / `restore_settings_backup` (off the main thread). Hiding to the tray sets WebView2's low memory target (hiding isn't a 0×0 resize).
-- The tray's "Playback detection" toggle writes `recognition_enabled` and emits `settings-changed` (full `AppSettings`) so the frontend never saves the old value back. The tooltip / now-playing line is set from `poll_media_recognition` only when its label changes (title via the same cached `presence_anime_for` lookup as Discord).
-- The recognition poll runs in the webview: while the window is hidden Chromium may throttle its timers. Check the `playback` log cadence before relying on hidden-window timing.
+- The tray's "Playback detection" toggle goes through `AppCore::toggle_detection`, which writes `recognition_enabled` and emits `settings-changed` (full `AppSettings`) so the frontend never saves the old value back. The tooltip / now-playing line comes from the engine (`CoreEvent::NowPlayingLabel`) only when it changes (title via the same cached `presence_anime_for` lookup as Discord).
+- Player detection runs in the engine every 2.5 s, whether or not the window is visible. `playback-changed` is sent only when the session looks different (`looks_the_same`); dismissing, linking and confirming return the session instead of sending it.
 - **Window state**: `tauri_plugin_window_state` (registered after autostart) restores the main window's size, position and maximized state (`tray::WINDOW_STATE_FLAGS`; never visibility, which `setup` decides, nor fullscreen) to `%APPDATA%\Tora\.window-state.json`. It saves on a clean exit; `hide_to_tray` also saves (off the main thread), since a tray app is often ended by a shutdown.
 
 ### 5b3. Watchlist Drag to Change Status or Custom Lists (`features/watchlist/useStatusDrag.ts`)
@@ -456,7 +478,7 @@ Rules that keep it that way:
 - Views report their state with `useNavCapture(tab, …)` (the Watchlist's lives in App) and take it back through their existing request prop (`SeasonRequest.filter`, `HistoryRequest.search / anime / cache`, `SearchRequest.cache`, `TorrentsRequest`, `ScheduleRequest`). A new tab with state to restore needs a `NavView` variant, a capture and a case in App's `applyLocation`.
 - Scroll is restored on animation frames until the view is tall enough (≤ 90 frames); user scroll input stops it. An account switch clears the history (and the saga cache, palette recents and pinned releases mirror: they hold the previous account's ids).
 
-### 6. Database Performance & In-Memory Matching (`src-tauri/src/db/mod.rs`)
+### 6. Database Performance & In-Memory Matching (`crates/tora-core/src/db/mod.rs`)
 - Use the cached `AnimeMatcherIndex` (`db.matcher_index()`) for any matching (library scans, torrent RSS evaluation, playback recognition). Batch callers run `title_candidates` once per distinct normalized title (it holds the fuzzy step) and `resolve` per file; `match_episode` is both for a single name. Playback goes through `Database::match_playback`: a file the library already indexed is taken from its row, so Now Playing and the Library never disagree. It is built from the stored `normalized_titles_json` (keep that column correct on every title/synonym write) and cached until `matcher_generation` changes; an SQLite `update_hook` bumps the generation on any write to `anime_entries` or `title_aliases`, so writers never invalidate manually. Do not call the uncached `build_matcher_index()` in hot paths. The recognition poll only re-matches an unmatched session when the generation changed.
 - **Fuzzy matching cost**: `NormTitle.core` is a `PreparedTitle` (sorted `u16` bigrams, word ranges + bigrams, a 64-bit bigram mask) and titles are bucketed by season (`norms_by_season`), so `core_title_similarity` never allocates: mask counts rule steps out with exact bounds, dice is a sorted merge. Scores must stay bit-identical to the reference in `merge_dice_equals_reference`; time changes with `cargo test --release fuzzy_bench -- --ignored --nocapture` (its checksum must not change).
 - UI read paths (`list_anime_entries`, `get_anime_entry_by_id`, `get_anime_entries_by_ids`, `list_local_episodes`, `get_settings`) use the query-only `Database::reader()` connection so they don't queue behind writes; never call a write method while holding it.
@@ -505,7 +527,7 @@ Rules that keep it that way:
 - While the window is minimized WebView2 runs at `COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW` (`memory::set_low_memory_target` from `on_window_event`: minimizing is a 0×0 resize), back to normal on restore.
 - DO NOT RUN THIS WHEN BUILDING FEATURES. Only do it when the user specifically mentions a regression or when he specifically says he wants to check performance.
 
-### 8. Tracker Sync Service (`src-tauri/src/sync/mod.rs`)
+### 8. Tracker Sync Service (`crates/tora-core/src/sync/mod.rs`)
 Everything here works through the active tracker (section 8a). Where a bullet describes request shapes (GraphQL fragments, `Page` queries, 50 per page) it is AniList's adapter; MyAnimeList's equivalents are in `trackers/mal.rs` and `docs/trackers.md`. Bullets about custom lists, Following, the airing schedule and the activity import are AniList-only features (`TrackerFeature`).
 - **Single entry point**: Every user-state mutation (`update_anime_entry`, `batch_update_anime_entries`, `add_or_upsert_anime`, `delete_anime_entry` / `batch_delete_anime_entries`, scrobbling) and every pull (startup, manual "Sync from <tracker>" button, post-sign-in) goes through `TrackerSyncService`. **Never** call `ListSync::save_list_entry` / `delete_list_entry` / `fetch_user_list` or write user fields directly from commands.
 - **`normalize_change`** (pure, unit-tested) owns validation and derivation: status enum, progress clamp to `episodes`, score 0–100, `YYYY-MM-DD` dates, PLANNING→CURRENT on progress ≥ 1, →COMPLETED at total, a Manual or Batch status change that leaves progress alone also moves it (entering REPEATING → 0, entering COMPLETED → the total when known), REPEATING→COMPLETED increments `user_repeats`, `user_started_at = today` on first watched episode (if empty), `user_completed_at = today` on transition into COMPLETED. Explicit dates in the same change win.
@@ -536,8 +558,8 @@ Everything here works through the active tracker (section 8a). Where a bullet de
   - History tab: `list_history` (`HistoryQuery { source: all | local | anilist, search, media_id, from, to, before }`) is a keyset-paginated `UNION ALL` of local rows and AniList-only activities (reduced to their remaining episodes); the title search is fuzzy (`src/lib/fuzzy.ts`) and runs in the frontend over `get_history_titles` (`titleSearch.ts`, adding the list entries' titles and synonyms); the backend filters by the result (`HistoryTitleFilter`, one JSON parameter read with `json_each`), so it covers rows not loaded yet. Rows stay newest first. The All / AniList / Local chips only show once the setting is on or something was imported.
   - Periods: the frontend turns a `HistoryPeriod` into local `[from, to)` unix bounds (`periodBounds`), so the timezone stays in TS. The picker's shading comes from `get_history_month_counts` (`history_month_counts`: same source / title filter / dedupe, corrections excluded), the one query that buckets in SQLite, with `strftime(…, 'localtime')` (the OS timezone, which the webview shares).
 
-### 8a. Trackers (`src-tauri/src/trackers/`, `db/accounts.rs`)
-- **One active tracker.** It is the signed-in account's, else the list owner's, else `DEFAULT_TRACKER` (`Database::active_tracker_id`). `TrackerSyncService::tracker()` resolves it per call; `TrackerRegistry::get` never answers an unknown id with another tracker. What each tracker supports, and every API fact behind it, is in `docs/trackers.md` (response fixtures in `src-tauri/fixtures/trackers/`).
+### 8a. Trackers (`crates/tora-core/src/trackers/`, `db/accounts.rs`)
+- **One active tracker.** It is the signed-in account's, else the list owner's, else `DEFAULT_TRACKER` (`Database::active_tracker_id`). `TrackerSyncService::tracker()` resolves it per call; `TrackerRegistry::get` never answers an unknown id with another tracker. What each tracker supports, and every API fact behind it, is in `docs/trackers.md` (response fixtures in `crates/tora-core/fixtures/trackers/`).
 - **Rate limits are per tracker**: every request goes through `TrackerSyncService::limiter(&tracker)`, one `RateLimiter` per tracker id spaced by `Tracker::min_request_interval` (AniList 700 ms, `DEFAULT_MIN_REQUEST_INTERVAL` 1 s otherwise); "the shared rate limiter" elsewhere in this file means that tracker's. Never call a tracker outside it.
 - **Features**: `TrackerDescriptor.features` lists the optional `TrackerFeature`s the tracker has (`FeatureSupport`, with a `note` when it only partly has one): airing schedule, next episode, characters, staff, recommendations, source material, custom lists, Following, activity import. Everything else (list sync, search, seasons, related anime / saga) every tracker must have. **No fallback**: what the active tracker lacks is hidden or turned off, never filled in from another tracker. Frontend: `useTracker().supports(feature)` (true until the state has loaded); a tab that needs a feature (`NavItem.needs`: Schedule) is disabled in the sidebar with the reason, skipped by Ctrl+N and the palette, and `setActiveTab` shows the list instead; anime page sections the tracker lacks are not shown and ask for nothing; the custom lists chip and the activity import (`AniListHistoryApi.supported`; `anilist_history_enabled` belongs to the device) follow it. Backend: `TrackerSyncService::require_feature` / `supports` refuse custom list edits and the import, `refresh_history` skips, and `anime_page` drops recommendations / Following / details the tracker lacks. Settings → Tracker shows the table (`TrackerSupportTable`, labels in `TRACKER_FEATURES`); add a feature to both enums, `TRACKER_FEATURES` and `docs/trackers.md`.
 - **A tracker is parts**: `Tracker::descriptor()` (id, name, `AuthMethod`, `TrackerLinks`, features) plus `auth()` / `list()` / `catalog()` / `extras()`. Optional methods default to `TrackerError::Unsupported` (kind `unsupported`). Adapters return the neutral types in AniList's vocabulary (statuses, formats, relation types, 0–100 scores) and translate their tracker's values.
@@ -548,17 +570,17 @@ Everything here works through the active tracker (section 8a). Where a bullet de
 - **Links**: the frontend builds every external link from the active tracker's `TrackerLinks` templates (`useTracker().link(kind, id)` / `.animeUrl(anime)`, `src/contexts/tracker.ts`, `src/lib/trackers.ts`); never hard-code a tracker's site. A `null` template means the tracker has no such page: show text, not a link. UI text names the tracker with `useTracker().name`; features only AniList has (custom lists, Following, activity import, the airing schedule) keep saying AniList.
 - `AnimeEntry.remote_entry_id` is the tracker's list-entry id (column `anilist_list_entry_id`; cached payloads may still use that name, read through a serde alias).
 
-### 8b. Updates (`src-tauri/src/updates.rs`, `src/app/useAppUpdater.ts`)
+### 8b. Updates (`crates/tora-core/src/updates.rs`, `src/app/useAppUpdater.ts`)
 - **App**: `tauri-plugin-updater` reads `https://github.com/Laesx/Tora/releases/latest/download/latest.json` (drafts are invisible, so publishing the draft release ships the update). Bundles are signed: the public key is `plugins.updater.pubkey` in `tauri.conf.json`; the release workflow signs with the `TAURI_SIGNING_PRIVATE_KEY` / `_PASSWORD` secrets, and local `pnpm tauri build` needs the same env vars (`createUpdaterArtifacts` is on). The check, prompt, download and relaunch run in the frontend; startup checks are silent unless an update is found.
 - **Sidebar version**: a click checks for updates (app + relations, with "up to date" / error toasts). A dot shows while a found update was postponed or the running version's changelog is unseen (`tora.update.seenChangelog` in localStorage, initialized on first run); then a click opens the changelog, which offers the update when one is available.
 - **Changelog**: `get_changelog` reads the GitHub releases API with `Accept: application/vnd.github.html+json` and returns GitHub's rendered `body_html` (drafts / prereleases dropped). `ReleaseNotesHtml` routes link clicks to `open_external_url`; the webview never navigates.
 - **Anime relations**: the embedded `anime-relations.txt` is the fallback. `relations_db()` returns an `Arc` of the active database (swap with `install_relations`); never hold it across long work. A downloaded copy (`app_data\anime-relations.txt`) is loaded in `setup` before the library monitor starts when its `last_modified` is newer than the embedded one. `update_relations` installs a download only if it has rules and a strictly newer `last_modified`, saves it atomically and emits `relations-updated`. New rules apply to later parses; nothing is rematched.
 - **Startup toggle**: `AppSettings.check_updates_on_startup` (default on) gates both startup checks; manual checks always work.
 
-### 9. Torrents (`src-tauri/src/torrents/`)
+### 9. Torrents (`crates/tora-core/src/torrents/`)
 - **Any RSS 2.0 feed.** `feed::parse_rss` is generic: tags are matched by local name (`nyaa:size`, `subsplease:size`, `torrent:contentLength`, `seeders`/`seeds`, `infoHash`, `magnetURI`, `<enclosure url length type>`). Info hashes are normalized to lowercase hex (`infoHash`, else the magnet's `btih`, base32 included, else a hash-shaped `guid`), so dedupe works across feeds. The release page is a URL `guid` / `comments` / a Nyaa view link derived from the .torrent link. `peers_known` is false when a feed has no seeder tags (the UI shows "—"; selection and filters treat peers as 0).
 - **General feeds** (`TorrentFeed { id, name, enabled, url }`, key `torrent_feeds`) and **search feeds** (`SearchFeed { id, name, url }` with `%title%`, key `torrent_search_feeds`, never empty: defaults to Nyaa English-translated and all categories). Feeds saved as Nyaa query / category / filter fields load once as their Nyaa URL (`load_feeds`), and the next save drops the old fields. All torrent config lives in its own `app_settings` keys (`torrent_feeds`, `torrent_search_feeds`, `torrent_filters`, `torrent_priority`, `torrent_fansubs`, `torrent_board_options`), never inside `AppSettings` (a stale Settings save would overwrite them). Feeds, search feeds, priority tiers and board options belong to the device; filters and fansub overrides hold anime ids, so they belong to the account (its database). There are no torrent tables; the old `torrent_rules` is converted once and dropped.
-- **RAM cache** (`TorrentCache` in `AppState`): raw items + Anitomy output per feed URL and the last search, keyed by its full filled-in URL. `get_torrent_board` **never fetches general feeds** unless `force` (the Refresh button); never-fetched selected feeds come back in `TorrentBoard.unfetched` and the tab waits for Refresh. Searches fetch on a cache miss. The background loop refreshes enabled feeds older than `torrent_refresh_minutes` (0 = never), only ones already fetched this session unless `torrent_auto_download` is on, and emits `torrent-feeds-refreshed`. Matching, filters and selection are recomputed from the cache on every board read — never refetch to re-select. The frontend keeps the last board in module memory so re-entering the tab shows it at once.
+- **RAM cache** (`TorrentCache` in `AppCore`): raw items + Anitomy output per feed URL and the last search, keyed by its full filled-in URL. `get_torrent_board` **never fetches general feeds** unless `force` (the Refresh button); never-fetched selected feeds come back in `TorrentBoard.unfetched` and the tab waits for Refresh. Searches fetch on a cache miss. The background loop refreshes enabled feeds older than `torrent_refresh_minutes` (0 = never), only ones already fetched this session unless `torrent_auto_download` is on, and emits `torrent-feeds-refreshed`. Matching, filters and selection are recomputed from the cache on every board read — never refetch to re-select. The frontend keeps the last board in module memory so re-entering the tab shows it at once.
 - **Board matching**: `board::match_titles` runs `title_candidates` for each distinct normalized title once (rayon), then each release does `resolve` (together = `match_episode`). Never call `match_episode` per release in `build_board`. Each build logs `[torrents] board: … in N ms`.
 - **Feed URLs** are stored percent-encoded (`feed::normalize_url` on save encodes spaces, the `DISPLAY_DECODED` characters such as `|`, `[`, `]`, control characters and non-ASCII; `%` is untouched so `%title%` survives) and shown decoded like a browser (`displayUrl` in `src/lib/torrents.ts`, the same set). Feed order is the saved array order (chips, search dropdown; the first search feed is the default).
 - **Searches** use `BoardOptions.search_feed_id` (the dropdown next to the search box; a deleted / unset choice = the first search feed, `config::resolve_search_feed`), filled by `feed::search_url` (`%title%`, any case → the URL-encoded query). The frontend saves the choice before reloading; it never sends a template.

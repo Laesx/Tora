@@ -37,7 +37,7 @@ import { useAniListHistoryState } from "@/app/useAniListHistory";
 import { AniListHistoryContext } from "@/contexts/anilistHistory";
 import { AniListImportModal } from "@/features/history/AniListImportModal";
 import { useTrackerSync } from "@/app/useTrackerSync";
-import { useMediaPoll } from "@/app/useMediaPoll";
+import { usePlaybackSession } from "@/app/usePlaybackSession";
 import { useAppEvents } from "@/app/useAppEvents";
 import { useGlobalShortcuts } from "@/app/useGlobalShortcuts";
 import { useModifierHint } from "@/app/useModifierHint";
@@ -333,7 +333,7 @@ export const App: React.FC = () => {
     );
   };
 
-  const [activeSession, setActiveSession] = useMediaPoll({
+  const [activeSession, setActiveSession] = usePlaybackSession(settings !== null, {
     // Focus Now Playing when a new playback session is detected, if the settings ask for it for a matched /
     // unmatched file (Back returns to what was open)
     onNewSession: (session) => {

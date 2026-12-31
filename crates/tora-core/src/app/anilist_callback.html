@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tora — AniList Authorization</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0c0e14;
+      color: #f1f5f9;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 24px;
+    }
+    .card {
+      background: #141824;
+      border: 1px solid #262d40;
+      border-radius: 18px;
+      padding: 32px;
+      max-width: 420px;
+      width: 100%;
+      text-align: center;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+    }
+    .logo {
+      width: 52px;
+      height: 52px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, #f59e0b, #ea580c);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 900;
+      font-size: 24px;
+      color: #fff;
+      margin-bottom: 16px;
+      box-shadow: 0 6px 20px rgba(245, 158, 11, 0.35);
+    }
+    h1 { font-size: 18px; font-weight: 800; margin-bottom: 8px; }
+    p { font-size: 13px; color: #94a3b8; line-height: 1.5; }
+    .avatar {
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 2px solid #f59e0b;
+      margin: 14px auto 8px;
+      display: none;
+    }
+    .badge {
+      display: inline-block;
+      margin-top: 16px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      background: rgba(16, 185, 129, 0.15);
+      color: #34d399;
+      border: 1px solid rgba(16, 185, 129, 0.3);
+    }
+    .error {
+      background: rgba(239, 68, 68, 0.15);
+      color: #f87171;
+      border-color: rgba(239, 68, 68, 0.3);
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="logo">虎</div>
+    <img id="avatar" class="avatar" alt="Avatar" />
+    <h1 id="title">Signing in…</h1>
+    <p id="desc">Finishing AniList sign-in.</p>
+    <div id="status" class="badge">Connecting…</div>
+  </div>
+  <script>
+    (async function() {
+      const titleEl = document.getElementById("title");
+      const descEl = document.getElementById("desc");
+      const statusEl = document.getElementById("status");
+      const avatarEl = document.getElementById("avatar");
+
+      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+      const queryParams = new URLSearchParams(window.location.search);
+      const token = hashParams.get("access_token") || queryParams.get("access_token");
+
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, "", "/AniSync/authCallback");
+      }
+
+      if (!token) {
+        titleEl.textContent = "Sign-in incomplete";
+        descEl.textContent = "No access token received. Start sign-in again from Tora.";
+        statusEl.textContent = "Not signed in";
+        statusEl.className = "badge error";
+        return;
+      }
+
+      try {
+        const res = await fetch("/AniSync/token?access_token=" + encodeURIComponent(token));
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          if (data.avatar_url) {
+            avatarEl.src = data.avatar_url;
+            avatarEl.style.display = "block";
+          }
+          titleEl.textContent = "Signed in as @" + (data.username || "AniList User");
+          descEl.textContent = "You can close this tab.";
+          statusEl.textContent = "Signed in";
+          setTimeout(() => { try { window.close(); } catch (_) {} }, 1500);
+        } else {
+          throw new Error(data.error || "Failed to verify AniList account");
+        }
+      } catch (err) {
+        titleEl.textContent = "Sign-in failed";
+        descEl.textContent = String(err.message || err);
+        statusEl.textContent = "Not signed in";
+        statusEl.className = "badge error";
+      }
+    })();
+  </script>
+</body>
+</html>

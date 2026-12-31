@@ -51,7 +51,7 @@ native/             the GPUI app (from native-gpui/), own lockfile and Rust 1.10
 ```
 
 - **`AppCore`** in `tora-core` takes over `AppState` and the logic behind the 97 commands. Tauri commands become one-line calls, so both apps run the same code.
-- **`CoreEvent`**, a typed enum on a broadcast channel, replaces the string events. The Tauri shell maps it to today's event names and payloads.
+- **`CoreEvent`**, a typed enum handed to a callback (synchronous and in order, so an event never arrives after the result of the command that caused it), replaces the string events. The Tauri shell maps it to today's event names and payloads.
 - **Views:** each region is its own cached view with a definite size (a redraw climbs to every ancestor). Database and network work never runs on the UI thread.
 - **Kit first:** use `gpui-component` for table, command list, menus, dialogs, date picker, charts, settings, HTML text and notifications. Hand-build only the poster grid, saga and progress bar.
 
@@ -68,10 +68,11 @@ Every phase ends in a build you can try on both systems. Sizes are relative.
 - [x] Mac app identifier: `io.github.laesx.tora`, and `io.github.laesx.tora.preview` for the preview. Windows keeps `Tora`.
 
 ### Phase 1: Engine split (L), lands on master by itself
-- [ ] Move the engine to `crates/tora-core`; remove Tauri from `logging`, `torrents/mod.rs` and `torrents/client.rs`. WebView parts of `memory.rs` and `tray.rs` stay in `src-tauri`.
-- [ ] Add `AppCore` and `CoreEvent`; reduce `lib.rs` to wrappers.
-- [ ] Move the 2.5 s player poll from the webview into the engine.
-- [ ] Update paths in `build.rs`, `scripts/*`, the release workflow, `bump-version.mjs` and `AGENTS.md`.
+- [x] Move the engine to `crates/tora-core`; remove Tauri from `logging`, `torrents/mod.rs` and `torrents/client.rs`. WebView parts of `memory.rs` and `tray.rs` stay in `src-tauri`.
+- [x] Add `AppCore` and `CoreEvent`; reduce `lib.rs` to wrappers.
+- [x] Move the 2.5 s player poll from the webview into the engine.
+- [x] Update paths in `build.rs`, `scripts/*`, the release workflow, `bump-version.mjs` and `AGENTS.md`.
+- [ ] Try the Tauri app on Windows: nothing of the split has been built there yet.
 - **Done when** the Tauri app behaves as before and all tests pass.
 
 ### Phase 2: App shell (M)
