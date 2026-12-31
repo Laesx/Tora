@@ -49,6 +49,7 @@ impl Render for Dragged {
             .border_color(c(ACCENT))
             .shadow_lg()
             .text_size(px(12.5))
+            .text_color(c(TEXT_PRIMARY))
             .font_weight(FontWeight::SEMIBOLD)
             .child(self.0.clone())
     }

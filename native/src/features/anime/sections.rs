@@ -456,6 +456,7 @@ impl AnimePage {
                     let cards: Vec<_> = cards.map(|who| character_card(who, &language, &links)).collect();
                     let missing = columns - cards.len();
                     div()
+                        .w_full()
                         .h(px(CHARACTER_H + ROW_GAP))
                         .pb(px(ROW_GAP))
                         .flex()
