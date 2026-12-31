@@ -312,4 +312,4 @@ Nothing of this has been built there. The work is only on this Mac until it is p
 - A real torrent app or qBittorrent, Discord, system notifications, the tray or menu bar icon itself, a real player running for a whole episode.
 - Following, a real activity import, switching real accounts, MyAnimeList in the native app.
 - Real network shares and ejected disks, the folder choosing dialogs, covers loading again after the connection was lost, screen readers.
-- Seen by nobody although built: the "+N more" and hidden formats of a saga, dragging its board, corrections in the History, picking a range of months, relinking a file that was matched wrongly.
+- Seen by nobody although built: a saga's "+N more", picking a range of months in the History, relinking a file that was matched wrongly while it plays, "recently aired" on the Now Playing page, the "Ask me" button.

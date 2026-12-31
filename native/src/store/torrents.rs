@@ -213,7 +213,7 @@ pub fn download(requests: Vec<DownloadRequest>, cx: &mut App) {
             let remote = sent.app.source == "remote";
             let notes: HashSet<_> =
                 ok.iter().filter(|_| remote).filter_map(|r| r.message.split_once(" (").map(|(_, note)| note.trim_end_matches(')').to_string())).collect();
-            let notes = if notes.is_empty() { String::new() } else { format!(". {}", notes.into_iter().collect::<Vec<_>>().join(", ")) };
+            let notes = if notes.is_empty() { String::new() } else { format!(" ({})", notes.into_iter().collect::<Vec<_>>().join(", ")) };
             toast(cx, Tone::Success, format!("Sent {} to {app}{notes}", plural(ok.len(), "torrent")));
         }
         if !failed.is_empty() {
