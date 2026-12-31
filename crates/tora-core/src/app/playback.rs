@@ -422,10 +422,10 @@ impl AppCore {
         let check_focus = policy.require_focus && !policy.manual;
 
         let source = self.playback.source.clone();
-        let (detected, foreground_pid) = self.rt.spawn_blocking(move || {
+        let (detected, focused) = self.rt.spawn_blocking(move || {
             let media = source.detect(&players);
-            let foreground = if check_focus { source.foreground_process() } else { None };
-            (media, foreground)
+            let focused = check_focus && media.as_ref().is_some_and(|m| source.in_front(m.process_id));
+            (media, focused)
         })
         .await
         .map_err(|e| e.to_string())?;
@@ -527,7 +527,6 @@ impl AppCore {
             };
             // Start the countdown now (or, in manual mode, offer the update right away)
             if new_session.matched_anime_id.is_some() {
-                let focused = foreground_pid == Some(new_session.process_id);
                 new_session.advance_update(&policy, focused, now);
             }
 
@@ -612,7 +611,6 @@ impl AppCore {
                 // Already-seen episodes (detected <= progress) never count down. In auto mode the update
                 // is due once the delay passed (held instead while waiting for the player to close);
                 // manual mode only offers it.
-                let focused = foreground_pid == Some(existing.process_id);
                 let due = existing.advance_update(&policy, focused, now);
                 if due && entry.is_some() {
                     existing.auto_synced = true;
@@ -667,8 +665,8 @@ mod tests {
             })
         }
 
-        fn foreground_process(&self) -> Option<u32> {
-            None
+        fn in_front(&self, _process_id: u32) -> bool {
+            false
         }
     }
 

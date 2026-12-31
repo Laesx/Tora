@@ -29,13 +29,21 @@ pub struct PlaybackPosition {
     pub paused: bool,
 }
 
+/// The source for this system: Anisthesia, or the experimental one for macOS.
+pub fn for_this_system() -> std::sync::Arc<dyn PlaybackSource> {
+    #[cfg(target_os = "macos")]
+    return std::sync::Arc::new(super::open_files::OpenFilesSource);
+    #[cfg(not(target_os = "macos"))]
+    std::sync::Arc::new(AnisthesiaSource)
+}
+
 /// Asked every few seconds, on a blocking thread.
 pub trait PlaybackSource: Send + Sync {
     /// What an enabled player has open now. The media stays the same while its player is paused.
     fn detect(&self, players: &[PlayerDefinition]) -> Option<PlayingMedia>;
 
-    /// The process whose window has the focus, for "only count while the player is in front".
-    fn foreground_process(&self) -> Option<u32>;
+    /// Whether the player's window has the focus, for "only count while the player is in front".
+    fn in_front(&self, process_id: u32) -> bool;
 }
 
 /// Anisthesia: open files, window titles and UI Automation. Finds nothing outside Windows.
@@ -59,7 +67,7 @@ impl PlaybackSource for AnisthesiaSource {
         })
     }
 
-    fn foreground_process(&self) -> Option<u32> {
-        foreground_process_id()
+    fn in_front(&self, process_id: u32) -> bool {
+        foreground_process_id() == Some(process_id)
     }
 }

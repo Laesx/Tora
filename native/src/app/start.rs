@@ -38,15 +38,17 @@ pub fn begin(cx: &mut App) {
     let handle = launch.runtime.clone();
     // Opening the database may migrate it
     let started = launch.runtime.spawn_blocking(move || {
-        AppCore::start(config, handle, Arc::new(move |event| {
+        let events = Arc::new(move |event| {
             let _ = tx.unbounded_send(event);
-        }))
+        });
+        AppCore::start_with_source(config, handle, events, tora_core::detection::source::for_this_system())
     });
     cx.spawn(async move |cx| {
         let started = started.await.unwrap_or_else(|e| Err(format!("It stopped unexpectedly: {e}")));
         cx.update(|cx| match started {
             Ok(core) => {
                 store::init(core, rx, cx);
+                crate::features::nowplaying::mini::init(cx);
                 restore_page(cx);
                 set_stage(Stage::Running, cx);
                 session::startup_scan(cx);
