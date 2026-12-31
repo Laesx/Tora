@@ -9,8 +9,7 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::UNIX_EPOCH;
 use walkdir::{DirEntry, WalkDir};
 
@@ -57,8 +56,12 @@ pub struct DirectoryChangeEvent {
     pub action: DirectoryChangeAction,
 }
 
+/// The drive, share or mounted disk a path is on, from the path alone (`D:\`, `\\nas\media\`, `/Volumes/NAS`).
 pub fn extract_drive_root(path: &str) -> String {
     let trimmed = path.trim();
+    if trimmed.starts_with('/') {
+        return mount_root(trimmed);
+    }
     if trimmed.len() >= 2 && trimmed.as_bytes()[1] == b':' {
         format!("{}:\\", (trimmed.as_bytes()[0] as char).to_uppercase())
     } else if trimmed.starts_with("\\\\") {
@@ -71,6 +74,18 @@ pub fn extract_drive_root(path: &str) -> String {
     } else {
         "Local\\".to_string()
     }
+}
+
+/// Where disks are mounted on macOS and Linux; anything else is on the system's own (`/`).
+fn mount_root(path: &str) -> String {
+    let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+    let depth = match parts.as_slice() {
+        ["Volumes" | "mnt", _, ..] => 2,
+        ["media", _, _, ..] => 3,
+        ["run", "media", _, _, ..] => 4,
+        _ => 0,
+    };
+    format!("/{}", parts[..depth].join("/"))
 }
 
 #[cfg(windows)]
@@ -97,9 +112,21 @@ pub fn query_drive_space(path: &str) -> (u64, u64) {
     }
 }
 
+/// What the system knows about the disk a path is on.
 #[cfg(not(windows))]
-pub fn query_drive_space(_path: &str) -> (u64, u64) {
-    (0, 0)
+fn disk_of(path: &str) -> Option<libc::statfs> {
+    let path = std::ffi::CString::new(path).ok()?;
+    let mut disk: libc::statfs = unsafe { std::mem::zeroed() };
+    (unsafe { libc::statfs(path.as_ptr(), &mut disk) } == 0).then_some(disk)
+}
+
+/// `(total, free)` bytes of the disk a path is on, zeros when it can't be read.
+#[cfg(not(windows))]
+pub fn query_drive_space(path: &str) -> (u64, u64) {
+    disk_of(path).map_or((0, 0), |d| {
+        let block = d.f_bsize as u64;
+        (d.f_blocks as u64 * block, d.f_bavail as u64 * block)
+    })
 }
 
 /// The form of an absolute path that Windows takes literally (`\\?\`). A normal path loses the spaces and dots
@@ -157,6 +184,14 @@ impl LibraryWalk {
     }
 }
 
+/// A folder is there and can be read. macOS shows folders it doesn't let the app read, so there it is listed.
+fn can_be_read(folder: &Path) -> bool {
+    #[cfg(windows)]
+    return folder.is_dir();
+    #[cfg(not(windows))]
+    super::unix_monitor::readable(folder)
+}
+
 /// Whether folder roots can be read, probed once per root for the duration of one scan or call: an
 /// unreachable network share blocks for ~20 s on every probe.
 #[derive(Default)]
@@ -169,7 +204,7 @@ impl Reachability {
             return false;
         }
         let key = normalize_dir_key(root);
-        *self.0.entry(key).or_insert_with(|| Path::new(root).is_dir())
+        *self.0.entry(key).or_insert_with(|| can_be_read(Path::new(root)))
     }
 
     /// Records what a scan's read of `root` just found, so nothing probes it again.
@@ -218,6 +253,14 @@ fn read_library_folder(
     let root = Path::new(&folder.path);
     job.folder(index, FolderState::Checking, 0);
     if !Reachability::default().is_reachable(&folder.path) {
+        job.folder(index, FolderState::Offline, 0);
+        return read;
+    }
+    // Where a disk was mounted, an empty folder can stay behind: its files aren't gone
+    let mounted = folder.path.starts_with('/') && extract_drive_root(&folder.path) != "/";
+    let empty = || std::fs::read_dir(root).is_ok_and(|mut entries| entries.next().is_none());
+    if mounted && indexed.values().any(|f| f.1 == folder.id) && empty() {
+        log::info!(target: "library", "{} is empty: its files are kept in case its disk isn't mounted", folder.path);
         job.folder(index, FolderState::Offline, 0);
         return read;
     }
@@ -274,7 +317,7 @@ fn read_library_folder(
     }
 
     // The connection dropped during the walk: what wasn't seen can't be told apart from what's gone
-    read.readable = errors == 0 || root.is_dir();
+    read.readable = errors == 0 || can_be_read(root);
     if !read.readable {
         log::warn!(
             target: "library",
@@ -397,12 +440,24 @@ fn is_hidden_or_system(entry: &DirEntry) -> bool {
 
 #[cfg(not(windows))]
 fn is_hidden_or_system(entry: &DirEntry) -> bool {
-    entry.depth() > 0
-        && entry
-            .file_name()
-            .to_str()
-            .map(|s| s.starts_with('.'))
-            .unwrap_or(false)
+    entry.depth() > 0 && (is_hidden_name(entry.file_name()) || (entry.file_type().is_dir() && is_marked_hidden(entry)))
+}
+
+#[cfg(not(windows))]
+pub(super) fn is_hidden_name(name: &std::ffi::OsStr) -> bool {
+    name.as_encoded_bytes().starts_with(b".")
+}
+
+/// Hidden in the Finder (`chflags hidden`).
+#[cfg(target_os = "macos")]
+fn is_marked_hidden(entry: &DirEntry) -> bool {
+    use std::os::macos::fs::MetadataExt;
+    entry.metadata().is_ok_and(|m| m.st_flags() & libc::UF_HIDDEN != 0)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn is_marked_hidden(_entry: &DirEntry) -> bool {
+    false
 }
 
 /// Bump when a parser or matcher change should be applied to files that are already indexed: the next
@@ -721,9 +776,16 @@ fn link_folders_tx(tx: &rusqlite::Transaction<'_>, folders: &HashMap<i64, String
 /// Every file under a directory path: `(prefix, prefix length)` for `substr(file_path, 1, ?2) = ?1`
 /// (`LIKE` would treat `_` and `%` in folder names as wildcards).
 fn dir_prefix(path: &str) -> (String, i64) {
-    let prefix = format!("{}\\", path.trim_end_matches(['\\', '/']));
+    let prefix = format!("{}{}", path.trim_end_matches(['\\', '/']), std::path::MAIN_SEPARATOR);
     let len = prefix.chars().count() as i64;
     (prefix, len)
+}
+
+/// One of the indexed `files` below `old` is at the same place below `new`: the folder was renamed or moved.
+#[cfg(not(windows))]
+pub(super) fn has_rows_below(files: &[String], old: &Path, new: &Path) -> bool {
+    let mut rest = files.iter().filter_map(|f| Path::new(f).strip_prefix(old).ok()).filter(|r| !r.as_os_str().is_empty());
+    rest.any(|rest| new.join(rest).exists())
 }
 
 fn upsert_episode_rows(
@@ -818,11 +880,13 @@ impl Database {
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |r| {
+                let path: String = r.get(1)?;
                 Ok(LibraryFolder {
                     id: r.get(0)?,
-                    path: r.get(1)?,
+                    // Not the stored one: folders added before macOS had drives say "Local\\"
+                    drive_root: extract_drive_root(&path),
+                    path,
                     label: r.get(2)?,
-                    drive_root: r.get(3)?,
                     enabled: r.get::<_, i32>(4)? != 0,
                     file_count: r.get(5)?,
                     total_bytes: r.get(6)?,
@@ -862,7 +926,7 @@ impl Database {
             conn.execute(
                 "INSERT INTO library_folders (path, label, drive_root, enabled)
                  VALUES (?1, ?2, ?3, 1)
-                 ON CONFLICT(path) DO UPDATE SET label = excluded.label, enabled = 1",
+                 ON CONFLICT(path) DO UPDATE SET label = excluded.label, drive_root = excluded.drive_root, enabled = 1",
                 params![clean_path, folder_label, drive_root],
             )
             .map_err(|e| e.to_string())?;
@@ -1842,6 +1906,7 @@ impl Database {
 mod win32_monitor {
     use super::*;
     use std::ffi::c_void;
+    use std::sync::mpsc::Sender;
 
     const FILE_LIST_DIRECTORY: u32 = 0x0001;
     const FILE_SHARE_ALL: u32 = 0x0001 | 0x0002 | 0x0004;
@@ -2497,9 +2562,11 @@ mod win32_monitor {
 }
 
 /// What the watcher hands to its worker thread.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) enum MonitorMsg {
     Changes(Vec<DirectoryChangeEvent>),
+    /// Something happened at these paths of a library folder: what is there now says what.
+    #[cfg(not(windows))]
+    Touched(Vec<(i64, PathBuf)>),
     /// Changes in this library folder were lost (too many at once, or it was offline): scan it.
     Rescan(i64),
     /// This library folder went offline or came back ([`Database::offline_folders`]).
@@ -2664,10 +2731,15 @@ pub fn is_network_folder(path: &str) -> bool {
     {
         win32_monitor::is_network_folder(path)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     {
-        let _ = path;
-        false
+        disk_of(path).is_some_and(|d| d.f_flags & libc::MNT_LOCAL as u32 == 0)
+    }
+    // NFS, SMB, CIFS, SMB2, and FUSE (sshfs, rclone)
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        const NETWORK: [u32; 5] = [0x6969, 0x517B, 0xFF534D42, 0xFE534D42, 0x65735546];
+        disk_of(path).is_some_and(|d| NETWORK.contains(&(d.f_type as u32)))
     }
 }
 
@@ -2679,9 +2751,10 @@ const RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 pub struct LibraryMonitorHandle {
     #[cfg(windows)]
     port_slot: Arc<Mutex<isize>>,
+    #[cfg(not(windows))]
+    control: Arc<Mutex<Option<mpsc::Sender<super::unix_monitor::Control>>>>,
     /// The worker's queue: rescans and files found outside the watcher go through it, so they never run
     /// alongside a watcher batch.
-    #[cfg(windows)]
     events: Arc<Mutex<Option<mpsc::Sender<MonitorMsg>>>>,
 }
 
@@ -2692,11 +2765,7 @@ impl LibraryMonitorHandle {
         F: Fn(ScanSummary) + Send + Sync + 'static,
         S: Fn(LibraryStatus) + Send + Sync + 'static,
     {
-        #[cfg(windows)]
-        let check_watched: fn(&str) -> bool = win32_monitor::is_network_folder;
-        #[cfg(not(windows))]
-        let check_watched: fn(&str) -> bool = |_| false;
-        Self::start_with_interval(db, RETRY_INTERVAL, check_watched, on_change, on_status)
+        Self::start_with_interval(db, RETRY_INTERVAL, is_network_folder, on_change, on_status)
     }
 
     /// `check_watched`: which watched folders the prober also checks every `retry_interval` (network drives).
@@ -2711,104 +2780,123 @@ impl LibraryMonitorHandle {
         F: Fn(ScanSummary) + Send + Sync + 'static,
         S: Fn(LibraryStatus) + Send + Sync + 'static,
     {
+        let (tx, rx) = mpsc::channel::<MonitorMsg>();
+        let events = Arc::new(Mutex::new(Some(tx.clone())));
+        let db_monitor = db.clone();
+
+        #[cfg(windows)]
+        let port_slot = Arc::new(Mutex::new(0isize));
         #[cfg(windows)]
         {
-            let port_slot = Arc::new(Mutex::new(0isize));
             let port_clone = port_slot.clone();
-            let (tx, rx) = mpsc::channel::<MonitorMsg>();
-            let events = Arc::new(Mutex::new(Some(tx.clone())));
-
-            let db_iocp = db.clone();
             let _ = std::thread::Builder::new()
                 .name("tora-iocp-dir-monitor".into())
                 .spawn(move || {
-                    win32_monitor::run_iocp_monitor_loop(db_iocp, tx, port_clone, retry_interval, check_watched);
+                    win32_monitor::run_iocp_monitor_loop(db_monitor, tx, port_clone, retry_interval, check_watched);
                 });
-
-            let _ = std::thread::Builder::new()
-                .name("tora-dir-event-worker".into())
-                .spawn(move || {
-                    while let Ok(first) = rx.recv() {
-                        let mut messages = vec![first];
-                        // Coalesce burst notifications (e.g. torrent client moving/renaming files)
-                        std::thread::sleep(std::time::Duration::from_millis(250));
-                        while let Ok(more) = rx.try_recv() {
-                            messages.push(more);
-                        }
-                        let mut batch: Vec<DirectoryChangeEvent> = Vec::new();
-                        let mut rescan: HashSet<i64> = HashSet::new();
-                        let mut status: Vec<i64> = Vec::new();
-                        for message in messages {
-                            match message {
-                                MonitorMsg::Changes(events) => batch.extend(events),
-                                MonitorMsg::Rescan(folder_id) => {
-                                    rescan.insert(folder_id);
-                                }
-                                MonitorMsg::Status(folder_id) => status.push(folder_id),
-                            }
-                        }
-                        if !status.is_empty() {
-                            status.sort_unstable();
-                            status.dedup();
-                            let mut summary = db.library_status();
-                            summary.changed_anime_ids = db.anime_ids_in_folders(&status).unwrap_or_default();
-                            log::info!(
-                                target: "library",
-                                "{} library folders offline ({} anime affected)",
-                                summary.offline.len(),
-                                summary.changed_anime_ids.len()
-                            );
-                            on_status(summary);
-                        }
-                        if !batch.is_empty() {
-                            match db.handle_directory_change_events(&batch) {
-                                Ok(Some(summary)) => {
-                                    log::debug!(
-                                        target: "library",
-                                        "watcher: {} events, {} parsed, {} removed, {} entries changed in {}ms",
-                                        batch.len(),
-                                        summary.newly_parsed,
-                                        summary.removed_files,
-                                        summary.changed_anime_ids.len(),
-                                        summary.elapsed_ms
-                                    );
-                                    on_change(summary);
-                                }
-                                Ok(None) => {}
-                                Err(e) => log::warn!(target: "library", "watcher batch of {} events failed: {}", batch.len(), e),
-                            }
-                        }
-                        if !rescan.is_empty() {
-                            match db.quick_scan_folders(&rescan) {
-                                Ok(summary) => {
-                                    log::info!(
-                                        target: "library",
-                                        "watcher rescan: {} folders, {} files ({} parsed, {} removed) in {}ms",
-                                        rescan.len(),
-                                        summary.total_files_indexed,
-                                        summary.newly_parsed,
-                                        summary.removed_files,
-                                        summary.elapsed_ms
-                                    );
-                                    if summary.newly_parsed > 0
-                                        || summary.removed_files > 0
-                                        || !summary.changed_anime_ids.is_empty()
-                                    {
-                                        on_change(summary);
-                                    }
-                                }
-                                Err(e) => log::warn!(target: "library", "watcher rescan failed: {}", e),
-                            }
-                        }
-                    }
-                });
-
-            Self { port_slot, events }
         }
         #[cfg(not(windows))]
-        {
-            let _ = (db, retry_interval, check_watched, on_change, on_status);
-            Self {}
+        let control = {
+            let (control, messages) = mpsc::channel();
+            let own = control.clone();
+            let _ = std::thread::Builder::new().name("tora-dir-monitor".into()).spawn(move || {
+                super::unix_monitor::run(db_monitor, tx, own, messages, retry_interval, check_watched);
+            });
+            Arc::new(Mutex::new(Some(control)))
+        };
+
+        let _ = std::thread::Builder::new()
+            .name("tora-dir-event-worker".into())
+            .spawn(move || {
+                while let Ok(first) = rx.recv() {
+                    let mut messages = vec![first];
+                    // Coalesce burst notifications (e.g. torrent client moving/renaming files)
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                    while let Ok(more) = rx.try_recv() {
+                        messages.push(more);
+                    }
+                    let mut batch: Vec<DirectoryChangeEvent> = Vec::new();
+                    let mut rescan: HashSet<i64> = HashSet::new();
+                    let mut status: Vec<i64> = Vec::new();
+                    #[cfg(not(windows))]
+                    let mut touched: Vec<(i64, PathBuf)> = Vec::new();
+                    for message in messages {
+                        match message {
+                            MonitorMsg::Changes(events) => batch.extend(events),
+                            #[cfg(not(windows))]
+                            MonitorMsg::Touched(paths) => touched.extend(paths),
+                            MonitorMsg::Rescan(folder_id) => {
+                                rescan.insert(folder_id);
+                            }
+                            MonitorMsg::Status(folder_id) => status.push(folder_id),
+                        }
+                    }
+                    #[cfg(not(windows))]
+                    if !touched.is_empty() {
+                        batch.extend(super::unix_monitor::settle(&db, touched));
+                    }
+                    if !status.is_empty() {
+                        status.sort_unstable();
+                        status.dedup();
+                        let mut summary = db.library_status();
+                        summary.changed_anime_ids = db.anime_ids_in_folders(&status).unwrap_or_default();
+                        log::info!(
+                            target: "library",
+                            "{} library folders offline ({} anime affected)",
+                            summary.offline.len(),
+                            summary.changed_anime_ids.len()
+                        );
+                        on_status(summary);
+                    }
+                    if !batch.is_empty() {
+                        match db.handle_directory_change_events(&batch) {
+                            Ok(Some(summary)) => {
+                                log::debug!(
+                                    target: "library",
+                                    "watcher: {} events, {} parsed, {} removed, {} entries changed in {}ms",
+                                    batch.len(),
+                                    summary.newly_parsed,
+                                    summary.removed_files,
+                                    summary.changed_anime_ids.len(),
+                                    summary.elapsed_ms
+                                );
+                                on_change(summary);
+                            }
+                            Ok(None) => {}
+                            Err(e) => log::warn!(target: "library", "watcher batch of {} events failed: {}", batch.len(), e),
+                        }
+                    }
+                    if !rescan.is_empty() {
+                        match db.quick_scan_folders(&rescan) {
+                            Ok(summary) => {
+                                log::info!(
+                                    target: "library",
+                                    "watcher rescan: {} folders, {} files ({} parsed, {} removed) in {}ms",
+                                    rescan.len(),
+                                    summary.total_files_indexed,
+                                    summary.newly_parsed,
+                                    summary.removed_files,
+                                    summary.elapsed_ms
+                                );
+                                if summary.newly_parsed > 0
+                                    || summary.removed_files > 0
+                                    || !summary.changed_anime_ids.is_empty()
+                                {
+                                    on_change(summary);
+                                }
+                            }
+                            Err(e) => log::warn!(target: "library", "watcher rescan failed: {}", e),
+                        }
+                    }
+                }
+            });
+
+        Self {
+            #[cfg(windows)]
+            port_slot,
+            #[cfg(not(windows))]
+            control,
+            events,
         }
     }
 
@@ -2816,6 +2904,8 @@ impl LibraryMonitorHandle {
     pub fn reload(&self) {
         #[cfg(windows)]
         win32_monitor::signal(&self.port_slot, win32_monitor::RELOAD_KEY);
+        #[cfg(not(windows))]
+        self.tell(super::unix_monitor::Control::Reload);
     }
 
     /// Checks every offline library folder, and every watched one on a network drive, now instead of at its
@@ -2823,6 +2913,8 @@ impl LibraryMonitorHandle {
     pub fn retry_now(&self) {
         #[cfg(windows)]
         win32_monitor::signal(&self.port_slot, win32_monitor::RETRY_KEY);
+        #[cfg(not(windows))]
+        self.tell(super::unix_monitor::Control::Retry);
     }
 
     /// Quick-scans these library folders on the watcher's worker (the periodic rescan of network folders).
@@ -2844,18 +2936,32 @@ impl LibraryMonitorHandle {
     }
 
     fn send(&self, message: MonitorMsg) {
-        #[cfg(windows)]
         if let Some(tx) = self.events.lock().ok().and_then(|t| t.clone()) {
             let _ = tx.send(message);
         }
-        #[cfg(not(windows))]
-        let _ = message;
+    }
+
+    #[cfg(not(windows))]
+    fn tell(&self, message: super::unix_monitor::Control) {
+        if let Some(tx) = self.control.lock().ok().and_then(|t| t.clone()) {
+            let _ = tx.send(message);
+        }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A path on this system's own disk: `C:\lib\Show`, `/lib/Show`.
+    #[cfg(windows)]
+    macro_rules! disk_path {
+        ($($part:expr),+) => { concat!("C:", $("\\", $part),+) };
+    }
+    #[cfg(not(windows))]
+    macro_rules! disk_path {
+        ($($part:expr),+) => { concat!($("/", $part),+) };
+    }
 
     #[test]
     fn test_scanner_and_directory_events() {
@@ -2977,8 +3083,8 @@ mod tests {
         {
             let conn = db.conn.lock().unwrap();
             conn.execute(
-                "INSERT INTO library_folders (id, path, label, drive_root) VALUES (1, 'C:\\lib', 'lib', 'C:\\')",
-                [],
+                "INSERT INTO library_folders (id, path, label, drive_root) VALUES (1, ?1, 'lib', ?2)",
+                [disk_path!("lib"), &extract_drive_root(disk_path!("lib"))],
             )
             .unwrap();
         }
@@ -2988,7 +3094,7 @@ mod tests {
     /// Insert a `local_episodes` row as an older version would have left it: parsed from the file name
     /// alone, with whatever match it had (`matched` set means "matched by its title").
     fn seed_episode(db: &Database, file_path: &str, matched: Option<i64>, watched: i32) {
-        let file_name = file_path.rsplit('\\').next().unwrap();
+        let file_name = file_path.rsplit(['\\', '/']).next().unwrap();
         let p = parse_filename(file_name);
         let conn = db.conn.lock().unwrap();
         conn.execute(
@@ -3078,30 +3184,30 @@ mod tests {
         e
     }
 
-    const FRIEREN_BD_DIR: &str = "C:\\lib\\Frieren BD";
+    const FRIEREN_BD_DIR: &str = disk_path!("lib", "Frieren BD");
     const REMATCH_FILES: &[(&str, Option<i64>, i32)] = &[
         // A linked folder gives the anime of files whose title names nothing, unless the number is no episode of it
-        ("C:\\lib\\Frieren BD\\[BD] Totally Different Name - 03.mkv", None, 0),
-        ("C:\\lib\\Frieren BD\\[BD] Totally Different Name - 30.mkv", None, 0),
+        (disk_path!("lib", "Frieren BD", "[BD] Totally Different Name - 03.mkv"), None, 0),
+        (disk_path!("lib", "Frieren BD", "[BD] Totally Different Name - 30.mkv"), None, 0),
         // Same title outside the linked folder: memoized title path
-        ("C:\\lib\\[SubsPlease] Sousou no Frieren - 01 (1080p).mkv", None, 0),
-        ("C:\\lib\\[SubsPlease] Sousou no Frieren - 27 (1080p).mkv", None, 1),
+        (disk_path!("lib", "[SubsPlease] Sousou no Frieren - 01 (1080p).mkv"), None, 0),
+        (disk_path!("lib", "[SubsPlease] Sousou no Frieren - 27 (1080p).mkv"), None, 1),
         // Relations redirects (continuous numbering, English title, a season in the name)
-        ("C:\\lib\\[SubsPlease] Kusuriya no Hitorigoto - 26 (1080p).mkv", None, 0),
-        ("C:\\lib\\[SubsPlease] Kusuriya no Hitorigoto - 05 (1080p).mkv", None, 0),
-        ("C:\\lib\\[SubsPlease] The Apothecary Diaries - 26 (1080p).mkv", None, 0),
-        ("C:\\lib\\[Judas] Kusuriya - S03E03.mkv", None, 0),
+        (disk_path!("lib", "[SubsPlease] Kusuriya no Hitorigoto - 26 (1080p).mkv"), None, 0),
+        (disk_path!("lib", "[SubsPlease] Kusuriya no Hitorigoto - 05 (1080p).mkv"), None, 0),
+        (disk_path!("lib", "[SubsPlease] The Apothecary Diaries - 26 (1080p).mkv"), None, 0),
+        (disk_path!("lib", "[Judas] Kusuriya - S03E03.mkv"), None, 0),
         // Season isolation
-        ("C:\\lib\\[EMBER] Bocchi the Rock! - S01E12 [1080p].mkv", None, 0),
-        ("C:\\lib\\[EMBER] Bocchi the Rock! - S02E12 [1080p].mkv", None, 1),
+        (disk_path!("lib", "[EMBER] Bocchi the Rock! - S01E12 [1080p].mkv"), None, 0),
+        (disk_path!("lib", "[EMBER] Bocchi the Rock! - S02E12 [1080p].mkv"), None, 1),
         // Many files sharing one title
-        ("C:\\lib\\[SubsPlease] Dandadan - 01 (1080p).mkv", None, 0),
-        ("C:\\lib\\[SubsPlease] Dandadan - 08 (1080p).mkv", None, 0),
-        ("C:\\lib\\[SubsPlease] Dandadan - 09 (1080p).mkv", Some(171018), 1),
-        ("C:\\lib\\[SubsPlease] Dandadan - 10 (1080p).mkv", None, 0),
+        (disk_path!("lib", "[SubsPlease] Dandadan - 01 (1080p).mkv"), None, 0),
+        (disk_path!("lib", "[SubsPlease] Dandadan - 08 (1080p).mkv"), None, 0),
+        (disk_path!("lib", "[SubsPlease] Dandadan - 09 (1080p).mkv"), Some(171018), 1),
+        (disk_path!("lib", "[SubsPlease] Dandadan - 10 (1080p).mkv"), None, 0),
         // A match from an older version that nothing supports any more is dropped
-        ("C:\\lib\\[X] Totally Unknown Show - 01.mkv", Some(4224), 0),
-        ("C:\\lib\\[X] Another Unknown Show - 02.mkv", Some(999999), 1),
+        (disk_path!("lib", "[X] Totally Unknown Show - 01.mkv"), Some(4224), 0),
+        (disk_path!("lib", "[X] Another Unknown Show - 02.mkv"), Some(999999), 1),
     ];
 
     #[test]
@@ -3166,10 +3272,10 @@ mod tests {
     #[test]
     fn test_match_unmatched_episodes_for_ids_only_binds_targets() {
         let (db, tmp_dir) = rematch_fixture_db("tora_test_scanner_match_for_ids");
-        let frieren = "C:\\lib\\[SubsPlease] Sousou no Frieren - 01 (1080p).mkv";
-        let dandadan = "C:\\lib\\[SubsPlease] Dandadan - 02 (1080p).mkv";
-        let kusuriya = "C:\\lib\\[Judas] Kusuriya - S03E03.mkv";
-        let pre_matched = "C:\\lib\\[SubsPlease] Dandadan - 03 (1080p).mkv";
+        let frieren = disk_path!("lib", "[SubsPlease] Sousou no Frieren - 01 (1080p).mkv");
+        let dandadan = disk_path!("lib", "[SubsPlease] Dandadan - 02 (1080p).mkv");
+        let kusuriya = disk_path!("lib", "[Judas] Kusuriya - S03E03.mkv");
+        let pre_matched = disk_path!("lib", "[SubsPlease] Dandadan - 03 (1080p).mkv");
         seed_episode(&db, frieren, None, 0);
         seed_episode(&db, dandadan, None, 0);
         seed_episode(&db, kusuriya, None, 0);
@@ -3195,9 +3301,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
-    const FSN: &str = "C:\\lib\\Fate\\Fate Stay Night";
-    const UBW: &str = "C:\\lib\\Fate\\Fate Stay Night Unlimited Blade Works";
-    const ZERO: &str = "C:\\lib\\Fate\\Fate Zero";
+    const FSN: &str = disk_path!("lib", "Fate", "Fate Stay Night");
+    const UBW: &str = disk_path!("lib", "Fate", "Fate Stay Night Unlimited Blade Works");
+    const ZERO: &str = disk_path!("lib", "Fate", "Fate Zero");
 
     fn fate_entries() -> Vec<crate::db::AnimeEntry> {
         let mut heavens_feel = entry(20791, 25537, "Fate/stay night [Heaven's Feel] I. presage flower", 1, 1);
@@ -3224,13 +3330,13 @@ mod tests {
         link_folder(&db, 356, FSN);
         link_folder(&db, 19603, UBW);
         link_folder(&db, 20792, UBW);
-        link_folder(&db, 20791, "C:\\lib\\Fate");
+        link_folder(&db, 20791, disk_path!("lib", "Fate"));
         link_folder(&db, 10087, ZERO);
-        link_folder(&db, 889, "C:\\lib\\Black Lagoon");
-        link_folder(&db, 1519, "C:\\lib\\Black Lagoon\\[02] Black Lagoon The Second Barrage");
-        link_folder(&db, 8440, "C:\\lib\\Black Lagoon\\[03] Black Lagoon Omake");
+        link_folder(&db, 889, disk_path!("lib", "Black Lagoon"));
+        link_folder(&db, 1519, disk_path!("lib", "Black Lagoon", "[02] Black Lagoon The Second Barrage"));
+        link_folder(&db, 8440, disk_path!("lib", "Black Lagoon", "[03] Black Lagoon Omake"));
 
-        let file = |dir: &str, name: &str| format!("{}\\{}", dir, name);
+        let file = |dir: &str, name: &str| Path::new(dir).join(name).to_string_lossy().to_string();
         let fsn_01 = file(FSN, "[NSA-Team] Fate Stay Night - 01v2 [2897ED28].mkv");
         let fsn_13 = file(FSN, "[NSA-Team] Fate Stay Night - 13 [D1E79BBC].mkv");
         let fsn_24 = file(FSN, "[NSA-Team] Fate Stay Night - 24 Final [2F681C6F].mkv");
@@ -3240,9 +3346,9 @@ mod tests {
         let ubw2_13 = file(UBW, "[XMX] Fate Stay Night - Unlimited Blade Works - S02E13 Epilogue [7c1243ad].mkv");
         let zero_13 = file(ZERO, "[XMX] Fate Zero - S01E13 Forbidden Banquet [3df8f34b].mkv");
         let zero2_01 = file(ZERO, "[XMX] Fate Zero - S02E01 The Bloody Battle of Mion River [5e503bae].mkv");
-        let lagoon_05 = "C:\\lib\\Black Lagoon\\[01] Black Lagoon\\(NSA)(80sTvSeries)Black Lagoon 05 - Aguilas cazadoras [BDrip by Josconcillo].mkv";
-        let lagoon_13 = "C:\\lib\\Black Lagoon\\[02] Black Lagoon The Second Barrage\\(NSA)(80sTvSeries)Black Lagoon 13 - Llegan los vampiros mellizos [BDrip by Josconcillo].mkv";
-        let omake_03 = "C:\\lib\\Black Lagoon\\[03] Black Lagoon Omake\\[poxitron] Black Lagoon - Omake 03 [BD 720p] [9930B392].mkv";
+        let lagoon_05 = disk_path!("lib", "Black Lagoon", "[01] Black Lagoon", "(NSA)(80sTvSeries)Black Lagoon 05 - Aguilas cazadoras [BDrip by Josconcillo].mkv");
+        let lagoon_13 = disk_path!("lib", "Black Lagoon", "[02] Black Lagoon The Second Barrage", "(NSA)(80sTvSeries)Black Lagoon 13 - Llegan los vampiros mellizos [BDrip by Josconcillo].mkv");
+        let omake_03 = disk_path!("lib", "Black Lagoon", "[03] Black Lagoon Omake", "[poxitron] Black Lagoon - Omake 03 [BD 720p] [9930B392].mkv");
         let all = [
             fsn_01.as_str(), &fsn_13, &fsn_24, &ubw_00, &ubw_12, &ubw2_01, &ubw2_13, &zero_13, &zero2_01,
             lagoon_05, lagoon_13, omake_03,
@@ -3318,17 +3424,17 @@ mod tests {
             entry(9000005, 9000005, "Mawaru Penguindrum", 24, 0),
         ])
         .unwrap();
-        link_folder(&db, 9000001, "C:\\lib\\Chihayafuru");
-        link_folder(&db, 9000004, "C:\\lib\\Clannad\\Clannad ~After Story~");
+        link_folder(&db, 9000001, disk_path!("lib", "Chihayafuru"));
+        link_folder(&db, 9000004, disk_path!("lib", "Clannad", "Clannad ~After Story~"));
         // Stored in another case: Windows paths ignore it, accents and `Ñ` included
-        link_folder(&db, 9000005, "C:\\LIB\\ANIME ESPAÑOL\\PINGÜINO");
+        link_folder(&db, 9000005, disk_path!("LIB", "ANIME ESPAÑOL", "PINGÜINO"));
 
-        let sequel = "C:\\lib\\Chihayafuru\\[Group] Chihayafuru 2 - 01 [720p].mkv";
-        let short_name = "C:\\lib\\Clannad\\Clannad ~After Story~\\[Group] Clannad - 01 [720p].mkv";
-        let spanish = "C:\\lib\\Anime Español\\Pingüino\\[AnimeID] Tambor Pinguino - 03 [720p].mkv";
-        let numbered = "C:\\lib\\Anime Español\\Pingüino\\25 El destino.mkv";
-        let sibling = "C:\\lib\\Anime Español\\Pingüino 2\\[AnimeID] Tambor Pinguino - 04 [720p].mkv";
-        let next_season = "C:\\lib\\Chihayafuru\\[Group] Chihayafuru S3 - 02 [720p].mkv";
+        let sequel = disk_path!("lib", "Chihayafuru", "[Group] Chihayafuru 2 - 01 [720p].mkv");
+        let short_name = disk_path!("lib", "Clannad", "Clannad ~After Story~", "[Group] Clannad - 01 [720p].mkv");
+        let spanish = disk_path!("lib", "Anime Español", "Pingüino", "[AnimeID] Tambor Pinguino - 03 [720p].mkv");
+        let numbered = disk_path!("lib", "Anime Español", "Pingüino", "25 El destino.mkv");
+        let sibling = disk_path!("lib", "Anime Español", "Pingüino 2", "[AnimeID] Tambor Pinguino - 04 [720p].mkv");
+        let next_season = disk_path!("lib", "Chihayafuru", "[Group] Chihayafuru S3 - 02 [720p].mkv");
         for path in [sequel, short_name, spanish, numbered, sibling, next_season] {
             seed_episode(&db, path, None, 0);
         }
@@ -3346,7 +3452,7 @@ mod tests {
         // Whole path segments only
         assert_eq!(owner(&db, sibling).0, None);
         // Never a later season on another season's entry (the folder now holds seasons 1 and 2)
-        assert_eq!(folder_of(&db, 9000002).as_deref(), Some("C:\\lib\\Chihayafuru"));
+        assert_eq!(folder_of(&db, 9000002).as_deref(), Some(disk_path!("lib", "Chihayafuru")));
         assert_eq!(owner(&db, next_season).0, None);
 
         drop(db);
@@ -3360,24 +3466,24 @@ mod tests {
         chuunibyou.synonyms = vec!["Chu2".into()];
         db.upsert_anime_entries_batch(&[chuunibyou]).unwrap();
 
-        let named = "C:\\lib\\Frieren\\[SubsPlease] Sousou no Frieren - 01 (1080p).mkv";
-        let other_title = "C:\\lib\\Frieren\\[Fansub] El viaje de Frieren - 02.mkv";
-        let numbered = "C:\\lib\\Frieren\\05 El heroe.mkv";
-        let tool = "C:\\lib\\tools\\demo\\sample clip.mkv";
-        let by_folder_name = "C:\\lib\\Dandadan\\[Fansub] Dan y Momo - 03.mkv";
+        let named = disk_path!("lib", "Frieren", "[SubsPlease] Sousou no Frieren - 01 (1080p).mkv");
+        let other_title = disk_path!("lib", "Frieren", "[Fansub] El viaje de Frieren - 02.mkv");
+        let numbered = disk_path!("lib", "Frieren", "05 El heroe.mkv");
+        let tool = disk_path!("lib", "tools", "demo", "sample clip.mkv");
+        let by_folder_name = disk_path!("lib", "Dandadan", "[Fansub] Dan y Momo - 03.mkv");
         for path in [named, other_title, numbered, tool, by_folder_name] {
             seed_episode(&db, path, None, 0);
         }
         db.rematch_all_local_episodes().unwrap();
 
         // One file names the anime: its folder is linked, and the other files in it follow
-        assert_eq!(folder_of(&db, 154587).as_deref(), Some("C:\\lib\\Frieren"));
+        assert_eq!(folder_of(&db, 154587).as_deref(), Some(disk_path!("lib", "Frieren")));
         assert_eq!(owner(&db, named), (Some(154587), Some(1)));
         assert_eq!(owner(&db, other_title), (Some(154587), Some(2)));
         assert_eq!(owner(&db, numbered), (Some(154587), Some(5)), "a leading number is the episode");
         // A folder whose own name is exactly the title
         assert_eq!(owner(&db, by_folder_name), (Some(171018), Some(3)));
-        assert_eq!(folder_of(&db, 171018).as_deref(), Some("C:\\lib\\Dandadan"));
+        assert_eq!(folder_of(&db, 171018).as_deref(), Some(disk_path!("lib", "Dandadan")));
         // "demo" is one word of a long title: no match, no link
         assert_eq!(owner(&db, tool).0, None);
         assert_eq!(folder_of(&db, 9000101), None);
@@ -3432,25 +3538,25 @@ mod tests {
             oreimo,
         ])
         .unwrap();
-        link_folder(&db, 9000211, "C:\\lib\\The World God Only Knows");
+        link_folder(&db, 9000211, disk_path!("lib", "The World God Only Knows"));
         // The third season, named after its arc, in a season folder inside the first season's folder
-        let arc_episode = "C:\\lib\\The World God Only Knows\\Season 3\\[Vivid] The World God Only Knows - Goddesses Arc - 04 [BD 1080p FLAC] [3F411474].mkv";
-        let arc_extra = "C:\\lib\\The World God Only Knows\\Season 3\\[Vivid] The World God Only Knows - Goddesses Arc - NCED 01 [BD 1080p FLAC] [E458B92A].mkv";
+        let arc_episode = disk_path!("lib", "The World God Only Knows", "Season 3", "[Vivid] The World God Only Knows - Goddesses Arc - 04 [BD 1080p FLAC] [3F411474].mkv");
+        let arc_extra = disk_path!("lib", "The World God Only Knows", "Season 3", "[Vivid] The World God Only Knows - Goddesses Arc - NCED 01 [BD 1080p FLAC] [E458B92A].mkv");
         seed_episode(&db, arc_episode, None, 0);
         seed_episode(&db, arc_extra, None, 0);
 
-        let special = "C:\\lib\\Overlord II\\[RLSP] Overlord II - Especial 04 [BD 720p] [9D15C424].mkv";
-        let episode = "C:\\lib\\Overlord II\\[RLSP] Overlord II - 04 [BD 720p] [11111111].mkv";
-        let respelled = "C:\\lib\\[PuyaSubs!] Kobayashi-san Chi no Maid Dragon S - 03 [1080p][5262862C].mkv";
-        let one_letter = "C:\\lib\\[Commie] Nisekoi 2 - 06 [BD 1080p AAC] [BC198265].mkv";
-        let season_folder = "C:\\lib\\Non Non Biyori\\Season 2\\[AO] Non Non Biyori Repeat 01 [BD 1080p][9E769B37].mkv";
-        let no_accent = "C:\\lib\\[Ayu]_Rozen_Maiden_-_Traumend_02_[24A3AD38].avi";
-        let in_between = "C:\\lib\\[Group] Sword Art Online - Alicization - 05 [BD 720p] [0574F62D].mkv";
-        let remake = "C:\\lib\\Rozen Maiden\\Season 3\\[Zaphod] Rozen Maiden (2013) - 01 [BDRip 1920x1080 x264 Hi10P FLAC].[7D15878E].mkv";
-        let season_zero = "C:\\lib\\Sword Art Online\\Specials\\Sword Art Online - S00E10 - Sword Art Online Extra Edition.mkv";
-        let between = "C:\\lib\\Overlord II\\[Commie] Overlord II - 5.5 [56CF43E1].mkv";
-        let joined_words = "C:\\lib\\Oreimo\\[Commie] Ore no Imouto ga Konnani Kawaii Wake ga Nai. - My Little Sister Can't Be This Cute. - 01v2 [EAEEE2B8].mkv";
-        let ova_entry = "C:\\lib\\Kiss x Sis\\[Tsundere] Kiss X Sis OVA - 01 [BDRip h264 1280x720 10bit FLAC][E712B9F5].mkv";
+        let special = disk_path!("lib", "Overlord II", "[RLSP] Overlord II - Especial 04 [BD 720p] [9D15C424].mkv");
+        let episode = disk_path!("lib", "Overlord II", "[RLSP] Overlord II - 04 [BD 720p] [11111111].mkv");
+        let respelled = disk_path!("lib", "[PuyaSubs!] Kobayashi-san Chi no Maid Dragon S - 03 [1080p][5262862C].mkv");
+        let one_letter = disk_path!("lib", "[Commie] Nisekoi 2 - 06 [BD 1080p AAC] [BC198265].mkv");
+        let season_folder = disk_path!("lib", "Non Non Biyori", "Season 2", "[AO] Non Non Biyori Repeat 01 [BD 1080p][9E769B37].mkv");
+        let no_accent = disk_path!("lib", "[Ayu]_Rozen_Maiden_-_Traumend_02_[24A3AD38].avi");
+        let in_between = disk_path!("lib", "[Group] Sword Art Online - Alicization - 05 [BD 720p] [0574F62D].mkv");
+        let remake = disk_path!("lib", "Rozen Maiden", "Season 3", "[Zaphod] Rozen Maiden (2013) - 01 [BDRip 1920x1080 x264 Hi10P FLAC].[7D15878E].mkv");
+        let season_zero = disk_path!("lib", "Sword Art Online", "Specials", "Sword Art Online - S00E10 - Sword Art Online Extra Edition.mkv");
+        let between = disk_path!("lib", "Overlord II", "[Commie] Overlord II - 5.5 [56CF43E1].mkv");
+        let joined_words = disk_path!("lib", "Oreimo", "[Commie] Ore no Imouto ga Konnani Kawaii Wake ga Nai. - My Little Sister Can't Be This Cute. - 01v2 [EAEEE2B8].mkv");
+        let ova_entry = disk_path!("lib", "Kiss x Sis", "[Tsundere] Kiss X Sis OVA - 01 [BDRip h264 1280x720 10bit FLAC][E712B9F5].mkv");
         for path in [
             special, episode, respelled, one_letter, season_folder, no_accent, in_between, remake, season_zero,
             ova_entry, between, joined_words,
@@ -3730,8 +3836,7 @@ mod tests {
 
     /// Starts the watcher on `db`, checking offline folders (and the watched ones `check_watched` selects)
     /// every `retry`; what it reports arrives on the returned receivers (file changes, offline status).
-    #[cfg(windows)]
-    fn start_test_monitor(
+    pub(crate) fn start_test_monitor(
         db: Arc<Database>,
         retry: std::time::Duration,
         check_watched: fn(&str) -> bool,
@@ -3754,10 +3859,9 @@ mod tests {
         (monitor, rx, status_rx)
     }
 
-    const TEST_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+    pub(crate) const TEST_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
     const TEST_RETRY: std::time::Duration = std::time::Duration::from_millis(50);
 
-    #[cfg(windows)]
     #[test]
     fn watcher_picks_up_a_folder_that_comes_back() {
         let tmp_dir = std::env::temp_dir().join("tora_test_watcher_back");
@@ -3794,7 +3898,6 @@ mod tests {
         assert_eq!(db.list_local_episodes(None).unwrap().len(), 2);
     }
 
-    #[cfg(windows)]
     #[test]
     fn retry_now_checks_offline_folders_at_once() {
         let tmp_dir = std::env::temp_dir().join("tora_test_watcher_retry_now");
@@ -3819,7 +3922,6 @@ mod tests {
 
     /// Files no change notification announced (a mount's server wrote them) come in through a rescan or as
     /// appeared paths, both on the watcher's worker.
-    #[cfg(windows)]
     #[test]
     fn rescans_and_appeared_paths_add_unannounced_files() {
         let tmp_dir = std::env::temp_dir().join("tora_test_watcher_unannounced");
@@ -3829,10 +3931,13 @@ mod tests {
         std::fs::create_dir_all(&show_dir).unwrap();
         let db = Arc::new(Database::open(&tmp_dir.join("test.db")).unwrap());
         let folder = db.add_library_folder(&media_dir.to_string_lossy(), None).unwrap();
-        // Written before the watcher starts: nothing announces them
+        // Written before the watcher starts: nothing announces them, except macOS for a moment (waited out below)
         std::fs::write(media_dir.join("[SubsPlease] Frieren - 05 (1080p).mkv"), b"x").unwrap();
         std::fs::write(show_dir.join("[SubsPlease] Dandadan - 05 (1080p).mkv"), b"x").unwrap();
         std::fs::write(show_dir.join("[SubsPlease] Dandadan - 06 (1080p).mkv"), b"x").unwrap();
+        if cfg!(not(windows)) {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+        }
 
         let (monitor, rx, _status_rx) = start_test_monitor(db.clone(), std::time::Duration::from_secs(3600), |_| false);
         std::thread::sleep(std::time::Duration::from_millis(300));
@@ -3844,6 +3949,32 @@ mod tests {
         let summary = rx.recv_timeout(TEST_WAIT).expect("a rescan");
         assert_eq!(summary.newly_parsed, 1);
         assert_eq!(summary.total_files_indexed, 3);
+    }
+
+    #[test]
+    fn drive_roots_are_what_can_be_unplugged() {
+        for (path, root) in [
+            (r"d:\Anime\Airing", r"D:\"),
+            (r"\\nas\media\Anime", r"\\nas\media\"),
+            ("/Volumes/NAS/Anime", "/Volumes/NAS"),
+            ("/Volumes/NAS", "/Volumes/NAS"),
+            ("/Volumes", "/"),
+            ("/Users/me/Movies/Anime", "/"),
+            ("/mnt/tank/Anime", "/mnt/tank"),
+            ("/run/media/me/USB/Anime", "/run/media/me/USB"),
+            ("relative", "Local\\"),
+        ] {
+            assert_eq!(extract_drive_root(path), root, "{path}");
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn this_disk_has_space_and_is_local() {
+        let (total, free) = query_drive_space(&std::env::temp_dir().to_string_lossy());
+        assert!(total > 0 && free <= total, "{free} of {total}");
+        assert_eq!(query_drive_space("/not/there"), (0, 0));
+        assert!(!is_network_folder(&std::env::temp_dir().to_string_lossy()));
     }
 
     #[test]
@@ -3889,7 +4020,6 @@ mod tests {
 
     /// A network drive can stay mounted while its server is gone: the folder's read never fails. Renaming
     /// the watched folder does the same locally (the handle follows the folder, the path is gone).
-    #[cfg(windows)]
     #[test]
     fn checked_folders_that_cant_be_read_go_offline() {
         let tmp_dir = std::env::temp_dir().join("tora_test_watcher_checked");
@@ -4001,7 +4131,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
-    #[cfg(windows)]
     #[test]
     fn watcher_keeps_watching_after_reloads() {
         let tmp_dir = std::env::temp_dir().join("tora_test_watcher_reload");

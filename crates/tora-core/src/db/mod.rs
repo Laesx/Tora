@@ -851,9 +851,9 @@ impl EpisodeMatch {
 }
 
 /// Key of a directory in [`AnimeMatcherIndex::custom_folders`]: Unicode lowercase (Windows paths are
-/// case-insensitive, `Ñ` included), `\` separators, no trailing separator.
+/// case-insensitive, `Ñ` included), accents composed, `\` separators, no trailing separator.
 pub fn normalize_dir_key(path: &str) -> String {
-    let mut key: String = path
+    let mut key: String = crate::detection::anitomy::compose(path)
         .chars()
         .map(|c| if c == '/' { '\\' } else { c })
         .flat_map(char::to_lowercase)
@@ -2752,6 +2752,24 @@ impl Database {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .ok()
+    }
+
+    /// Whether this file is indexed with this size.
+    #[cfg(not(windows))]
+    pub(crate) fn is_file_indexed(&self, file_path: &str, size: u64) -> bool {
+        let query = "SELECT 1 FROM local_episodes WHERE file_path = ?1 AND file_size = ?2";
+        self.reader().is_ok_and(|r| r.query_row(query, params![file_path, size], |_| Ok(())).is_ok())
+    }
+
+    /// Paths of the files indexed in a library folder.
+    #[cfg(not(windows))]
+    pub(crate) fn file_paths_in_folder(&self, folder_id: i64) -> Result<Vec<String>, String> {
+        let reader = self.reader()?;
+        let mut stmt = reader
+            .prepare("SELECT file_path FROM local_episodes WHERE folder_id = ?1")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt.query_map(params![folder_id], |r| r.get(0)).map_err(|e| e.to_string())?;
+        Ok(rows.flatten().collect())
     }
 
     /// Shared, cached matcher index. Rebuilt lazily only when `matcher_generation` changed since the last build.

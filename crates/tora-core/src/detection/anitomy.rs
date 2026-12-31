@@ -261,12 +261,21 @@ extern "C" fn on_anitomy_element(
     }
 }
 
+/// The text with accented letters as one character each: macOS and some shares write "é" as "e" and an accent.
+pub fn compose(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.is_ascii() {
+        return text.into();
+    }
+    icu_normalizer::ComposingNormalizerBorrowed::new_nfc().normalize(text)
+}
+
 /// Normalize an anime title using Taiga's `recognition_normalize.cpp` rules:
 /// - Roman numerals (`II` -> `2`, `III` -> `3`, ..., `XIII` -> `13`)
 /// - Character transliteration (`@` -> `a`, `×` -> `x`, `ō` -> `ou`, `ū` -> `uu`, `&` -> `and`)
 /// - Ordinal & season normalization (`2nd season` / `season 2` / `s2` / `s02` -> `2`, `1st season` / `season 1` / `s1` -> removed)
 /// - Common noise word removal (`the animation`, `the`, `(tv)`, `episode`, `special` -> `sp`, `oad`/`oav` -> `ova`)
 pub fn normalize_anime_title(title: &str) -> String {
+    let title = &*compose(title);
     let mut pre = String::with_capacity(title.len() + 8);
     for ch in title.chars() {
         match ch {
@@ -597,7 +606,8 @@ pub fn directory_title(name: &str) -> String {
 ///
 /// The result depends only on `input`. Relations and the user's list are applied by the matcher.
 pub fn parse_filename(input: &str) -> AnitomyElements {
-    let segments: Vec<&str> = input
+    let composed = compose(input);
+    let segments: Vec<&str> = composed
         .split(['\\', '/'])
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())

@@ -30,7 +30,13 @@ pub fn listen(mut events: UnboundedReceiver<CoreEvent>, cx: &mut App) {
 
 fn handle(event: CoreEvent, cx: &mut App) {
     match event {
-        CoreEvent::LibraryChanged(summary) => list::reload(summary.changed_anime_ids, cx),
+        CoreEvent::LibraryChanged(summary) => {
+            list::reload(summary.changed_anime_ids, cx);
+            // Their file counts, seen only there; opening Settings reads them again
+            if super::nav(cx).settings {
+                session::reload_folders(cx);
+            }
+        }
         CoreEvent::ScanProgress(progress) => scan(progress, cx),
         CoreEvent::LibraryStatusChanged(status) => {
             let changed = status.changed_anime_ids.clone();

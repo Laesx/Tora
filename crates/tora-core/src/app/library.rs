@@ -1,7 +1,7 @@
 //! Library folders and scans as the apps use them, and playing a file from the library.
 
 use super::AppCore;
-use crate::db::{Database, LibraryFolder};
+use crate::db::{key_within, normalize_dir_key, Database, LibraryFolder};
 use crate::library::scanner::{check_readable, LibraryMonitorHandle, ScanSummary};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -146,11 +146,10 @@ fn log_scan(kind: &str, s: &ScanSummary) {
 /// Adds `folder` as a library folder (and starts watching it) unless an enabled library folder already
 /// contains it, so files downloaded there are indexed and matched.
 pub(super) fn ensure_library_folder(db: &Database, monitor: &LibraryMonitorHandle, folder: &str) {
-    let norm = |p: &str| p.trim().trim_end_matches(['\\', '/']).replace('/', "\\").to_lowercase();
-    let target = norm(folder);
+    let target = normalize_dir_key(folder.trim());
     let covered = db.library_folder_rows().unwrap_or_default().iter().any(|f| {
-        let root = norm(&f.path);
-        f.enabled && (target == root || target.starts_with(&format!("{}\\", root)))
+        let root = normalize_dir_key(f.path.trim());
+        f.enabled && (target == root || key_within(&target, &root))
     });
     if covered {
         return;

@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, relative, App, ClipboardItem, Context, Entity, FocusHandle, Focusable, FontWeight,
+    div, prelude::*, px, relative, App, Context, Entity, FocusHandle, Focusable, FontWeight,
     SharedString, StyleRefinement, Subscription, Task, Window,
 };
 use gpui_component::tooltip::Tooltip;

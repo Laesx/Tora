@@ -34,6 +34,14 @@ log = "0.4"
 # Files and links with the system's default app
 open = { version = "5", features = ["shellexecute-on-windows"] }
 
+# Names with accents written as two characters (macOS, some shares) compare equal to the usual form
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+
+[target.'cfg(unix)'.dependencies]
+# Library watcher (FSEvents / inotify); Windows has its own
+notify = "9"
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
   "Win32_Foundation",

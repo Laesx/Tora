@@ -188,9 +188,11 @@ pub fn map_to_local(remote: &str, mappings: &[PathMapping]) -> Option<String> {
                 .then_some((m, folder.len()))
         })
         .max_by_key(|(_, n)| *n)?;
-    let mut out = mapping.local.trim().trim_end_matches(['\\', '/']).to_string();
+    let local = mapping.local.trim();
+    let sep = if local.starts_with('/') { '/' } else { '\\' };
+    let mut out = local.trim_end_matches(['\\', '/']).to_string();
     for part in &remote_parts[skip..] {
-        out.push('\\');
+        out.push(sep);
         out.push_str(part);
     }
     if out.ends_with(':') {
@@ -546,6 +548,9 @@ mod tests {
         // whole folder names, and Linux paths keep their case
         assert_eq!(map_to_local("/data/animeX/Show", &mappings), None);
         assert_eq!(map_to_local("/data/Anime/Show", &mappings), None);
+        let mac = vec![mapping("/Volumes/Anime/", "/data/anime")];
+        assert_eq!(map_to_local("/data/anime/Show/01.mkv", &mac).as_deref(), Some("/Volumes/Anime/Show/01.mkv"));
+        assert_eq!(map_to_remote("/Volumes/Anime/Show", &mac).as_deref(), Some("/data/anime/Show"));
         let windows = vec![mapping(r"Z:\", r"D:\Torrents")];
         assert_eq!(map_to_local(r"d:\torrents\Show", &windows).as_deref(), Some(r"Z:\Show"));
         assert_eq!(map_to_local(r"D:\Torrents", &windows).as_deref(), Some(r"Z:\"));

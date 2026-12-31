@@ -33,6 +33,16 @@ fn add(paths: &[std::path::PathBuf], cx: &mut App) {
     session::add_folders(folders, cx);
 }
 
+/// `/Volumes/NAS` is "NAS" and `/` this computer's own disk; Windows names them well itself.
+fn drive_name(root: &str) -> &str {
+    match root.rsplit('/').next() {
+        Some("") if cfg!(target_os = "macos") => "This Mac",
+        Some("") => "This computer",
+        Some(name) => name,
+        None => root,
+    }
+}
+
 /// A drive's name and how full it is.
 fn drive(root: &str, folder: &LibraryFolder, offline: bool) -> Div {
     let (total, free) = (folder.drive_total_bytes, folder.drive_free_bytes);
@@ -44,7 +54,7 @@ fn drive(root: &str, folder: &LibraryFolder, offline: bool) -> Div {
         .gap(px(10.))
         .text_size(px(12.))
         .child(icon("hard-drive").size(px(14.)).text_color(c(TEXT_SECONDARY)))
-        .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(root.to_string()))
+        .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(drive_name(root).to_string()))
         .when(total > 0 && !offline, |el| {
             el.child(div().text_color(c(TEXT_MUTED)).child(format!("{} free of {}", bytes(free), bytes(total)))).child(
                 div().w(px(120.)).h(px(5.)).rounded(px(3.)).bg(c(BG_ELEVATED)).child(
