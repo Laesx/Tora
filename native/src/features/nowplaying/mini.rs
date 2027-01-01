@@ -105,7 +105,7 @@ fn show(cx: &mut App) {
                 prefs::note(cx, |p| p.mini_place = Some((at.x.into(), at.y.into())));
             })
             .detach();
-            Mini { ticker: Ticker::default(), covers: cx.new(|cx| CoverCache::new(8, cx)) }
+            Mini { ticker: Ticker::default(), covers: crate::ui::covers::shared(cx) }
         })
     });
     cx.spawn(async move |cx| {

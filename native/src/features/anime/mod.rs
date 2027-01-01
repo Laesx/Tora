@@ -20,7 +20,7 @@ use crate::features::nowplaying::{self, NowPlaying};
 use crate::model::anime_page::{columns, Section};
 use crate::model::details::split_relations;
 use crate::store::{self, session, Store, Tone};
-use crate::ui::covers::CoverCache;
+use crate::ui::covers::{self, CoverCache};
 use crate::ui::motion::{Clock, Spring, REFLOW};
 use crate::ui::theme::*;
 use crate::ui::widgets::{empty, text_button};
@@ -123,7 +123,7 @@ impl AnimePage {
             glide: None,
             clock: Clock::default(),
             panels,
-            covers: cx.new(|cx| CoverCache::new(160, cx)),
+            covers: covers::shared(cx),
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
         }

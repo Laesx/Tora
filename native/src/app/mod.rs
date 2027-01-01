@@ -2,6 +2,8 @@
 //! shortcuts.
 
 pub mod activity_cards;
+#[cfg(target_os = "macos")]
+pub mod alloc;
 pub mod crash;
 pub mod identity;
 pub mod import;

@@ -14,6 +14,7 @@ use super::identity::{APP_NAME, IDENTIFIER};
 use super::start::Launch;
 use super::window;
 use crate::store::{self, playing, session};
+use crate::ui::covers;
 
 /// The argument of the entry that starts Tora with the computer
 pub const AUTOSTART_ARG: &str = "--autostart";
@@ -174,6 +175,7 @@ pub fn window_closed(id: WindowId, cx: &mut App) {
         return;
     }
     store::set_window(None, cx);
+    covers::shared(cx).update(cx, |covers, cx| covers.clear(cx));
     if HIDES && !wishes(cx).is_some_and(|w| w.close || w.minimize) {
         cx.quit();
     }

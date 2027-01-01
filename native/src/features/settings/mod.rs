@@ -25,7 +25,7 @@ use gpui_component::Sizable as _;
 
 use crate::model::fuzzy::{Query, Record};
 use crate::store::{self, nav, session, Store};
-use crate::ui::covers::CoverCache;
+use crate::ui::covers::{self, CoverCache};
 use crate::ui::theme::*;
 use crate::ui::widgets::icon;
 
@@ -277,7 +277,7 @@ impl Settings {
             focus: cx.focus_handle(),
             before: None,
             scroll: ScrollHandle::new(),
-            covers: cx.new(|cx| CoverCache::new(8, cx)),
+            covers: covers::shared(cx),
             accent,
             fields: HashMap::new(),
             recording: None,

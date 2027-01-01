@@ -6431,6 +6431,7 @@ dependencies = [
  "icu_normalizer",
  "image",
  "jiff 1.1.1",
+ "libc",
  "log",
  "regex",
  "reqwest",

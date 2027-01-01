@@ -23,7 +23,7 @@ use crate::model::rows::{scroll_into, Kind, Layout, Mode, Rows, GAP, PAD};
 use crate::model::selection::Move;
 use crate::model::watchlist::Scope;
 use crate::store::{self, actions, list, nav, session, Store};
-use crate::ui::covers::{optimized_cover_url, Cover, CoverCache};
+use crate::ui::covers::{self, optimized_cover_url, Cover, CoverCache};
 use crate::ui::motion::{Clock, Spring, FADE, FOLLOW, REFLOW, SETTLE};
 use crate::ui::popup;
 use crate::ui::theme::*;
@@ -90,7 +90,7 @@ impl ListView {
         let jump = nav.update(cx, |nav, _| nav.scroll_to.take_if(|_| nav.tab == Tab::Watchlist));
         Self {
             focus: cx.focus_handle(),
-            covers: cx.new(|cx| CoverCache::new(96, cx)),
+            covers: covers::shared(cx),
             scroll: ScrollHandle::new(),
             gliding: None,
             max_scroll: 0.,
@@ -552,7 +552,6 @@ impl Render for ListView {
         let layout = self.layout.unwrap_or(Layout::new(Mode::Grid, width, 220.));
         let columns =
             if layout.mode == Mode::Table { store::prefs(cx).columns.layout(layout.card_w) } else { Vec::new() };
-        self.covers.update(cx, |covers, _| covers.reserve(order.len() + 24));
         let large = layout.mode == Mode::Grid;
         let mut drawn = Vec::with_capacity(order.len());
         for (id, index) in order {

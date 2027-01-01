@@ -19,7 +19,7 @@ use crate::model::details::{split_relations, Field, Forms};
 use crate::model::navigation::Tab;
 use crate::model::releases::{group_releases, Release};
 use crate::store::{self, actions, nav, session, Store};
-use crate::ui::covers::CoverCache;
+use crate::ui::covers::{self, CoverCache};
 use crate::ui::motion::{Clock, Spring, SETTLE, SHEET};
 use crate::ui::theme::*;
 use crate::ui::widgets::icon;
@@ -290,7 +290,7 @@ impl Drawer {
             clock: Clock::default(),
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
-            covers: cx.new(|cx| CoverCache::new(24, cx)),
+            covers: covers::shared(cx),
             panels,
         };
         this.follow(window, cx);

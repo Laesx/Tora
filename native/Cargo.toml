@@ -49,6 +49,10 @@ auto-launch = "0.6"
 # NFKD for the search (compiled data; already in GPUI's tree)
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Big blocks straight from the system (src/app/alloc.rs)
+libc = "0.2"
+
 [profile.release]
 # Same as a plain cargo release: no LTO, so the cold build time is comparable to an ordinary build.
 debug = false

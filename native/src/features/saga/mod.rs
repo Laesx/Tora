@@ -37,7 +37,7 @@ use crate::features::media_card::title_of;
 use crate::model::anime::enum_label;
 use crate::model::status::{status_label, Status};
 use crate::store::{self, nav, prefs, session, Store};
-use crate::ui::covers::{optimized_cover_url, CoverCache};
+use crate::ui::covers::{self, optimized_cover_url, CoverCache};
 use crate::ui::motion::{Clock, Spring, FADE, FOLLOW, REFLOW, SHEET};
 use crate::ui::popup;
 use crate::ui::theme::*;
@@ -170,7 +170,7 @@ impl SagaView {
             drag: None,
             bounds: Rc::default(),
             clock: Clock::default(),
-            covers: cx.new(|cx| CoverCache::new(160, cx)),
+            covers: covers::shared(cx),
             focus: cx.focus_handle(),
         }
     }
@@ -249,8 +249,6 @@ impl SagaView {
             linked.entry(e.a).or_default().insert(e.b);
             linked.entry(e.b).or_default().insert(e.a);
         }
-        let n = graph.nodes.len();
-        self.covers.update(cx, |c, _| c.reserve(n + 8));
         let before = self.board.take();
         let (expanded, cards, placed) =
             before.map_or_else(Default::default, |b| (b.expanded, b.cards, b.placed && self.touched));

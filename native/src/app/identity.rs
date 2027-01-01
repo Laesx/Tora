@@ -16,13 +16,16 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct Dirs {
     pub data: PathBuf,
     pub logs: PathBuf,
+    /// Downloaded covers: nothing is lost when it is deleted
+    pub covers: PathBuf,
     /// The app's own folder, not one chosen for a test
     pub own: bool,
 }
 
 impl Dirs {
     fn at(data: PathBuf, own: bool) -> Self {
-        Self { logs: data.join("logs"), data, own }
+        let cache = if own { dirs::cache_dir().map(|d| d.join(IDENTIFIER)) } else { None };
+        Self { logs: data.join("logs"), covers: cache.as_ref().unwrap_or(&data).join("covers"), data, own }
     }
 
     /// `--data <folder>` or `TORA_PREVIEW_DATA` (tests, trying things out), else the preview's own folder.

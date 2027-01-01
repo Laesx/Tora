@@ -27,10 +27,11 @@ use app::start::{self, Launch};
 use app::tray;
 use app::window::{self, Stage};
 use store::prefs;
-use ui::covers::CoverHttp;
+use ui::covers::{self, CoverHttp};
 
-/// Downloaded covers kept in memory
-const COVER_BYTES: usize = 48 * 1024 * 1024;
+#[cfg(target_os = "macos")]
+#[global_allocator]
+static ALLOCATOR: app::alloc::Allocator = app::alloc::Allocator;
 
 fn exit_with(message: &str) -> ! {
     log::error!(target: "app", "{message}");
@@ -123,7 +124,7 @@ fn main() {
         Ok(runtime) => runtime,
         Err(e) => exit_with(&format!("Tora can't start its threads: {e}")),
     };
-    let http = match CoverHttp::new(COVER_BYTES, runtime.handle().clone()) {
+    let http = match CoverHttp::new(dirs.covers.clone(), runtime.handle().clone()) {
         Ok(http) => Arc::new(http),
         Err(e) => exit_with(&format!("Tora can't start its network client: {e:#}")),
     };
@@ -140,6 +141,7 @@ fn main() {
     application.run(move |cx: &mut App| {
         gpui_component::init(cx);
         app::notify::init(cx);
+        covers::init(cx);
         store::init_prefs(&launch.dirs, cx);
         cx.set_global(launch);
         ui::theme::apply(&ui::theme::PRESETS[0], ui::theme::PRESETS[0].accent, cx);

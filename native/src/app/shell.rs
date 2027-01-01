@@ -36,7 +36,7 @@ use crate::model::selection::Move;
 use crate::model::watchlist::Scope;
 use crate::store::nav::{self, Held};
 use crate::store::{self, actions, list, prefs, session, Store};
-use crate::ui::covers::CoverCache;
+use crate::ui::covers::{self, CoverCache};
 use crate::ui::popup::{self, PopupHost};
 use crate::ui::theme::*;
 use crate::ui::widgets::{heading, icon, keys};
@@ -128,7 +128,7 @@ impl Shell {
         Self {
             sidebar: cx.new(Sidebar::new),
             cards: cx.new(ActivityCards::new),
-            covers: cx.new(|cx| CoverCache::new(96, cx)),
+            covers: covers::shared(cx),
             list: cx.new(ListView::new),
             toolbar: cx.new(|cx| Toolbar::new(window, cx)),
             banner: cx.new(Banner::new),

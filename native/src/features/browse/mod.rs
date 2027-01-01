@@ -20,7 +20,7 @@ use crate::model::season_list::{Part, Section, Tags};
 use crate::model::selection::{Move, Selection};
 use crate::model::status::Status;
 use crate::store::{self, list, nav, session, Store};
-use crate::ui::covers::{optimized_cover_url, CoverCache};
+use crate::ui::covers::{self, optimized_cover_url, CoverCache};
 use crate::ui::motion::{Clock, Spring, FADE};
 use crate::ui::popup;
 use crate::ui::scroller::{self, Scroller, Scrolls};
@@ -89,7 +89,7 @@ impl Field {
         Self {
             tab,
             focus: cx.focus_handle(),
-            covers: cx.new(|cx| CoverCache::new(96, cx)),
+            covers: covers::shared(cx),
             scroller: Scroller::default(),
             items: Rc::default(),
             places: HashMap::new(),
@@ -384,7 +384,6 @@ impl Render for Field {
         let layout = self.layout.unwrap_or(Layout::cards(width, EXTENDED_MIN, EXTENDED_HEIGHT));
         let top = self.scroller.top();
         let visible = self.rows.lines[self.rows.visible(top, top + self.scroller.view())].to_vec();
-        self.covers.update(cx, |covers, _| covers.reserve(visible.len() * layout.cols + 24));
 
         let style = crate::features::watchlist::cards::Style::now(cx);
         let items = self.items.clone();

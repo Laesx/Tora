@@ -16,8 +16,10 @@ pub fn icon(name: &'static str) -> Icon {
 }
 
 static MARK: LazyLock<Arc<Image>> = LazyLock::new(|| {
-    let svg = include_bytes!("../../../src/assets/tora-mark.svg");
-    Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec()))
+    let svg = include_str!("../../../src/assets/tora-mark.svg");
+    // It is drawn at its own size and then scaled: at 512 it would take 8 MB for a small logo
+    let svg = svg.replacen("<svg ", r#"<svg width="96" height="96" "#, 1);
+    Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()))
 });
 
 /// Tora's mark in its own colors.
