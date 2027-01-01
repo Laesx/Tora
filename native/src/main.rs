@@ -6,6 +6,9 @@
 //! TORA_FRAME_PROBE=1                print frame CPU times every 2 s
 //! ```
 
+// No console window beside the app on Windows; debug builds keep it for the log
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod app;
 mod dev;
 mod features;

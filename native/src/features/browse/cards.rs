@@ -6,7 +6,7 @@ use gpui::{
 };
 use tora_core::trackers::SeasonalAnime;
 
-use super::{Field, FieldEvent, EXTENDED_COVER, EXTENDED_HEIGHT};
+use super::{extended_cover, Field, FieldEvent, EXTENDED_HEIGHT};
 use crate::features::watchlist::cards::{airing_dot, cover_box, frame, Style};
 use crate::model::anime::{enum_label, plain_text};
 use crate::model::format::countdown;
@@ -110,7 +110,7 @@ fn small(id: (&'static str, u64), name: &'static str, label: impl Into<SharedStr
             }
         })
         .child(icon(name).size(px(12.)))
-        .child(label)
+        .when(!label.is_empty(), |el| el.child(label))
 }
 
 /// The cover's, in its card.
@@ -142,7 +142,7 @@ impl Field {
         let selected = self.selection.contains(e.id);
         let aside = self.aside.contains(&e.id) && store::list(cx).get(e.id).is_none();
         let face = if self.extended {
-            self.large(a, title, cover, selected, hover, style, cx)
+            self.large(a, title, cover, selected, hover, layout, style, cx)
         } else {
             self.poster(a, title, cover, selected, hover, layout, style, cx)
         };
@@ -255,6 +255,7 @@ impl Field {
         cover: Cover,
         selected: bool,
         hover: f32,
+        layout: &Layout,
         style: &Style,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -269,7 +270,7 @@ impl Field {
             .flex()
             .child(
                 cover_box(e, cover, corners, 1.)
-                    .w(px(EXTENDED_COVER))
+                    .w(px(extended_cover(layout.card_w)))
                     .h(px(EXTENDED_HEIGHT - 2.))
                     .flex_none()
                     .child(shade())
@@ -326,7 +327,7 @@ impl Field {
                     .children(self.prequel(a, cx))
                     .child(self.synopsis(a, on_list))
                     .child(self.tag_rows(a, cx))
-                    .child(self.buttons(a, on_list, cx)),
+                    .child(self.buttons(a, on_list, layout.card_w < 580., cx)),
             )
     }
 
@@ -436,7 +437,7 @@ impl Field {
             .text_size(px(12.))
             .line_height(px(17.))
             .text_color(c(TEXT_SECONDARY))
-            .line_clamp(8 - 2 * sequel as usize - 2 * !on_list as usize).text_ellipsis()
+            .line_clamp(9 - sequel as usize + on_list as usize).text_ellipsis()
             .child(text)
     }
 
@@ -480,7 +481,8 @@ impl Field {
         rows
     }
 
-    fn buttons(&self, a: &SeasonalAnime, on_list: bool, cx: &mut Context<Self>) -> Div {
+    /// `tight`: the last one is only its icon.
+    fn buttons(&self, a: &SeasonalAnime, on_list: bool, tight: bool, cx: &mut Context<Self>) -> Div {
         let id = a.entry.id;
         let key = id as u64;
         let aside = self.aside.contains(&id);
@@ -509,7 +511,7 @@ impl Field {
             }))
             .when(!on_list && self.triage, |el| {
                 let (name, label) = if aside { ("eye", "Bring back") } else { ("eye-off", "Not interested") };
-                el.child(small(("aside", key), name, label, false).on_click(cx.listener(move |_, _, _, cx| {
+                el.child(small(("aside", key), name, if tight { "" } else { label }, false).aria_label(label).tooltip(tip(label)).on_click(cx.listener(move |_, _, _, cx| {
                     cx.stop_propagation();
                     cx.emit(FieldEvent::NotInterested(vec![id], !aside))
                 })))

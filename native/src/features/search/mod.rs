@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::{div, prelude::*, px, App, Context, Entity, FocusHandle, Focusable, Subscription, Window};
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState};
 use gpui_component::spinner::Spinner;
 use gpui_component::Sizable as _;
 use tora_core::trackers::{MediaMetadata, SeasonalAnime};
@@ -16,9 +16,9 @@ use crate::model::rows::PAD;
 use crate::model::season_list::{Part, Section, Tags};
 use crate::store::{self, list, nav, prefs, session, Store};
 use crate::app::keymap::with_hint;
-use crate::ui::bar::small_button;
+use crate::ui::bar::{search_field, small_button};
 use crate::ui::theme::*;
-use crate::ui::widgets::{empty, icon, text_button};
+use crate::ui::widgets::{empty, text_button};
 
 pub struct Search {
     field: Entity<Field>,
@@ -215,16 +215,12 @@ impl Render for Search {
             .border_color(c(BORDER_SUBTLE))
             .child(
                 div().key_context("ListSearch").flex_1().max_w(px(560.)).child(
-                    Input::new(&self.text)
-                        .aria_label("Search the tracker")
-                        .prefix(icon("search").size(px(15.)).text_color(c(TEXT_MUTED)))
-                        .cleanable(true)
-                        .h(px(36.)),
+                    search_field(&self.text, "Search the tracker"),
                 ),
             )
             .child(
                 text_button("search-go", "Search")
-                    .h(px(36.))
+                    .h(px(32.))
                     .px(px(16.))
                     .rounded(px(10.))
                     .bg(c(ACCENT))

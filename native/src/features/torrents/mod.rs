@@ -7,7 +7,7 @@ mod query_editor;
 mod rules;
 
 use gpui::{div, prelude::*, px, AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, Stateful, Subscription, Window};
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState};
 use gpui_component::menu::PopupMenuItem;
 use gpui_component::spinner::Spinner;
 use gpui_component::Sizable as _;
@@ -20,6 +20,7 @@ use crate::model::format::{plural, relative};
 use crate::model::rows::PAD;
 use crate::model::torrents::{display_url, request, Part, Search, TorrentsPage};
 use crate::store::{self, nav, torrents, Store};
+use crate::ui::bar::search_field;
 use crate::ui::popup;
 use crate::ui::scroller::{self, Scroller, Scrolls};
 use crate::ui::theme::*;
@@ -163,10 +164,7 @@ impl Torrents {
             .gap(px(8.))
             .child(
                 div().w(px(270.)).child(
-                    Input::new(&self.text)
-                        .aria_label("Search releases")
-                        .cleanable(true)
-                        .prefix(icon("search").size(px(14.)).text_color(c(TEXT_MUTED))),
+                    search_field(&self.text, "Search releases"),
                 ),
             )
             .children(feed.zip(rules).map(|(feed, rules)| {

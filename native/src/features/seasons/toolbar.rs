@@ -17,7 +17,7 @@ use crate::model::season_list::{SeasonSort, FIRST_YEAR, FORMATS};
 use crate::model::seasons::{Season, SeasonKey};
 use crate::model::sort::SortDir;
 use crate::store::{self, prefs, session};
-use crate::ui::bar::{badge, panel, small_button, Trigger};
+use crate::ui::bar::{badge, panel, search_field, small_button, Trigger};
 use crate::ui::popup;
 use crate::ui::theme::*;
 use crate::ui::widgets::{chip, icon, icon_button, text_button, tip};
@@ -197,12 +197,7 @@ impl Seasons {
         row()
             .child(
                 div().key_context("ListSearch").w(px(if width > 900. { 270. } else { 200. })).child(
-                    Input::new(&self.text)
-                        .aria_label("Filter this season")
-                        .prefix(icon("search").size(px(14.)).text_color(c(TEXT_MUTED)))
-                        .cleanable(true)
-                        .small()
-                        .h(px(32.)),
+                    search_field(&self.text, "Filter this season"),
                 ),
             )
             .when(!self.text.read(cx).value().is_empty(), |el| {

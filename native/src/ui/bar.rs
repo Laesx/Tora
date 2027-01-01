@@ -1,6 +1,8 @@
 //! What the bars over the lists are made of.
 
-use gpui::{div, prelude::*, px, App, FontWeight, SharedString, Window};
+use gpui::{div, prelude::*, px, App, Entity, FontWeight, SharedString, Styled, Window};
+use gpui_component::input::{Input, InputState};
+use gpui_component::Sizable as _;
 
 use super::theme::*;
 use super::widgets::{icon, tip};
@@ -47,6 +49,17 @@ pub fn segment(id: impl Into<gpui::ElementId>, on: bool) -> gpui::Stateful<gpui:
                 el.text_color(c(TEXT_SECONDARY)).hover(|s| s.text_color(c(TEXT_PRIMARY)).bg(ca(BG_TERTIARY, 0.6)))
             }
         })
+}
+
+/// A search field as tall as the buttons beside it.
+pub fn search_field(text: &Entity<InputState>, label: &'static str) -> Input {
+    let field = Input::new(text)
+        .aria_label(label)
+        .prefix(icon("search").size(px(14.)).text_color(c(TEXT_MUTED)))
+        .cleanable(true)
+        .small();
+    // The kit's own `h` is for fields of several lines and does nothing here
+    Styled::h(field, px(32.)).px(px(10.)).rounded(px(9.)).bg(c(BG_SECONDARY)).border_color(c(BORDER_SUBTLE))
 }
 
 pub fn badge(n: usize, on: bool) -> gpui::Div {

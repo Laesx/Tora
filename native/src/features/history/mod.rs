@@ -10,7 +10,7 @@ use gpui::{
     div, prelude::*, px, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, MouseButton, SharedString, Stateful,
     Subscription, Window,
 };
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState};
 use gpui_component::spinner::Spinner;
 use gpui_component::Sizable as _;
 use tora_core::db::{HistoryQuery, HistoryRow, HistoryTitles, TimelineEpisode};
@@ -24,6 +24,7 @@ use crate::model::history::{self, day_label, row_episodes, title_filter, title_r
 use crate::model::navigation::Tab;
 use crate::model::rows::PAD;
 use crate::store::{self, nav, records, session, Store, Tone};
+use crate::ui::bar::search_field;
 use crate::ui::popup;
 use crate::ui::scroller::{self, Scroller, Scrolls};
 use crate::ui::theme::*;
@@ -307,10 +308,7 @@ impl HistoryTab {
         }
         bar.child(
             div().w(px(250.)).child(
-                Input::new(&self.text)
-                    .aria_label("Search history")
-                    .cleanable(true)
-                    .prefix(icon("search").size(px(14.)).text_color(c(TEXT_MUTED))),
+                search_field(&self.text, "Search history"),
             ),
         )
         .child(self.period(&page, cx))

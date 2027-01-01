@@ -71,6 +71,11 @@ const ORDER: [Status; 6] =
     [Status::Current, Status::Repeating, Status::Completed, Status::Paused, Status::Dropped, Status::Planning];
 
 fn card(title: &'static str, note: Option<String>) -> Div {
+    card_with(title, note, None)
+}
+
+/// `choice` stands at the end of the card's first line.
+fn card_with(title: &'static str, note: Option<String>, choice: Option<Stateful<Div>>) -> Div {
     div()
         .p(px(16.))
         .rounded(px(14.))
@@ -86,7 +91,8 @@ fn card(title: &'static str, note: Option<String>) -> Div {
                 .items_baseline()
                 .gap(px(8.))
                 .child(div().text_size(px(14.)).font_weight(FontWeight::BOLD).child(title))
-                .children(note.map(|n| div().text_size(px(12.)).text_color(c(TEXT_MUTED)).child(n))),
+                .children(note.map(|n| div().text_size(px(12.)).text_color(c(TEXT_MUTED)).child(n)))
+                .when_some(choice, |el, choice| el.child(div().flex_1()).child(choice)),
         )
 }
 
@@ -397,12 +403,12 @@ impl Stats {
         }))
     }
 
-    fn activity(&self, s: &ListStats, width: f32, wide: bool, cx: &App) -> Div {
+    fn activity(&self, s: &ListStats, choice: Option<Stateful<Div>>, width: f32, wide: bool, cx: &App) -> Div {
         let a = &self.activity;
         let note = s.first_logged_at.map(|at| {
             format!("{} logged since {}", plural(s.logged_episodes as usize, "episode"), session(cx).dates().date(local(at).date()))
         });
-        let card = card("The last year", note);
+        let card = card_with("The last year", note, choice);
         if s.watch_events.is_empty() {
             return card.child(div().h(px(150.)).child(empty(
                 "calendar-days",
@@ -628,10 +634,8 @@ impl Render for Stats {
         let on = with_import(cx);
         let choice = (records::shown(cx) && store::records(cx).has_import()).then(|| {
             let tracker = session(cx).tracker_name();
-            div().flex().justify_end().child(
-                checkbox("stats-import", format!("Include {tracker}"), on)
-                    .on_click(move |_, _, cx| prefs::edit(cx, |p| p.stats_import = !on)),
-            )
+            checkbox("stats-import", format!("Include {tracker}"), on)
+                .on_click(move |_, _, cx| prefs::edit(cx, |p| p.stats_import = !on))
         });
         let library = store::prefs(cx).library;
         let content = div()
@@ -642,10 +646,9 @@ impl Render for Stats {
             .mx_auto()
             .px(px(PAD))
             .py(px(16.))
-            .children(choice)
             .child(self.overview(&s, wide, cx))
             .child(self.statuses(&s))
-            .child(self.activity(&s, width, wide, cx))
+            .child(self.activity(&s, choice, width, wide, cx))
             .child(self.backlog(&s, library))
             .when(library, |el| {
                 let row = div().flex().items_start().gap(px(GAP)).when(!wide, |el| el.flex_col().items_stretch());

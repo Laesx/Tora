@@ -28,9 +28,19 @@ use crate::ui::theme::*;
 use crate::ui::widgets::icon;
 
 /// Room for the synopsis and two rows of tags
-const EXTENDED_HEIGHT: f32 = 304.;
-const EXTENDED_MIN: f32 = 460.;
-const EXTENDED_COVER: f32 = 196.;
+const EXTENDED_HEIGHT: f32 = 340.;
+
+/// Large cards: two in a row as soon as both have room for their text and buttons, a third only when all
+/// three are wide.
+fn extended(width: f32) -> Layout {
+    let two = Layout::cards(width, 500., EXTENDED_HEIGHT);
+    if two.cols <= 2 { two } else { Layout::cards(width, 640., EXTENDED_HEIGHT) }
+}
+
+/// The cover of a large card, by the card's width.
+fn extended_cover(card_w: f32) -> f32 {
+    (card_w * 0.34).clamp(190., 234.)
+}
 
 pub enum FieldEvent {
     /// A genre or tag on a card was clicked
@@ -222,7 +232,7 @@ impl Field {
         let (layout, line) = self.layout.zip(self.rows.line_of(|g, i| self.items[self.sections[g].items[i]].entry.id == id))?;
         let Kind::Cards(items) = &line.kind else { return None };
         let col = items.clone().position(|i| self.items[self.sections[line.group].items[i]].entry.id == id)?;
-        let (w, h) = if self.extended { (EXTENDED_COVER, EXTENDED_HEIGHT - 2.) } else { (layout.card_w - 2., layout.cover_h) };
+        let (w, h) = if self.extended { (extended_cover(layout.card_w), EXTENDED_HEIGHT - 2.) } else { (layout.card_w - 2., layout.cover_h) };
         let within = self.scroller.handle.bounds();
         let at = within.origin + self.scroller.handle.offset() + point(px(layout.x(col) + 1.), px(line.top + 1.));
         let cover = gpui::Bounds::new(at, gpui::size(px(w), px(h)));
@@ -318,7 +328,7 @@ impl Field {
 
     fn update_rows(&mut self, width: f32, cx: &App) {
         let layout = if self.extended {
-            Layout::cards(width, EXTENDED_MIN, EXTENDED_HEIGHT)
+            extended(width)
         } else {
             Layout::new(Mode::Grid, width, store::prefs(cx).poster)
         };
@@ -398,7 +408,7 @@ impl Render for Field {
         self.update_rows(width, cx);
         self.scroller.frame(Some(self.tab), window, cx);
         let mut moving = self.step_hovers(cx);
-        let layout = self.layout.unwrap_or(Layout::cards(width, EXTENDED_MIN, EXTENDED_HEIGHT));
+        let layout = self.layout.unwrap_or_else(|| extended(width));
         let top = self.scroller.top();
         let visible = self.rows.lines[self.rows.visible(top, top + self.scroller.view())].to_vec();
 
@@ -508,5 +518,20 @@ impl Field {
                     this.menu(id, event.position, window, cx);
                 }),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_cards_are_two_in_a_row_until_three_are_wide() {
+        let cols = |width: f32| extended(width).cols;
+        assert_eq!((cols(900.), cols(1100.), cols(1496.), cols(1900.)), (1, 2, 2, 2));
+        assert_eq!(cols(2300.), 3);
+        for width in [1100., 1496., 2300.] {
+            assert!(extended(width).card_w >= 500.);
+        }
     }
 }

@@ -20,7 +20,7 @@ use crate::model::watchlist::{can_group, Scope};
 use crate::store::list::ListEdit;
 use crate::store::nav::Held;
 use crate::store::{self, list, nav, prefs, session, Store};
-use crate::ui::bar::{badge, panel, segment, small_button, Trigger};
+use crate::ui::bar::{badge, panel, search_field, segment, small_button, Trigger};
 use crate::ui::dialogs::{ask, prompt, Prompt};
 use crate::ui::popup;
 use crate::ui::theme::*;
@@ -39,7 +39,7 @@ enum Room {
 
 fn room(width: f32) -> Room {
     match width {
-        w if w >= 1470. => Room::OneLine,
+        w if w >= 1720. => Room::OneLine,
         w if w >= 1050. => Room::TwoLines,
         w if w >= 760. => Room::Narrow,
         _ => Room::Tight,
@@ -136,7 +136,7 @@ impl Toolbar {
     // -----------------------------------------------------------------------------------------------
     // Which part of the list
 
-    fn tabs(&self, short: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn tabs(&self, short: bool, roomy: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let l = store::list(cx);
         let searching = !l.view.search.trim().is_empty();
         let hints = store::nav(cx).held == Some(Held::Alt);
@@ -144,7 +144,7 @@ impl Toolbar {
             .id("scopes")
             .role(gpui::Role::TabList)
             .flex()
-            .flex_none()
+            .min_w_0()
             .items_center()
             .gap(px(2.))
             .p(px(3.))
@@ -154,7 +154,7 @@ impl Toolbar {
             .border_color(c(BORDER_SUBTLE));
         for (i, scope) in Scope::TABS.into_iter().enumerate() {
             let on = !searching && l.view.scope == scope;
-            let count = if hints || short { None } else { Some(l.counts[i]) };
+            let count = (!short).then_some(l.counts[i]);
             let label = scope.label().to_string();
             let shown = match label.as_str() {
                 "Plan to Watch" if short => "Planned".to_string(),
@@ -164,21 +164,24 @@ impl Toolbar {
             let all = format!("{label}: {}", l.counts[i]);
             bar = bar.child(
                 segment(("scope", i), on)
+                    .relative()
+                    .flex_none()
                     .role(gpui::Role::Tab)
                     .aria_label(label.clone())
                     .aria_selected(on)
                     .child(shown)
                     .when(short, |el| el.tooltip(move |window, cx| Tooltip::new(all.clone()).build(window, cx)))
                     .children(count.map(|n| badge(n, on)))
-                    .when(hints, |el| el.child(keys(keymap::hint(LIST_IDS[i], cx).unwrap_or_default())))
+                    .when(hints, |el| el.children(key_badge(LIST_IDS[i], cx)))
                     .on_click(move |_, _, cx| pick(scope.clone(), cx)),
             );
         }
-        bar.child(self.lists(cx))
+        bar.child(self.lists(short, roomy, cx))
     }
 
     /// Custom lists and saved filters: one chip, however many there are.
-    fn lists(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Without much room a list's name matters more than how many it has, or the icon.
+    fn lists(&self, short: bool, roomy: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let l = store::list(cx);
         let searching = !l.view.search.trim().is_empty();
         let shown = match &l.view.scope {
@@ -187,9 +190,12 @@ impl Toolbar {
         };
         let on = shown.is_some();
         let count = shown.as_ref().map(|name| l.list_counts.get(name).copied().unwrap_or(0));
+        let full = shown.as_ref().zip(count).map(|(name, n)| format!("{name}: {n}"));
         let label = shown.unwrap_or_else(|| "Lists".into());
         let view = cx.entity();
+        // A long name is cut before the bar gets too wide
         Popover::new("lists")
+            .trigger_style(gpui::StyleRefinement::default().min_w_0())
             .open(self.lists_open)
             .on_open_change({
                 let view = view.clone();
@@ -203,11 +209,15 @@ impl Toolbar {
                 segment("lists-chip", on)
                     .role(gpui::Role::Button)
                     .aria_label("Custom lists")
+                    .min_w(px(88.))
                     .max_w(px(190.))
-                    .child(icon("list-checks").size(px(14.)))
-                    .child(div().truncate().child(label))
-                    .children(count.map(|n| badge(n, on)))
-                    .child(icon("chevron-down").size(px(12.))),
+                    .when(!(short && on), |el| el.child(icon("list-checks").size(px(14.)).flex_none()))
+                    .child(div().min_w_0().truncate().child(label))
+                    .children(count.filter(|_| roomy).map(|n| badge(n, on)))
+                    .when_some(full.filter(|_| !roomy), |el, full| {
+                        el.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+                    })
+                    .child(icon("chevron-down").size(px(12.)).flex_none()),
                 false,
             ))
             .content(move |_, _, cx| lists_panel(&view, cx))
@@ -216,14 +226,9 @@ impl Toolbar {
     // -----------------------------------------------------------------------------------------------
     // Search, filters, sort
 
-    fn search_field(&self) -> impl IntoElement {
-        div().key_context("ListSearch").w(px(230.)).min_w(px(110.)).flex_shrink(1.).child(
-            Input::new(&self.search)
-                .aria_label("Search every list")
-                .prefix(icon("search").size(px(14.)).text_color(c(TEXT_MUTED)))
-                .cleanable(true)
-                .small()
-                .h(px(32.)),
+    fn search(&self) -> impl IntoElement {
+        div().key_context("ListSearch").w(px(270.)).min_w(px(110.)).flex_shrink(1.).child(
+            search_field(&self.search, "Search every list"),
         )
     }
 
@@ -342,17 +347,13 @@ impl Toolbar {
         ] {
             bar = bar.child(
                 segment(id, now == view)
+                    .relative()
                     .role(gpui::Role::Button)
                     .aria_label(label)
                     .px(px(8.))
                     .tooltip(move |window, cx| Tooltip::new(keymap::with_hint(label, id, cx)).build(window, cx))
-                    .map(|el| {
-                        if hints {
-                            el.child(keys(keymap::hint(id, cx).unwrap_or_default()))
-                        } else {
-                            el.child(icon(name).size(px(14.)))
-                        }
-                    })
+                    .child(icon(name).size(px(14.)))
+                    .when(hints, |el| el.children(key_badge(id, cx)))
                     .on_click(move |_, _, cx| set_mode(view, cx)),
             );
         }
@@ -433,6 +434,23 @@ impl Toolbar {
 
 const LIST_IDS: [&str; 6] =
     ["list_watching", "list_planning", "list_completed", "list_paused", "list_dropped", "list_all"];
+
+/// A shortcut on the corner of what it opens: over it, so that nothing moves.
+fn key_badge(id: &'static str, cx: &App) -> Option<impl IntoElement> {
+    let text = keymap::hint(id, cx)?;
+    Some(
+        keys(text)
+            .absolute()
+            .whitespace_nowrap()
+            .top(px(-11.))
+            .right(px(-3.))
+            .bg(c(BG_ELEVATED))
+            .border_1()
+            .border_color(ca(ACCENT, 0.6))
+            .text_color(c(TEXT_PRIMARY))
+            .text_size(px(10.)),
+    )
+}
 
 fn pick(scope: Scope, cx: &mut App) {
     list::show(cx, |v| {
@@ -767,7 +785,8 @@ fn save_smart(window: &mut Window, cx: &mut App) {
 
 impl Render for Toolbar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let room = room(crate::app::shell::page_width(window, cx));
+        let width = crate::app::shell::page_width(window, cx);
+        let (room, roomy) = (room(width), width >= 1200.);
         let (short, tight) = (room <= Room::Narrow, room == Room::Tight);
         let table = mode(cx) == Mode::Table;
         let bar = div()
@@ -781,9 +800,9 @@ impl Render for Toolbar {
             return bar
                 .items_center()
                 .gap(px(10.))
-                .child(self.tabs(short, cx))
+                .child(self.tabs(short, roomy, cx))
                 .child(div().flex_1())
-                .child(self.search_field())
+                .child(self.search())
                 .child(self.filters(cx))
                 .child(self.sort(tight, cx))
                 .child(self.looks(cx))
@@ -793,13 +812,13 @@ impl Render for Toolbar {
         bar.flex_col()
             .justify_center()
             .gap(px(8.))
-            .child(div().flex().items_center().justify_between().child(self.tabs(short, cx)).when(!tight, |el| el.child(self.looks(cx))))
+            .child(div().flex().items_center().justify_between().gap(px(10.)).child(self.tabs(short, roomy, cx)).when(!tight, |el| el.child(self.looks(cx))))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(self.search_field())
+                    .child(self.search())
                     .child(self.filters(cx))
                     .child(div().flex_1())
                     .child(self.sort(tight, cx))

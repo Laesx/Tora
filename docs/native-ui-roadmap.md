@@ -259,6 +259,7 @@ Made without asking while phases 2 to 6 were built. Each one is cheap to change 
 **Seasons, Search, Schedule**
 - A click selects and a double-click opens, in Search too. P, W and X work as before. Every group can be collapsed; "Not interested" starts collapsed.
 - Seasons and Search share the posters / large cards setting.
+- Large cards are two in a row, three only where each gets 640 points.
 - A narrow window always shows the schedule as an agenda. ← / → change the week. Country chips only show with more than one country. Aired episodes are dimmed unless your next one is ready.
 
 **History, Stats**
@@ -300,9 +301,10 @@ Everything that waits for you, old and new, in this order.
 
 ### On Windows
 
-Nothing of this has been built there. The work is only on this Mac until it is pushed:
+Nothing of this has been built there yet. `feat/native-ui` is on GitHub; `fix/apple-clang` and `tora` of the Anitomy
+fork are still only on the Mac (`~/Code/anitomy`), which the build doesn't need.
 
-1. Push `feat/native-ui`, and `fix/apple-clang` and `tora` of the Anitomy fork (`~/Code/anitomy`).
+1. `cargo test` in `crates/tora-core`, `src-tauri` and `native`.
 2. **The Tauri app from this branch**, because its engine was moved: playback detection, scrobbling, the library watcher, sign-in, the tray, a torrent.
 3. **The native app**: does it build and start, title bar, a second start showing the first window, tray (close and minimize to it, open again, its menu), start with Windows hidden, notifications, opening a folder in Explorer, player detection.
 4. The memory table in `native/NOTES.md`.

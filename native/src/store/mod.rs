@@ -248,15 +248,18 @@ pub fn toast_with(
     let text = text.into();
     let act = std::rc::Rc::new(act);
     push(cx, move || {
-        Notification::success(text).action(move |_, _, cx| {
-            let act = act.clone();
-            Button::new("toast-action").small().ghost().label(button).on_click(cx.listener(
-                move |this, _, window, cx| {
-                    act(cx);
-                    this.dismiss(window, cx);
-                },
-            ))
-        })
+        Notification::success(text)
+            .action(move |_, _, cx| {
+                let act = act.clone();
+                Button::new("toast-action").small().ghost().label(button).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        act(cx);
+                        this.dismiss(window, cx);
+                    },
+                ))
+            })
+            // One with a button stays for good otherwise
+            .autohide(true)
     });
 }
 
