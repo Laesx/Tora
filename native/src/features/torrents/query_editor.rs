@@ -87,7 +87,7 @@ impl QueryEditor {
     pub fn query(&self, cx: &App) -> Result<String, String> {
         let text = self.written(cx);
         if text.is_empty() {
-            return Err("Say which releases first".into());
+            return Err("Add a condition first".into());
         }
         Query::parse(&text).map(|_| text)
     }

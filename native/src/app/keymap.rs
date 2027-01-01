@@ -74,11 +74,11 @@ pub fn shortcuts() -> Vec<Shortcut> {
     add(app, "back", "Back", back, ANYWHERE, Box::new(GoBack));
     let forward: &[&str] = if MAC { &["alt-right", "cmd-]"] } else { &["alt-right"] };
     add(app, "forward", "Forward", forward, ANYWHERE, Box::new(GoForward));
-    add(app, "rescan", "Rescan the library", &["f5"], ANYWHERE, Box::new(Rescan));
-    add(app, "sync", "Sync with the tracker", &["shift-f5"], ANYWHERE, Box::new(SyncNow));
+    add(app, "rescan", "Rescan library", &["f5"], ANYWHERE, Box::new(Rescan));
+    add(app, "sync", "Sync", &["shift-f5"], ANYWHERE, Box::new(SyncNow));
     let fullscreen: &[&str] = if MAC { &["ctrl-cmd-f", "f11"] } else { &["f11"] };
     add(app, "fullscreen", "Full screen", fullscreen, ANYWHERE, Box::new(ToggleFullscreen));
-    add(app, "shortcuts", "Show the shortcuts", &["?"], NOT_TYPING, Box::new(ShowShortcuts));
+    add(app, "shortcuts", "Keyboard shortcuts", &["?"], NOT_TYPING, Box::new(ShowShortcuts));
     for (i, tab) in Tab::ALL.into_iter().enumerate() {
         add("Tabs", TAB_IDS[i], tab.label(), TAB_KEYS[i], ANYWHERE, Box::new(OpenTab(i)));
     }
@@ -90,34 +90,34 @@ pub fn shortcuts() -> Vec<Shortcut> {
     add(list, "view_grid", "Posters", &["alt-q"], ANYWHERE, Box::new(GridView));
     add(list, "view_compact", "Compact cards", &["alt-w"], ANYWHERE, Box::new(CompactView));
     add(list, "view_table", "Table", &["alt-e"], ANYWHERE, Box::new(TableView));
-    add(list, "select_all", "Select everything shown", &["secondary-a"], NOT_TYPING, Box::new(SelectAll));
+    add(list, "select_all", "Select all", &["secondary-a"], NOT_TYPING, Box::new(SelectAll));
     let selected = "Selected anime";
     add(selected, "open", "Open", &["enter"], "List", Box::new(OpenSelected));
-    add(selected, "open_other", "Open the other way (page or details)", &["space"], "List && !Input", Box::new(OpenOther));
-    add(selected, "play", "Play the next episode", &["secondary-enter"], ANYWHERE, Box::new(PlayNext));
-    add(selected, "plus_one", "Watched one more episode", &["alt-up"], NOT_TYPING, Box::new(NextEpisode));
-    add(selected, "minus_one", "One episode back", &["alt-down"], NOT_TYPING, Box::new(PreviousEpisode));
+    add(selected, "open_other", "Open or close details", &["space"], "(List || Details || AnimePage) && !Input", Box::new(OpenOther));
+    add(selected, "play", "Play next episode", &["secondary-enter"], ANYWHERE, Box::new(PlayNext));
+    add(selected, "plus_one", "+1 episode", &["alt-up"], NOT_TYPING, Box::new(NextEpisode));
+    add(selected, "minus_one", "−1 episode", &["alt-down"], NOT_TYPING, Box::new(PreviousEpisode));
     let delete: &[&str] = if MAC { &["cmd-backspace", "delete"] } else { &["delete"] };
-    add(selected, "delete", "Delete from the list", delete, NOT_TYPING, Box::new(DeleteSelected));
-    add(selected, "undo", "Undo the last edit", &["secondary-z"], NOT_TYPING, Box::new(Undo));
+    add(selected, "delete", "Delete from list", delete, NOT_TYPING, Box::new(DeleteSelected));
+    add(selected, "undo", "Undo", &["secondary-z"], NOT_TYPING, Box::new(Undo));
     let seasons = "Seasons";
     const BROWSE: &str = "Browse && !Input";
     add(seasons, "season_plan", "Add to Plan to Watch", &["p"], BROWSE, Box::new(AddPlanning));
     add(seasons, "season_watch", "Add to Watching", &["w"], BROWSE, Box::new(AddWatching));
-    add(seasons, "season_aside", "Not interested, or bring back", &["x"], BROWSE, Box::new(NotInterested));
-    add(selected, "dock", "Dock or float the details", &["secondary-d"], ANYWHERE, Box::new(ToggleDock));
+    add(seasons, "season_aside", "Not interested", &["x"], BROWSE, Box::new(NotInterested));
+    add(selected, "dock", "Dock or float details", &["secondary-d"], ANYWHERE, Box::new(ToggleDock));
     all
 }
 
 /// Keys that can't be changed, for the sheet.
 pub const FIXED: [(&str, &str); 7] = [
     ("Type", "Search the list"),
-    ("Arrows", "Move through the list (Shift extends the selection)"),
-    ("Esc", "Close, deselect, clear the search"),
+    ("Arrows", "Move (hold Shift to select)"),
+    ("Esc", "Close, deselect or clear"),
     ("Click", "Select; double-click opens"),
-    (if MAC { "⌘ double-click" } else { "Ctrl+double-click" }, "Open it the other way (page or details)"),
-    ("Middle click", "Play the next episode"),
-    ("Right click", "Everything you can do with the anime"),
+    (if MAC { "⌘ double-click" } else { "Ctrl+double-click" }, "Open details or page"),
+    ("Middle click", "Play next episode"),
+    ("Right click", "All actions"),
 ];
 
 fn bind(keys: &str, action: Box<dyn Action>, context: &str, cx: &App) -> Option<KeyBinding> {

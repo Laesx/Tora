@@ -135,7 +135,7 @@ impl Render for LinkPanel {
                     .gap(px(8.))
                     .child(icon("link-2").size(px(15.)).text_color(c(AMBER_400)))
                     .child(div().text_size(px(13.)).font_weight(FontWeight::BOLD).child(if self.now.is_some() {
-                        "Change the linked anime"
+                        "Change anime"
                     } else {
                         "Which anime is this?"
                     }))
@@ -146,12 +146,12 @@ impl Render for LinkPanel {
                             .truncate()
                             .text_size(px(12.))
                             .text_color(c(TEXT_SECONDARY))
-                            .child(format!("The file calls it “{}”. Tora remembers the name.", self.title)),
+                            .child(format!("Tora will remember “{}” for next time.", self.title)),
                     ),
             )
             .child(Input::new(&self.input).prefix(icon("search").size(px(14.)).text_color(c(TEXT_MUTED))))
             .child(if nothing {
-                div().py(px(20.)).text_center().text_size(px(12.)).text_color(c(TEXT_MUTED)).child("No anime of your list is called that.").into_any_element()
+                div().py(px(20.)).text_center().text_size(px(12.)).text_color(c(TEXT_MUTED)).child("No match on your list.").into_any_element()
             } else {
                 div()
                     .id("choices")

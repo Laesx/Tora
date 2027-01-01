@@ -76,7 +76,7 @@ impl Files {
                         this.all = Rc::new(files);
                         this.filter(cx);
                     }
-                    Err(e) => toast(cx, Tone::Error, format!("The files could not be read: {e}")),
+                    Err(e) => toast(cx, Tone::Error, format!("Couldn't load the files: {e}")),
                 }
             });
         });
@@ -96,11 +96,11 @@ fn link(title: String, anime: i64, cx: &mut App) {
         match linked {
             Ok(_) => {
                 let to = actions::title(anime, cx);
-                toast(cx, Tone::Success, format!("Files called “{title}” now belong to {to}"));
+                toast(cx, Tone::Success, format!("“{title}” linked to {to}"));
                 // Which entries lost or got files isn't known
                 list::load(cx);
             }
-            Err(e) => toast(cx, Tone::Error, format!("The files could not be linked: {e}")),
+            Err(e) => toast(cx, Tone::Error, format!("Couldn't link the files: {e}")),
         }
     });
 }
@@ -164,7 +164,7 @@ fn row(i: usize, f: &LocalEpisodeFile, cx: &App) -> Stateful<gpui::Div> {
                                 nav::open_drawer(id, cx)
                             })
                         }),
-                    None => div().id("anime").text_size(px(12.)).text_color(c(AMBER_400)).child("Belongs to nothing"),
+                    None => div().id("anime").text_size(px(12.)).text_color(c(AMBER_400)).child("Not linked"),
                 })
                 .child(
                     div()
@@ -178,11 +178,11 @@ fn row(i: usize, f: &LocalEpisodeFile, cx: &App) -> Stateful<gpui::Div> {
         )
         .child(div().flex_none().w(px(40.)).when(f.watched, |el| el.child(tag("Seen", c(TEXT_SECONDARY)))))
         .child(
-            icon_button("play", "play", "Play it")
+            icon_button("play", "play", "Play")
                 .on_click(move |_, _, cx| actions::play_file(play.clone(), name.clone(), cx)),
         )
         .child(
-            icon_button("link", "link-2", if matched { "Belongs to another anime…" } else { "Say which anime it is…" })
+            icon_button("link", "link-2", if matched { "Change anime…" } else { "Link to an anime…" })
                 .when(!matched, |el| el.text_color(c(ACCENT)))
                 .on_click(move |_, window, cx| link_it(window, cx)),
         )
@@ -191,9 +191,9 @@ fn row(i: usize, f: &LocalEpisodeFile, cx: &App) -> Stateful<gpui::Div> {
             let (path, play, name, link_it) = (menu_path.clone(), menu_play.clone(), menu_name.clone(), menu_link.clone());
             popup::open(event.position, window, cx, move |menu, _, _| {
                 let (path, play, name, link_it) = (path.clone(), play.clone(), name.clone(), link_it.clone());
-                menu.item(PopupMenuItem::new("Play it").icon(icon("play")).on_click(move |_, _, cx| actions::play_file(play.clone(), name.clone(), cx)))
-                    .item(PopupMenuItem::new("Show it in its folder").icon(icon("folder-open")).on_click(move |_, _, cx| actions::reveal(path.clone(), cx)))
-                    .item(PopupMenuItem::new("Say which anime it is…").icon(icon("link-2")).on_click(move |_, window, cx| link_it(window, cx)))
+                menu.item(PopupMenuItem::new("Play").icon(icon("play")).on_click(move |_, _, cx| actions::play_file(play.clone(), name.clone(), cx)))
+                    .item(PopupMenuItem::new("Show in folder").icon(icon("folder-open")).on_click(move |_, _, cx| actions::reveal(path.clone(), cx)))
+                    .item(PopupMenuItem::new("Link to an anime…").icon(icon("link-2")).on_click(move |_, window, cx| link_it(window, cx)))
             })
         })
 }
@@ -210,10 +210,10 @@ impl Render for Files {
         let (all, seen) = (self.all.clone(), self.shown.clone());
         let nothing = seen.is_empty();
         let text = match (self.loaded, self.all.is_empty()) {
-            (false, _) => "Reading the files…",
+            (false, _) => "Loading files…",
             (_, true) => "No files yet.",
-            _ if self.which == Which::Unknown && unknown == 0 => "Every file belongs to an anime.",
-            _ => "No file is called that.",
+            _ if self.which == Which::Unknown && unknown == 0 => "Every file is linked.",
+            _ => "No matching files.",
         };
         div()
             .flex()
@@ -224,7 +224,7 @@ impl Render for Files {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.text).small().cleanable(true).aria_label("Search the files")))
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.text).small().cleanable(true).aria_label("Search files")))
                     .child(segmented("files-which", which, &self.which, move |which, cx: &mut App| {
                         view.update(cx, |this, cx| {
                             this.which = which;

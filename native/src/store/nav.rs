@@ -1,6 +1,9 @@
 //! Which page is shown, and Back / Forward over the pages before it.
 
-use gpui::App;
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui::{App, Bounds, Corners, Pixels};
 
 use super::{list_entity, nav_entity, prefs};
 use crate::model::history::HistoryPage;
@@ -19,6 +22,8 @@ pub struct Nav {
     pub sheet: Option<Sheet>,
     /// Where the cover of the anime being opened is on screen: it glides into its page, which takes this
     pub glide: Option<Glide>,
+    /// The cover flying back to its card, from a page that closes
+    pub landing: Option<Landing>,
     pub settings: bool,
     /// The section Settings opens on
     pub settings_section: usize,
@@ -38,8 +43,31 @@ pub struct Nav {
 #[derive(Clone)]
 pub struct Glide {
     pub id: i64,
-    pub from: gpui::Bounds<gpui::Pixels>,
+    pub from: Bounds<Pixels>,
     pub image: Option<std::sync::Arc<gpui::RenderImage>>,
+}
+
+/// A cover on its way from the anime's page back to its card. The list or season that shows the card leaves
+/// its picture out meanwhile, and says where it is each time it draws it.
+#[derive(Clone)]
+pub struct Landing {
+    pub id: i64,
+    pub to: Rc<Cell<Option<Spot>>>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Spot {
+    pub cover: Bounds<Pixels>,
+    pub corners: Corners<Pixels>,
+    /// What the card scrolls in
+    pub within: Bounds<Pixels>,
+}
+
+impl Spot {
+    /// Not scrolled out of sight.
+    pub fn seen(&self) -> bool {
+        self.cover.intersects(&self.within)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -179,6 +207,29 @@ pub fn open_anime(id: i64, other: bool, cx: &mut App) {
     } else {
         open_sheet(Sheet::Anime(id), cx)
     }
+}
+
+/// The key that opens an anime the other way also closes it: the details, or its page. Returns whether
+/// there was something to close.
+pub fn close_other(cx: &mut App) -> bool {
+    let nav = super::nav(cx);
+    let quick = super::session(cx).settings.open_anime_with == "quick_edit";
+    match (nav.sheet, nav.drawer) {
+        // The details are the usual way: the other one is the page
+        (None, Some(id)) if quick => open_sheet(Sheet::Anime(id), cx),
+        (_, Some(_)) => close_drawer(cx),
+        (Some(Sheet::Anime(_)), None) => close_sheet(cx),
+        _ => return false,
+    }
+    true
+}
+
+/// The cover of the closed page starts flying to its card (`None`: it arrived).
+pub fn set_landing(landing: Option<Landing>, cx: &mut App) {
+    nav_entity(cx).update(cx, |nav, cx| {
+        nav.landing = landing;
+        cx.notify();
+    });
 }
 
 /// Like [`open_anime`]; its page takes the cover from where it is in the list.

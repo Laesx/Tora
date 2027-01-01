@@ -367,7 +367,7 @@ impl ActivityCards {
             time: Some(time),
             status: scan_status(p, now),
             error: scan.error.clone(),
-            close_hint: if p.result.is_some() { "Close" } else { "Hide (the scan goes on)" },
+            close_hint: if p.result.is_some() { "Close" } else { "Hide" },
             close: Activity::close_scan,
         };
         let has_details = !p.folders.is_empty();
@@ -401,7 +401,7 @@ impl ActivityCards {
             time,
             status,
             error: error.clone(),
-            close_hint: if ended { "Close" } else { "Hide (the sync goes on)" },
+            close_hint: if ended { "Close" } else { "Hide" },
             close: Activity::close_sync,
         };
         Some(card(parts, None, false))

@@ -242,7 +242,7 @@ pub fn load_client(cx: &mut App) {
             t.client.app = Some(app);
             t.client.remote = Some(remote);
         }),
-        Err(e) => toast(cx, Tone::Error, format!("The torrent app could not be looked up: {e}")),
+        Err(e) => toast(cx, Tone::Error, format!("Couldn't look for a torrent app: {e}")),
     });
 }
 
@@ -256,7 +256,7 @@ pub fn save_remote(cx: &mut App, change: impl FnOnce(&mut RemoteClientInput)) {
             t.client.remote = Some(remote);
             t.client.answer = None;
         }),
-        Err(e) => toast(cx, Tone::Error, format!("The connection could not be saved: {e}")),
+        Err(e) => toast(cx, Tone::Error, format!("Couldn't save the connection: {e}")),
     });
 }
 
@@ -277,7 +277,7 @@ pub fn test_remote(cx: &mut App) {
 fn save(what: &'static str, work: impl FnOnce(&Database) -> Result<(), String> + Send + 'static, cx: &mut App) {
     run(cx, move |core| async move { core.blocking(work).await }, move |saved, cx| {
         if let Err(e) = saved {
-            toast(cx, Tone::Error, format!("The {what} could not be saved: {e}"));
+            toast(cx, Tone::Error, format!("Couldn't save the {what}: {e}"));
         }
         load(false, cx);
     });

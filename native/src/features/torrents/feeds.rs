@@ -56,7 +56,7 @@ pub fn view(cx: &mut Context<Torrents>) -> Div {
         }))
         .child(icon_button(("drop-feed", id as u64), "trash", "Delete").on_click(move |_, window, cx| {
             let act = move |cx: &mut App| torrents::feeds(cx, |all| all.retain(|f| f.id != id));
-            ask(format!("Delete “{name}”?"), "Its releases are no longer read.", "Delete", true, act, window, cx)
+            ask(format!("Delete “{name}”?"), "Its releases won't show up anymore.", "Delete", true, act, window, cx)
         }))
     });
     let last = rules.searches.len() == 1;
@@ -72,20 +72,20 @@ pub fn view(cx: &mut Context<Torrents>) -> Div {
         .when(!last, |el| {
             el.child(icon_button(("drop-search", id as u64), "trash", "Delete").on_click(move |_, window, cx| {
                 let act = move |cx: &mut App| torrents::searches(cx, |all| all.retain(|f| f.id != id));
-                ask(format!("Delete “{name}”?"), "Searches no longer go there.", "Delete", true, act, window, cx)
+                ask(format!("Delete “{name}”?"), "It won't be searched anymore.", "Delete", true, act, window, cx)
             }))
         })
     });
     let new = |search| Draft { id: None, search, name: String::new(), url: String::new() };
     super::rules::column()
         .child(
-            card("rss", "Feeds", "Read when you refresh, and as often as the settings say. Any site's RSS address works.")
+            card("rss", "Feeds", "Any RSS address works.")
                 .children(feeds)
                 .when(rules.feeds.is_empty(), |el| el.child(line("No feeds yet.")))
                 .child(div().flex().p(px(12.)).child(add("add-feed", "Add a feed").on_click(move |_, window, cx| edit(new(false), window, cx)))),
         )
         .child(
-            card("search", "Search feeds", "Where searches look: %title% in the address becomes what you search for.")
+            card("search", "Search feeds", "Used for searches. %title% becomes the search text.")
                 .children(searches)
                 .child(div().flex().p(px(12.)).child(add("add-search", "Add a search feed").on_click(move |_, window, cx| edit(new(true), window, cx)))),
         )
@@ -176,7 +176,7 @@ impl FeedDialog {
         self.error = if !is_feed_url(&url) {
             Some("The address starts with http:// or https://")
         } else if self.search && !has_title_placeholder(&url) {
-            Some("Put %title% in the address where the search goes")
+            Some("Use %title% where the search goes")
         } else {
             None
         };
@@ -280,7 +280,7 @@ impl Render for FeedDialog {
                 div()
                     .flex()
                     .child(
-                        text_button("nyaa", "Put a Nyaa address together…")
+                        text_button("nyaa", "Build a Nyaa address…")
                             .tooltip(tip("Replaces the address above"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.nyaa = true;

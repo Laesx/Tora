@@ -176,13 +176,13 @@ impl Search {
             None => empty(
                 "globe",
                 format!("Search {tracker}"),
-                "For anime that aren't on your list yet. To look through your own list, just type in the Anime List.",
+                "Find anime that aren't on your list yet.",
             )
             .into_any_element(),
             Some(items) if items.is_empty() => empty(
                 "search-x",
                 format!("Nothing found for “{}”", store::nav(cx).pages.search),
-                format!("{tracker} finds titles by their words: try fewer of them, or the Japanese title."),
+                format!("Try fewer words, or the Japanese title."),
             )
             .into_any_element(),
             Some(_) => div().size_full().when(self.loading, |el| el.opacity(0.5)).child(self.field.clone()).into_any_element(),

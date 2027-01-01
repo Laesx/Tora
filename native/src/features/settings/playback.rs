@@ -56,7 +56,7 @@ impl Settings {
             key: "player",
             label: "Open episodes with",
             value: s.custom_media_player_path.clone(),
-            placeholder: "The system's player for the file",
+            placeholder: "System default",
             save: |text, cx| session::change_settings(cx, |s| s.custom_media_player_path = text),
         };
         let player = self.path(player, false, window, cx);
@@ -104,7 +104,7 @@ impl Settings {
                 rows: vec![
                     Row::new(
                         "Update mode",
-                        "Ask me: Now Playing shows a button for each episode.",
+                        "Ask me: confirm each episode in Now Playing.",
                         segmented("update-mode", modes, &s.update_mode, |mode, cx| {
                             session::change_settings(cx, |s| s.update_mode = mode)
                         }),
@@ -112,7 +112,7 @@ impl Settings {
                     Row::new("Update after", "", delay).under(auto),
                     Row::new(
                         "Wait for the player to close",
-                        "Updates when the episode is over, not in the middle of it.",
+                        "Updates once you close the player.",
                         toggle("wait-close", s.update_wait_for_close, |s, on| s.update_wait_for_close = on),
                     )
                     .under(auto),
@@ -130,31 +130,31 @@ impl Settings {
                     Row::new(
                         "Detect media players",
                         if mac {
-                            "Experimental on the Mac: finds the video files players have open. It doesn't notice a pause."
+                            "Experimental on the Mac: it can't tell when you pause."
                         } else {
-                            "Recognizes the episode a video player shows. Leave it off while the other Tora does the same."
+                            "Updates your list as you watch. Keep it off if the other Tora is running."
                         },
                         toggle("detect", detecting, |s, on| s.recognition_enabled = on),
                     ),
                     Row::new(
                         "Only files in my library",
-                        "Ignores streams and videos outside the library folders.",
+                        "Ignores streams and other videos.",
                         toggle("library-only", s.recognition_library_only, |s, on| s.recognition_library_only = on),
                     )
                     .under(detecting),
                     Row::new(
-                        "Open Now Playing for a known episode",
+                        "Open Now Playing for known episodes",
                         "",
                         toggle("focus-matched", s.now_playing_focus_matched, |s, on| s.now_playing_focus_matched = on),
                     )
                     .under(detecting),
                     Row::new(
-                        "Open Now Playing for an unknown file",
-                        "To link it to its anime.",
+                        "Open Now Playing for unknown files",
+                        "So you can link them.",
                         toggle("focus-unmatched", s.now_playing_focus_unmatched, |s, on| s.now_playing_focus_unmatched = on),
                     )
                     .under(detecting),
-                    Row::wide("Players", format!("{count} of {} are watched for.", known.len()), players).under(detecting),
+                    Row::wide("Players", format!("{count} of {} enabled.", known.len()), players).under(detecting),
                 ],
             },
             Group {
@@ -176,13 +176,13 @@ impl Settings {
             Group {
                 title: "New episodes",
                 rows: vec![Row::new(
-                    "Tell me when the next episode is on disk",
+                    "Notify when the next episode is on disk",
                     if mac {
-                        "For anime you are watching. While Tora isn't in front, only the installed app can send notifications."
+                        "For anime you're watching. In the background this needs the installed app."
                     } else {
-                        "For anime you are watching."
+                        "For anime you're watching."
                     },
-                    switch("notify", "Tell me when the next episode is on disk", told, |on, cx| {
+                    switch("notify", "Notify when the next episode is on disk", told, |on, cx| {
                         prefs::edit(cx, |p| p.notify_episodes = on)
                     }),
                 )],

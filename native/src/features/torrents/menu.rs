@@ -31,15 +31,15 @@ pub fn open(at: Point<Pixels>, card: AnimeReleaseCard, r: BoardRelease, window: 
             .item(item("download", c(ACCENT), "Download now".into(), move |_, cx| torrents::download(vec![get.clone()], cx)));
         if !r.magnet_url.is_empty() {
             let link = r.magnet_url.clone();
-            menu = menu.item(item("magnet", c(TEXT_SECONDARY), "Copy the magnet link".into(), move |_, cx| {
+            menu = menu.item(item("magnet", c(TEXT_SECONDARY), "Copy magnet link".into(), move |_, cx| {
                 copy(link.clone(), "Magnet link", cx)
             }));
         }
         let name = r.title.clone();
-        menu = menu.item(item("copy", c(TEXT_SECONDARY), "Copy the name".into(), move |_, cx| copy(name.clone(), "Name", cx)));
+        menu = menu.item(item("copy", c(TEXT_SECONDARY), "Copy name".into(), move |_, cx| copy(name.clone(), "Name", cx)));
         if !r.view_url.is_empty() {
             let url = r.view_url.clone();
-            menu = menu.item(item("external-link", c(TEXT_SECONDARY), "Open its page".into(), move |_, cx| open_link(&url, cx)));
+            menu = menu.item(item("external-link", c(TEXT_SECONDARY), "Open release page".into(), move |_, cx| open_link(&url, cx)));
         }
         if let Some(group) = r.group.clone() {
             menu = menu.separator();
@@ -88,7 +88,7 @@ pub fn open(at: Point<Pixels>, card: AnimeReleaseCard, r: BoardRelease, window: 
             rules::edit_filter(filter, window, cx)
         }));
         if let Some(id) = card.anime_id.filter(|id| store::list(cx).get(*id).is_some()) {
-            menu = menu.item(item("panel-right-open", c(ACCENT), "Details of the anime".into(), move |_, cx| nav::open_drawer(id, cx)));
+            menu = menu.item(item("panel-right-open", c(ACCENT), "Anime details".into(), move |_, cx| nav::open_drawer(id, cx)));
         }
         menu
     });

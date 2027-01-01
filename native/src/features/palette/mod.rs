@@ -134,9 +134,9 @@ impl Palette {
 
     fn placeholder(&self, window: &mut Window, cx: &mut Context<Self>) {
         let text = match (&self.acting, self.tab) {
-            (Some(_), _) => "An action, or “score 8”, “episode 5”, “completed”…",
-            (_, Tab::Anime) => "Find an anime, or “frieren score 8”…",
-            (_, Tab::Commands) => "Find a command or a setting…",
+            (Some(_), _) => "Action, “score 8”, “episode 5”…",
+            (_, Tab::Anime) => "Anime, or “frieren score 8”…",
+            (_, Tab::Commands) => "Command or setting…",
         };
         self.input.update(cx, |input, cx| input.set_placeholder(text, window, cx));
     }
@@ -283,7 +283,11 @@ impl Palette {
             .rounded(px(9.))
             .cursor_pointer()
             .border_1()
-            .border_color(if on && danger { ca(RED_500, 0.4) } else { gpui::transparent_black() })
+            .border_color(match (on, danger) {
+                (true, true) => ca(RED_500, 0.4),
+                (true, false) => ca(ACCENT, 0.4),
+                _ => gpui::transparent_black(),
+            })
             .when(on, |el| el.bg(if danger { ca(RED_500, 0.15) } else { ca(ACCENT, 0.16) }))
             .when(danger, |el| el.text_color(c(RED_400)))
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
@@ -398,7 +402,7 @@ impl Palette {
                     div()
                         .id("out")
                         .role(gpui::Role::Button)
-                        .aria_label("Back to the results")
+                        .aria_label("Back")
                         .cursor_pointer()
                         .child(icon("arrow-left").size(px(14.)))
                         .on_click(cx.listener(|this, _, window, cx| {

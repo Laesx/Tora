@@ -89,7 +89,7 @@ fn page(cx: &App) -> HistoryPage {
 impl HistoryTab {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         store::follow(&[Store::Nav, Store::Session, Store::List, Store::Records], cx);
-        let text = cx.new(|cx| InputState::new(window, cx).placeholder("Search the history"));
+        let text = cx.new(|cx| InputState::new(window, cx).placeholder("Search history"));
         let _typed = cx.subscribe(&text, |_, text, event, cx| {
             if matches!(event, InputEvent::Change) {
                 let text = text.read(cx).value().trim().to_string();
@@ -232,7 +232,7 @@ impl HistoryTab {
                         }
                         Err(e) => {
                             this.more = false;
-                            store::toast(cx, Tone::Error, format!("The history could not be read: {e}"));
+                            store::toast(cx, Tone::Error, format!("Couldn't load the history: {e}"));
                         }
                     }
                     cx.notify();
@@ -298,7 +298,7 @@ impl HistoryTab {
             .border_color(c(BORDER_SUBTLE));
         if page.anime.is_some() {
             return bar.child(
-                text_button("all-history", "Whole history")
+                text_button("all-history", "All history")
                     .h(px(32.))
                     .flex()
                     .items_center()
@@ -308,7 +308,7 @@ impl HistoryTab {
         bar.child(
             div().w(px(250.)).child(
                 Input::new(&self.text)
-                    .aria_label("Search the history")
+                    .aria_label("Search history")
                     .cleanable(true)
                     .prefix(icon("search").size(px(14.)).text_color(c(TEXT_MUTED))),
             ),
@@ -328,7 +328,7 @@ impl HistoryTab {
             el.child(if refreshing {
                 Spinner::new().small().into_any_element()
             } else {
-                icon_button("history-refresh", "refresh-cw", format!("Get what is new on {tracker}"))
+                icon_button("history-refresh", "refresh-cw", format!("Update from {tracker}"))
                     .on_click(|_, _, cx| records::refresh(cx))
                     .into_any_element()
             })
@@ -389,9 +389,9 @@ impl HistoryTab {
                     .child(cover(&picture, 32., 45.))
                     .when_some(on_list, |el, id| {
                         el.role(gpui::Role::Button)
-                            .aria_label("Open the details")
+                            .aria_label("Open details")
                             .cursor_pointer()
-                            .tooltip(tip("Open the details"))
+                            .tooltip(tip("Open details"))
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
                                 nav::open_drawer(id, cx)
@@ -470,18 +470,18 @@ impl HistoryTab {
     fn nothing(&self, page: &HistoryPage, cx: &App) -> Div {
         let tracker = session(cx).tracker_name();
         let (title, hint): (String, SharedString) = if !self.loaded {
-            ("Reading the history".into(), "".into())
+            ("Loading history".into(), "".into())
         } else if !page.search.is_empty() {
             let when = page.period.map_or(String::new(), |p| format!(" in {}", p.label(&session(cx).dates())));
-            (format!("Nothing called “{}”{when}", page.search), "Titles in any language are searched, and your own names for an anime.".into())
+            (format!("Nothing called “{}”{when}", page.search), "Try fewer words or another title.".into())
         } else if let Some(period) = page.period {
             (format!("Nothing watched in {}", period.label(&session(cx).dates())), "".into())
         } else if page.source == Source::Tracker {
             let known = store::records(cx).has_import();
-            let title = if known { format!("Tora logged everything {tracker} has") } else { format!("Nothing imported from {tracker} yet") };
+            let title = if known { format!("Tora already has everything from {tracker}") } else { format!("Nothing imported from {tracker} yet") };
             (title, "".into())
         } else {
-            ("Nothing watched yet".into(), "Episodes you play or mark as watched are listed here.".into())
+            ("Nothing watched yet".into(), "Episodes you watch show up here.".into())
         };
         empty("clock", title, hint)
     }

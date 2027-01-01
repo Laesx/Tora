@@ -87,9 +87,9 @@ fn badges(r: &BoardRelease, tiers: &[String]) -> Div {
 /// Where the release stands, in a word.
 fn state(r: &BoardRelease) -> (SharedString, gpui::Hsla, SharedString) {
     if let Some(filter) = &r.discarded_by {
-        ("Hidden".into(), c(TEXT_MUTED), format!("By the filter “{filter}”").into())
+        ("Hidden".into(), c(TEXT_MUTED), format!("Filter: {filter}").into())
     } else if r.sent {
-        ("Sent".into(), c(SKY_400), "Sent to your torrent app since Tora was started".into())
+        ("Sent".into(), c(SKY_400), "Already sent".into())
     } else if r.on_disk {
         ("On disk".into(), c(EMERALD_400), "In your library".into())
     } else if r.watched {
@@ -104,7 +104,7 @@ impl Torrents {
         let t = store::torrents(cx);
         let Some(board) = t.board.clone() else {
             return match &t.error {
-                Some(e) => empty("circle-alert", "The releases could not be read", e.clone()).into_any_element(),
+                Some(e) => empty("circle-alert", "Couldn't load the releases", e.clone()).into_any_element(),
                 None => div()
                     .size_full()
                     .flex()
@@ -115,7 +115,7 @@ impl Torrents {
                     .text_size(px(12.5))
                     .text_color(c(TEXT_MUTED))
                     .child(Spinner::new())
-                    .child(if page.search.is_some() { "Searching…" } else { "Reading the feeds…" })
+                    .child(if page.search.is_some() { "Searching…" } else { "Loading feeds…" })
                     .into_any_element(),
             };
         };
@@ -127,7 +127,7 @@ impl Torrents {
             notes.push(note("circle-alert", c(ROSE_400), text));
         }
         if !board.unfetched.is_empty() && !board.cards.is_empty() {
-            notes.push(note("info", c(TEXT_MUTED), format!("Not fetched yet: {}. Refresh gets them.", board.unfetched.join(", "))));
+            notes.push(note("info", c(TEXT_MUTED), format!("Not loaded yet: {}.", board.unfetched.join(", "))));
         }
         let body = if all.is_empty() { self.nothing(page, cx) } else { self.lines(&board, all, window, cx) };
         div()
@@ -148,17 +148,17 @@ impl Torrents {
         });
         let elsewhere = t.board.as_ref().is_some_and(|b| !b.cards.is_empty());
         let (title, hint, button): (String, &str, Option<Stateful<Div>>) = if let Some(search) = &page.search {
-            (format!("No releases for “{}”", search.text), if elsewhere { "Some are of anime that aren't on your list, or hidden by a filter." } else { "Fewer words find more." }, None)
+            (format!("No releases for “{}”", search.text), if elsewhere { "Some aren't on your list or are hidden by a filter." } else { "Try fewer words." }, None)
         } else if none {
             let add = super::action("to-feeds", "plus", "Add a feed".into(), true);
-            ("No feed is on".into(), "Feeds list the newest releases of a site.", Some(add.on_click(|_, _, cx| show(|p| p.part = Part::Feeds, cx))))
+            ("No feeds enabled".into(), "Feeds list the newest releases of a site.", Some(add.on_click(|_, _, cx| show(|p| p.part = Part::Feeds, cx))))
         } else if unfetched && !t.loading {
-            let get = super::action("first-refresh", "refresh-cw", "Refresh the feeds".into(), true);
-            ("The feeds aren't fetched yet".into(), "Tora asks the sites only when you say so, or as often as the settings say.", Some(get.on_click(|_, _, cx| torrents::load(true, cx))))
+            let get = super::action("first-refresh", "refresh-cw", "Refresh feeds".into(), true);
+            ("Feeds not loaded yet".into(), "Refresh to see what's new.", Some(get.on_click(|_, _, cx| torrents::load(true, cx))))
         } else if t.loading {
-            ("Fetching the feeds…".into(), "", None)
+            ("Fetching feeds…".into(), "", None)
         } else {
-            ("Nothing for your list".into(), if elsewhere { "The feeds have releases of other anime, or your filters hide them." } else { "The feeds have no releases right now." }, None)
+            ("Nothing for your list".into(), if elsewhere { "The releases are for other anime or hidden by a filter." } else { "No releases in your feeds right now." }, None)
         };
         div()
             .size_full()
@@ -285,7 +285,7 @@ impl Torrents {
                                         .text_color(c(ACCENT))
                                         .child(icon("pin").size(px(11.)))
                                         .child(groups.join(" → "))
-                                        .tooltip(tip("Only these release groups are used for this anime, in this order")),
+                                        .tooltip(tip("Only these groups, in this order")),
                                 )
                             }),
                     ),
@@ -338,7 +338,7 @@ impl Torrents {
             .hover(|s| s.text_color(c(TEXT_PRIMARY)))
             .child(icon(if open { "chevron-down" } else { "chevron-right" }).size(px(13.)))
             .child(plural(count, "other release"))
-            .tooltip(tip("They don't match the rule that picked the ones above"))
+            .tooltip(tip("Not picked by your priority"))
             .on_click(move |_, _, cx| {
                 torrents::choose(cx, |c| {
                     if !c.open.remove(&key) {

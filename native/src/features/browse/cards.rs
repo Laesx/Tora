@@ -1,7 +1,7 @@
 //! The two cards: a poster, and a large one with enough to decide without opening it.
 
 use gpui::{
-    div, linear_color_stop, linear_gradient, prelude::*, px, Context, Corners, Div, FontWeight, Hsla, MouseButton,
+    div, linear_color_stop, linear_gradient, prelude::*, px, Context, Corners, Div, FontWeight, Hsla, MouseButton, Pixels,
     Point, SharedString, Stateful,
 };
 use tora_core::trackers::SeasonalAnime;
@@ -113,6 +113,15 @@ fn small(id: (&'static str, u64), name: &'static str, label: impl Into<SharedStr
         .child(label)
 }
 
+/// The cover's, in its card.
+pub fn corners(extended: bool) -> Corners<Pixels> {
+    if extended {
+        Corners { top_left: px(13.), top_right: px(0.), bottom_left: px(13.), bottom_right: px(0.) }
+    } else {
+        Corners { top_left: px(15.), top_right: px(15.), bottom_left: px(0.), bottom_right: px(0.) }
+    }
+}
+
 impl Field {
     pub(super) fn card(
         &self,
@@ -157,7 +166,7 @@ impl Field {
     ) -> Div {
         let e = &a.entry;
         let id = e.id;
-        let corners = Corners { top_left: px(15.), top_right: px(15.), bottom_left: px(0.), bottom_right: px(0.) };
+        let corners = corners(false);
         let place = place(id, cx);
         let on_list = place.is_some();
         let add = |status: Status, name, label: &'static str, strong| {
@@ -251,7 +260,7 @@ impl Field {
     ) -> Div {
         let e = &a.entry;
         let id = e.id;
-        let corners = Corners { top_left: px(13.), top_right: px(0.), bottom_left: px(13.), bottom_right: px(0.) };
+        let corners = corners(true);
         let others: Vec<String> = style.titles.others(e).into_iter().map(String::from).collect();
         let place = place(id, cx);
         let on_list = place.is_some();

@@ -212,7 +212,7 @@ impl Seasons {
                         Err(e) => {
                             let e = crate::model::format::unreachable(&e).unwrap_or(e);
                             if this.season.as_ref().is_some_and(|s| s.key == key) {
-                                store::toast(cx, Tone::Error, format!("{} could not be refreshed: {e}", key.label()));
+                                store::toast(cx, Tone::Error, format!("Couldn't refresh {}: {e}", key.label()));
                             } else {
                                 this.error = Some(e);
                             }
@@ -250,7 +250,7 @@ impl Seasons {
             move |core| async move { core.blocking(move |db| db.set_not_interested(&ids, aside)).await },
             |saved, cx| {
                 if let Err(e) = saved {
-                    store::toast(cx, Tone::Error, format!("“Not interested” could not be saved: {e}"));
+                    store::toast(cx, Tone::Error, format!("Couldn't save “Not interested”: {e}"));
                 }
             },
         );
@@ -328,7 +328,7 @@ impl Seasons {
     fn body(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let key = wanted(cx);
         if let Some(error) = &self.error {
-            return empty("cloud-off", format!("{} could not be loaded", key.label()), error.clone())
+            return empty("cloud-off", format!("Couldn't load {}", key.label()), error.clone())
                 .child(text_button("retry", "Try again").on_click(cx.listener(|this, _, _, cx| {
                     this.error = None;
                     this.load(true, cx)
@@ -341,13 +341,13 @@ impl Seasons {
         };
         if self.shown == (0, 0) {
             let (title, hint) = if season.items.is_empty() {
-                (format!("Nothing in {} yet", key.label()), "The tracker doesn't list anything for this season.")
+                (format!("Nothing in {} yet", key.label()), "No anime listed for this season.")
             } else {
-                ("Nothing matches the filters".to_string(), "Remove one of them, or show more formats, to see more.")
+                ("Nothing matches the filters".to_string(), "Remove a filter or show more formats.")
             };
             return empty("list-filter", title, hint)
                 .when(self.filtered(cx), |el| {
-                    el.child(text_button("reset", "Remove the filters").on_click(cx.listener(|this, _, window, cx| {
+                    el.child(text_button("reset", "Clear filters").on_click(cx.listener(|this, _, window, cx| {
                         this.tags.clear();
                         this.text.update(cx, |input, cx| input.set_value("", window, cx));
                         prefs::edit(cx, |p| p.seasons.not_on_list = false);

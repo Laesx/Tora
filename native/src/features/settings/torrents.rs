@@ -30,10 +30,10 @@ fn turn(on: bool, cx: &mut App) {
 /// How the app was found.
 fn found(source: &str) -> &'static str {
     match source {
-        "custom" => "The one you chose",
-        "association" => "It opens .torrent files on this computer",
-        "none" => "Whatever opens torrents on this computer. It can't be told where to save them",
-        _ => "Found on this computer",
+        "custom" => "Chosen by you",
+        "association" => "Opens .torrent files on this computer",
+        "none" => "System default. It chooses where to save",
+        _ => "Detected",
     }
 }
 
@@ -92,7 +92,7 @@ impl Settings {
             title: "Torrents",
             rows: vec![Row::new(
                 "Torrents",
-                "The tab with new releases, and the searches from an anime. Off, nothing is downloaded by itself either.",
+                "Turn off to hide the tab and stop automatic downloads.",
                 switch("torrents-on", "Torrents", on, turn),
             )],
         }];
@@ -101,10 +101,10 @@ impl Settings {
         }
         let s = store::session(cx).settings.clone();
         let remote = s.torrent_send_to == REMOTE;
-        let to = [("app".to_string(), "This computer's app".into()), (REMOTE.to_string(), "Another qBittorrent".into())];
+        let to = [("app".to_string(), "This computer's app".into()), (REMOTE.to_string(), "Remote qBittorrent".into())];
         let mut rows = vec![Row::new(
             "Send torrents to",
-            "Another qBittorrent is one you reach by its Web UI: a server, a NAS or a seedbox.",
+            "Remote means a server, NAS or seedbox with qBittorrent's Web UI.",
             segmented("send-to", to, &s.torrent_send_to, |to, cx| session::change_settings(cx, |s| s.torrent_send_to = to)),
         )];
         if remote {
@@ -130,7 +130,7 @@ impl Settings {
             key: "torrent-folder",
             label: "Download folder",
             value: s.torrent_download_folder.clone(),
-            placeholder: "Where the torrent app puts them",
+            placeholder: "The torrent app's default",
             save: |text, cx| {
                 session::change_settings(cx, |s| s.torrent_download_folder = text);
                 session::reload_folders(cx);
@@ -139,7 +139,7 @@ impl Settings {
         let mut rows = vec![
             Row::wide(
                 "Download folder",
-                "For anime without a folder of their own. It becomes a library folder.",
+                "For anime without a folder. Added to your library.",
                 self.path(folder, true, window, cx),
             ),
             Row::new(
@@ -165,15 +165,15 @@ impl Settings {
             title: "Feeds",
             rows: vec![
                 Row::new(
-                    "Refresh the feeds",
-                    "Besides when you ask for it.",
+                    "Refresh feeds",
+                    "How often Tora looks for new releases.",
                     segmented("feed-minutes", every, &s.torrent_refresh_minutes, |n, cx| {
                         session::change_settings(cx, |s| s.torrent_refresh_minutes = n)
                     }),
                 ),
                 Row::new(
-                    "Download new episodes by themselves",
-                    "After each refresh, what would be ticked is sent to the torrent app.",
+                    "Download new episodes automatically",
+                    "Sends the preselected releases after each refresh.",
                     toggle("torrent-auto", s.torrent_auto_download, |s, on| s.torrent_auto_download = on),
                 )
                 .under(s.torrent_refresh_minutes > 0),
@@ -205,7 +205,7 @@ impl Settings {
                 )
                 .child(button("torrent-app", "folder-open", "Choose…").on_click(|_, _, cx| pick_app(cx)))
                 .when(!chosen.is_empty(), |el| {
-                    el.child(button("torrent-app-auto", "rotate-ccw", "Find it").on_click(|_, _, cx| use_app(String::new(), cx)))
+                    el.child(button("torrent-app-auto", "rotate-ccw", "Detect").on_click(|_, _, cx| use_app(String::new(), cx)))
                 }),
         )
     }
@@ -223,26 +223,26 @@ impl Settings {
             save: |text, cx| torrents::save_remote(cx, |r| r.url = Some(text)),
         };
         let hint: SharedString = if now.has_url {
-            format!("Saved: {}. Type another one to replace it.", now.url).into()
+            format!("Saved: {}. Type to replace it.", now.url).into()
         } else {
-            "Of qBittorrent's Web UI, or a client proxy address of qui.".into()
+            "qBittorrent's Web UI, or a qui proxy URL.".into()
         };
         let mut rows = vec![Row::wide("Address", hint, self.secret(address, false, window, cx))];
         let ways = [
             (RemoteAuth::None, "Nothing".into()),
             (RemoteAuth::ApiKey, "API key".into()),
-            (RemoteAuth::Login, "Name and password".into()),
+            (RemoteAuth::Login, "Username and password".into()),
         ];
         rows.push(Row::new(
             "Sign in with",
             match now.auth {
-                RemoteAuth::None => "For a qui address, or a qBittorrent that lets this network in.",
+                RemoteAuth::None => "For qui, or a server that needs no sign-in.",
                 RemoteAuth::ApiKey => "qBittorrent 5.2 and newer can make one.",
-                RemoteAuth::Login => "The ones of the Web UI.",
+                RemoteAuth::Login => "The Web UI's sign-in.",
             },
             segmented("remote-auth", ways, &now.auth, |auth, cx| torrents::save_remote(cx, |r| r.auth = auth)),
         ));
-        let secret_hint = if now.has_secret { "Saved. Type another one to replace it." } else { "" };
+        let secret_hint = if now.has_secret { "Saved. Type to replace it." } else { "" };
         let secret = |label| Text {
             key: "remote-secret",
             label,
@@ -272,7 +272,7 @@ impl Settings {
             }
         }
         let (hint, color): (SharedString, _) = match &answer {
-            None => ("Asks qBittorrent for its version.".into(), c(TEXT_MUTED)),
+            None => ("Checks that Tora can connect.".into(), c(TEXT_MUTED)),
             Some(Ok(version)) => (format!("Connected to qBittorrent {version}").into(), c(EMERALD_400)),
             Some(Err(e)) => (e.clone().into(), c(ROSE_400)),
         };
@@ -286,7 +286,7 @@ impl Settings {
                 .child(if testing {
                     Spinner::new().small().into_any_element()
                 } else {
-                    button("remote-test", "plug", "Test it")
+                    button("remote-test", "plug", "Test")
                         .when(!now.has_url, |el| el.opacity(0.45))
                         .when(now.has_url, |el| el.on_click(|_, _, cx| torrents::test_remote(cx)))
                         .into_any_element()
@@ -311,7 +311,7 @@ impl Settings {
             };
             let there = Text {
                 key: remote,
-                label: "The same folder on the server",
+                label: "Folder on the server",
                 value: now.map(|m| m.remote.clone()).unwrap_or_default(),
                 placeholder: "/data/anime",
                 save: save_remote,
@@ -338,8 +338,8 @@ impl Settings {
             );
         }
         Row::wide(
-            "The same folders on the server",
-            "How this computer and the server call the same folder. Anime in a folder that isn't here go where qBittorrent puts them.",
+            "Folder mappings",
+            "Match folders here to the server's. Others use qBittorrent's default.",
             div().flex().flex_col().gap(px(8.)).children(lines),
         )
     }

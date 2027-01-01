@@ -92,6 +92,36 @@ pub fn chip(id: impl Into<ElementId>, text: impl Into<SharedString>, on: bool) -
         .child(text.into())
 }
 
+/// A box to tick, with what it does beside it.
+pub fn checkbox(id: impl Into<ElementId>, text: impl Into<SharedString>, on: bool) -> Stateful<Div> {
+    let text = text.into();
+    div()
+        .id(id)
+        .role(gpui::Role::CheckBox)
+        .aria_label(text.clone())
+        .aria_selected(on)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .text_size(px(12.))
+        .text_color(c(TEXT_MUTED))
+        .cursor_pointer()
+        .hover(|s| s.text_color(c(TEXT_PRIMARY)))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(14.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(if on { c(ACCENT) } else { c(TEXT_MUTED) })
+                .when(on, |el| el.bg(c(ACCENT)).child(icon("check").size(px(10.)).text_color(c(ON_ACCENT)))),
+        )
+        .child(text)
+}
+
 /// A heading over a group of rows.
 pub fn heading(text: impl Into<SharedString>) -> Div {
     div()

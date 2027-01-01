@@ -63,7 +63,7 @@ fn menus(cx: &App) {
         MenuItem::action(format!("Quit {APP_NAME}"), Quit),
     ];
     let edit = vec![
-        MenuItem::action("Undo the last edit", Undo),
+        MenuItem::action("Undo", Undo),
         MenuItem::separator(),
         MenuItem::os_action("Cut", gpui_component::input::Cut, OsAction::Cut),
         MenuItem::os_action("Copy", gpui_component::input::Copy, OsAction::Copy),
@@ -76,7 +76,7 @@ fn menus(cx: &App) {
         MenuItem::action("Forward", GoForward),
         MenuItem::separator(),
         MenuItem::action("Sync", SyncNow),
-        MenuItem::action("Rescan the Library", Rescan),
+        MenuItem::action("Rescan Library", Rescan),
     ];
     let window = vec![
         MenuItem::action("Minimize", Minimize),

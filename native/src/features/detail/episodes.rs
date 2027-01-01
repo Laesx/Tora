@@ -143,9 +143,9 @@ impl Panels {
             let (key, pin_key) = (r.key.clone(), r.key.clone());
             let details = format!("{}\n{} · {}", r.folder, plural(r.files.len(), "file"), bytes(r.total_bytes));
             let pin_label = match (is_pinned, plays) {
-                (true, _) => "Pinned: this release plays. Click to unpin",
-                (_, true) => "Plays by default (the oldest). Click to pin",
-                _ => "Pin: play this release",
+                (true, _) => "Pinned. Click to unpin",
+                (_, true) => "Plays by default. Click to pin",
+                _ => "Pin this release",
             };
             chip(("release", i), "", on)
                 .max_w_full()

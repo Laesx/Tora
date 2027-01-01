@@ -88,7 +88,7 @@ pub fn update_badge(s: &DetectedMediaSession, cx: &App) -> AnyElement {
     match update_of(s, cx) {
         Update::Unmatched => plain("triangle-alert", amber, "Not on your list".into(), ""),
         Update::NoEpisode => {
-            plain("circle-question-mark", c(TEXT_MUTED), "No episode number".into(), "The file's name has none, so your list isn't updated")
+            plain("circle-question-mark", c(TEXT_MUTED), "No episode number".into(), "Your list won't be updated")
         }
         Update::Done => plain("circle-check", c(EMERALD_400), "Progress updated".into(), ""),
         Update::Seen => plain("eye", c(TEXT_MUTED), "Already watched".into(), "Your list stays as it is"),
@@ -101,7 +101,7 @@ pub fn update_badge(s: &DetectedMediaSession, cx: &App) -> AnyElement {
         Update::OnClose => plain("clock", amber, "Updates when the player closes".into(), ""),
         Update::Counting(left) => plain("clock", amber, format!("Updates in {}", clock(left)), ""),
         Update::Paused(left) => {
-            plain("circle-pause", amber, format!("{} left", clock(left)), "Counts on while the player is in front")
+            plain("circle-pause", amber, format!("{} left", clock(left)), "Paused while the player isn't in front")
         }
     }
 }
@@ -143,7 +143,7 @@ pub fn slots(cx: &App) -> Slots {
     let Some(s) = store::playing(cx).session.as_ref() else { return Slots::default() };
     let Some(a) = s.matched_anime_id.and_then(|id| list(cx).get(id)) else { return Slots::default() };
     let line = episode_line(s.parsed.episode_number, Some(total_label(a, now_unix())), Some(a.user_progress));
-    let relink = button("relink", "link-2", "Change linked anime", false).on_click(|_, _, cx| {
+    let relink = button("relink", "link-2", "Change anime", false).on_click(|_, _, cx| {
         if let Some(view) = cx.try_global::<View>().map(|v| v.0.clone()) {
             view.update(cx, |this, cx| {
                 this.relinking = !this.relinking;
@@ -285,9 +285,9 @@ impl NowPlaying {
 pub fn detection_switch(cx: &App) -> Stateful<Div> {
     let on = session(cx).settings.recognition_enabled;
     let hint = if cfg!(target_os = "macos") {
-        "Experimental on the Mac: sees the video files that IINA, VLC, mpv and other known players have open"
+        "Experimental: works with IINA, VLC, mpv and others"
     } else {
-        "Watches your video players and updates your list"
+        "Updates your list as you watch"
     };
     div()
         .id("detection")

@@ -54,10 +54,10 @@ impl HistoryTab {
             .flex()
             .items_center()
             .gap(px(2.))
-            .when(period.is_some(), |el| el.child(step("period-before", "chevron-left", "The one before", -1)))
+            .when(period.is_some(), |el| el.child(step("period-before", "chevron-left", "Previous", -1)))
             .child(button)
             .when(period.is_some(), |el| {
-                el.child(step("period-after", "chevron-right", "The one after", 1))
+                el.child(step("period-after", "chevron-right", "Next", 1))
                     .child(icon_button("period-clear", "x", "All time").on_click(|_, _, cx| show(|p| p.period = None, cx)))
             })
     }
@@ -247,5 +247,5 @@ fn picker(view: &Entity<HistoryTab>, period: Option<Period>, cx: &mut gpui::App)
         )
         .child(names)
         .child(div().id("years").max_h(px(330.)).overflow_y_scroll().flex().flex_col().gap(px(8.)).children(years))
-        .child(div().text_size(px(10.5)).text_color(c(TEXT_MUTED)).child("Shift-click a second month for all between them"))
+        .child(div().text_size(px(10.5)).text_color(c(TEXT_MUTED)).child("Shift-click for a range"))
 }

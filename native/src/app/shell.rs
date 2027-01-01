@@ -461,7 +461,13 @@ impl Shell {
                 }
             })
             .on_action(cx.listener(|this, _: &OpenSelected, _, cx| this.list.update(cx, |list, cx| list.open_selected(false, cx))))
-            .on_action(cx.listener(|this, _: &OpenOther, _, cx| this.list.update(cx, |list, cx| list.open_selected(true, cx))))
+            .on_action(cx.listener(|this, _: &OpenOther, window, cx| {
+                if nav::close_other(cx) {
+                    this.focus_page(window, cx);
+                } else if store::nav(cx).on_list() {
+                    this.list.update(cx, |list, cx| list.open_selected(true, cx));
+                }
+            }))
             .on_action(|_: &ToggleDock, _, cx| prefs::edit(cx, |p| p.drawer_docked = !p.drawer_docked))
             .on_action(cx.listener(|this, _: &PlayNext, _, cx| {
                 if let Some(id) = this.targets(cx).first() {

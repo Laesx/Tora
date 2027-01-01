@@ -246,7 +246,7 @@ pub fn load(cx: &mut App) {
                 l.refresh(cx);
                 })
             }
-            Err(e) => toast(cx, Tone::Error, format!("The list could not be loaded: {e}")),
+            Err(e) => toast(cx, Tone::Error, format!("Couldn't load the list: {e}")),
         },
     );
 }
@@ -400,7 +400,7 @@ fn save_step(id: i64, cx: &mut App) {
         }
         Err(e) => {
             settle(id, Some(before), cx);
-            toast(cx, Tone::Error, format!("The episode could not be saved: {e}"));
+            toast(cx, Tone::Error, format!("Couldn't save the episode: {e}"));
         }
     });
 }
@@ -475,7 +475,7 @@ pub fn change(change: UserStateChange, label: String, cx: &mut App) {
     let before = before(&[change.anime_id], cx);
     run(cx, |core| async move { core.sync.apply_local_update(change).await }, move |saved, cx| match saved {
         Ok(entry) => edited(label, before, vec![entry], cx),
-        Err(e) => toast(cx, Tone::Error, format!("The change could not be saved: {e}")),
+        Err(e) => toast(cx, Tone::Error, format!("Couldn't save the change: {e}")),
     });
 }
 
@@ -543,7 +543,7 @@ pub fn add_many(ids: Vec<i64>, status: crate::model::status::Status, cx: &mut Ap
                 _ => toast(cx, Tone::Success, format!("{} anime added to {}", ids.len(), status.label())),
             }
             if let Some(e) = error {
-                toast(cx, Tone::Error, format!("The anime could not be added: {e}"));
+                toast(cx, Tone::Error, format!("Couldn't add the anime: {e}"));
             }
         },
     );
@@ -575,7 +575,7 @@ pub fn batch(patch: BatchAnimeUpdatePatch, label: &str, cx: &mut App) {
     let before = before(&patch.anime_ids, cx);
     run(cx, |core| async move { core.sync.apply_batch(patch).await }, move |saved, cx| match saved {
         Ok(entries) => edited(label, before, entries, cx),
-        Err(e) => toast(cx, Tone::Error, format!("The changes could not be saved: {e}")),
+        Err(e) => toast(cx, Tone::Error, format!("Couldn't save the changes: {e}")),
     });
 }
 
@@ -608,7 +608,7 @@ pub fn delete(ids: Vec<i64>, cx: &mut App) {
             update(cx, |l, _| l.undo.push_deletion(label.clone(), before, lists));
             toast_with(cx, label, "Undo", undo);
         }
-        Err(e) => toast(cx, Tone::Error, format!("It could not be deleted: {e}")),
+        Err(e) => toast(cx, Tone::Error, format!("Couldn't delete it: {e}")),
     });
 }
 
@@ -645,7 +645,7 @@ pub fn undo(cx: &mut App) {
                 });
                 toast(cx, Tone::Success, done);
             }
-            Err(e) => toast(cx, Tone::Error, format!("It could not be undone: {e}")),
+            Err(e) => toast(cx, Tone::Error, format!("Couldn't undo it: {e}")),
         },
     );
 }
@@ -688,7 +688,7 @@ fn set_lists(change: CustomListChange, label: &str, cx: &mut App) {
             });
             toast_with(cx, label, "Undo", undo);
         }
-        Err(e) => toast(cx, Tone::Error, format!("The lists could not be changed: {e}")),
+        Err(e) => toast(cx, Tone::Error, format!("Couldn't change the lists: {e}")),
     });
 }
 
@@ -744,7 +744,7 @@ pub fn pin_release(id: i64, release: Option<String>, cx: &mut App) {
     });
     run(cx, |core| async move { core.blocking(move |db| db.set_release_preference(id, release.as_deref())).await }, |r, cx| {
         if let Err(e) = r {
-            toast(cx, Tone::Error, format!("The release could not be pinned: {e}"));
+            toast(cx, Tone::Error, format!("Couldn't pin the release: {e}"));
         }
     });
 }

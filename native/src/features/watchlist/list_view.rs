@@ -61,6 +61,8 @@ pub struct ListView {
     rearranged: bool,
     clock: Clock,
     pub dragging: Option<Vec<i64>>,
+    /// A cover flying back here from its page: its card waits for it
+    landing: Option<nav::Landing>,
 }
 
 pub fn mode(cx: &App) -> Mode {
@@ -75,6 +77,11 @@ impl ListView {
             let to = nav.update(cx, |nav, _| nav.scroll_to.take_if(|_| nav.tab == Tab::Watchlist));
             if let Some(to) = to {
                 this.jump = Some(to);
+                cx.notify();
+            }
+            let landing = nav.read(cx).landing.clone();
+            if this.landing.is_some() || landing.is_some() {
+                this.landing = landing;
                 cx.notify();
             }
         })
@@ -104,6 +111,7 @@ impl ListView {
             rearranged: true,
             clock: Clock::default(),
             dragging: None,
+            landing: None,
         }
     }
 
@@ -188,20 +196,25 @@ impl ListView {
 
     /// Opens an anime the chosen way or the `other`; into its page, the cover glides from its card.
     fn open(&mut self, id: i64, other: bool, cx: &mut Context<Self>) {
-        let place = self.cards.get(&id).zip(self.layout).filter(|(card, _)| !card.leaving).map(|(card, layout)| {
-            let (dx, dy, w) = cards::cover_place(&layout);
-            let origin = self.scroll.bounds().origin + self.scroll.offset();
-            let at = origin + point(px(card.x.get() + dx), px(card.y.get() + dy));
-            gpui::Bounds::new(at, gpui::size(px(w), px(layout.cover_h)))
-        });
         let url = store::list(cx).get(id).map(|a| optimized_cover_url(&a.cover_image, mode(cx) == Mode::Grid));
-        match place.zip(url) {
-            Some((from, url)) => {
+        match self.cover_of(id).zip(url) {
+            Some((spot, url)) => {
                 let image = self.covers.read(cx).ready(&url);
-                nav::open_anime_from(nav::Glide { id, from, image }, other, cx)
+                nav::open_anime_from(nav::Glide { id, from: spot.cover, image }, other, cx)
             }
             None => nav::open_anime(id, other, cx),
         }
+    }
+
+    /// Where the cover of an anime's card is on screen.
+    fn cover_of(&self, id: i64) -> Option<nav::Spot> {
+        let card = self.cards.get(&id).filter(|card| !card.leaving)?;
+        let layout = self.layout?;
+        let (dx, dy, w) = cards::cover_place(&layout);
+        let within = self.scroll.bounds();
+        let at = within.origin + self.scroll.offset() + point(px(card.x.get() + dx), px(card.y.get() + dy));
+        let cover = gpui::Bounds::new(at, gpui::size(px(w), px(layout.cover_h)));
+        Some(nav::Spot { cover, corners: cards::corners(layout.mode), within })
     }
 
     pub fn open_selected(&mut self, other: bool, cx: &mut Context<Self>) {
@@ -499,24 +512,24 @@ impl ListView {
             if s.signed_in() {
                 empty("library", "Your list is empty", "Anime you add on your tracker show up here after a sync.")
             } else {
-                empty("library", "No list yet", "Sign in from the sidebar to bring in your anime list.")
+                empty("library", "No list yet", "Sign in to load your list.")
             }
         } else if !view.search.trim().is_empty() {
             let hint = if view.filters.is_empty() {
-                "No title on your lists matches, in any language."
+                "No match on any of your lists."
             } else {
-                "The filters apply to searches too: some may be hidden by them."
+                "Your filters also apply to searches."
             };
             empty("search-x", format!("Nothing found for “{}”", view.search.trim()), hint)
         } else if !view.filters.is_empty() {
-            empty("list-filter", "Nothing matches the filters", "Remove one of them to see more.")
+            empty("list-filter", "Nothing matches the filters", "Remove a filter to see more.")
         } else {
             let name = match &view.scope {
                 Scope::Status(status) => status.label().to_string(),
                 Scope::All => "this list".into(),
                 Scope::Custom(name) => name.clone(),
             };
-            empty("inbox", format!("Nothing in {name}"), "Drag anime onto a status, or right-click them, to move them here.")
+            empty("inbox", format!("Nothing in {name}"), "Drag anime here or use the right-click menu.")
         };
         Some(el.into_any_element())
     }
@@ -556,7 +569,11 @@ impl Render for ListView {
         let mut drawn = Vec::with_capacity(order.len());
         for (id, index) in order {
             let url = optimized_cover_url(&store::list(cx).at(index).cover_image, large);
-            let cover = self.covers.update(cx, |covers, cx| covers.cover(&url, window, cx));
+            let mut cover = self.covers.update(cx, |covers, cx| covers.cover(&url, window, cx));
+            if let Some(landing) = self.landing.as_ref().filter(|l| l.id == id) {
+                landing.to.set(self.cover_of(id).filter(nav::Spot::seen));
+                cover.image = None;
+            }
             moving |= cover.image.is_some() && cover.alpha < 1.;
             drawn.push(self.card(id, index, cover, &style, &columns, cx).into_any_element());
         }

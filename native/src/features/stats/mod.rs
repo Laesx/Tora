@@ -19,7 +19,7 @@ use crate::model::watchlist::Scope;
 use crate::store::{self, list, nav, prefs, records, session, Store};
 use crate::ui::scroller::{self, Scroller, Scrolls};
 use crate::ui::theme::*;
-use crate::ui::widgets::{chip, empty, heading, icon, text_button, tip};
+use crate::ui::widgets::{checkbox, empty, heading, text_button, tip};
 
 const GAP: f32 = 14.;
 const MAX_WIDTH: f32 = 1240.;
@@ -200,7 +200,7 @@ impl Stats {
             .child(tile(
                 "circle-check",
                 rate,
-                "Finished what I started",
+                "Completion rate",
                 Some(format!("{} completed, {} dropped", grouped(completed as u64), grouped(dropped as u64))),
             ))
     }
@@ -407,7 +407,7 @@ impl Stats {
             return card.child(div().h(px(150.)).child(empty(
                 "calendar-days",
                 "Nothing watched in the last year",
-                "Episodes you play or mark as watched show up here.",
+                "Episodes you watch show up here.",
             )));
         }
         let hour = a.hour.map(|h| {
@@ -457,7 +457,7 @@ impl Stats {
             .child(tile(
                 "tv",
                 hours(s.watching_remaining_minutes as u64),
-                "Left of what I'm watching",
+                "Left to watch",
                 Some(format!("{} aired or announced", plural(s.watching_remaining_episodes as usize, "episode"))),
             ))
             .child(tile(
@@ -558,7 +558,7 @@ impl Stats {
                         .gap(px(10.))
                         .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(d.drive_root.clone()))
                         .child(div().flex_none().text_color(c(TEXT_MUTED)).child(if total == 0 {
-                            "Can't be read right now".into()
+                            "Offline".into()
                         } else {
                             format!("{} free of {}", bytes(d.drive_free_bytes), bytes(total))
                         })),
@@ -623,16 +623,13 @@ impl Render for Stats {
         let Some(s) = self.stats.take() else { return root };
         if s.total_entries == 0 && s.logged_episodes == 0 {
             self.stats = Some(s);
-            return root.child(empty("chart-column", "Nothing to count yet", "Add anime to the list, or sign in to bring yours."));
+            return root.child(empty("chart-column", "Nothing to count yet", "Add anime or sign in."));
         }
         let on = with_import(cx);
         let choice = (records::shown(cx) && store::records(cx).has_import()).then(|| {
             let tracker = session(cx).tracker_name();
             div().flex().justify_end().child(
-                chip("stats-import", format!("Include history from {tracker}"), on)
-                    .role(gpui::Role::CheckBox)
-                    .aria_selected(on)
-                    .when(on, |el| el.child(icon("check").size(px(12.))))
+                checkbox("stats-import", format!("Include {tracker}"), on)
                     .on_click(move |_, _, cx| prefs::edit(cx, |p| p.stats_import = !on)),
             )
         });

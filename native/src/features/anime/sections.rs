@@ -408,7 +408,7 @@ impl AnimePage {
             );
         }
         aside.push(
-            icon_button("refresh-details", "refresh-cw", "Fetch characters and staff again")
+            icon_button("refresh-details", "refresh-cw", "Refresh")
                 .on_click(cx.listener(|this, _, _, cx| this.fetch(super::Refresh::Details, cx)))
                 .into_any_element(),
         );
@@ -554,10 +554,10 @@ impl AnimePage {
 
     fn following(&self, anime: &Anime, cx: &mut Context<Self>) -> AnyElement {
         let Some(page) = &anime.following else {
-            return quiet(if self.loading() { "Loading…" } else { "The people you follow could not be loaded." }).into_any_element();
+            return quiet(if self.loading() { "Loading…" } else { "Couldn't load the people you follow." }).into_any_element();
         };
         if page.entries.is_empty() {
-            return quiet("Nobody you follow has this anime on their list.").into_any_element();
+            return quiet("Nobody you follow has this on their list.").into_any_element();
         }
         let pins = store::prefs(cx).pinned_users.clone();
         let all = ordered(&page.entries, &pins);
@@ -660,7 +660,7 @@ impl AnimePage {
                 )
             })
             .child(
-                icon_button(("pin-person", user as u64), if pinned { "pin-off" } else { "pin" }, if pinned { "Unpin" } else { "Pin to the top" })
+                icon_button(("pin-person", user as u64), if pinned { "pin-off" } else { "pin" }, if pinned { "Unpin" } else { "Pin" })
                     .size(px(22.))
                     .invisible()
                     .group_hover(group, |s| s.visible())
@@ -672,7 +672,7 @@ impl AnimePage {
             )
             .when(notes.is_some(), |el| {
                 el.child(
-                    icon_button(("person-notes", user as u64), "sticky-note", if noted { "Hide the notes" } else { "Show the notes" })
+                    icon_button(("person-notes", user as u64), "sticky-note", if noted { "Hide notes" } else { "Show notes" })
                         .size(px(22.))
                         .when(noted, |el| el.text_color(c(ACCENT)))
                         .on_click(cx.listener(move |this, _, _, cx| {

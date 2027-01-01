@@ -36,7 +36,7 @@ fn record(this: &Entity<Settings>, id: &'static str, cx: &mut App) -> Recording 
             };
             let label = keymap::label(&keys, cx);
             let lost = keymap::change(id, Some(keys), cx);
-            this.notice = lost.map(|lost| format!("{label} was “{lost}”, which has no keys now").into());
+            this.notice = lost.map(|lost| format!("{label} was used by “{lost}”, now without a shortcut").into());
             cx.notify();
         });
     });
@@ -64,13 +64,13 @@ impl Settings {
                     div()
                         .id(SharedString::from(format!("reset-{id}")))
                         .role(gpui::Role::Button)
-                        .aria_label("Use its own keys again")
+                        .aria_label("Reset")
                         .p(px(5.))
                         .rounded(px(6.))
                         .text_color(c(TEXT_MUTED))
                         .cursor_pointer()
                         .hover(|s| s.text_color(c(TEXT_PRIMARY)).bg(c(BG_TERTIARY)))
-                        .tooltip(|window, cx| Tooltip::new("Use its own keys again").build(window, cx))
+                        .tooltip(|window, cx| Tooltip::new("Reset").build(window, cx))
                         .child(icon("rotate-ccw").size(px(13.)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let lost = keymap::change(id, None, cx);
@@ -116,7 +116,7 @@ impl Settings {
     pub(super) fn shortcuts(&mut self, cx: &mut Context<Self>) -> Vec<Group> {
         let hint = match &self.notice {
             Some(notice) => notice.clone(),
-            None => "Click keys to change them: Backspace removes them, Esc keeps them.".into(),
+            None => "Click keys to change them. Backspace removes, Esc cancels.".into(),
         };
         let all = keymap::shortcuts();
         let any = all.iter().any(|s| keymap::is_changed(s, cx));
@@ -131,7 +131,7 @@ impl Settings {
                 el.opacity(0.4).cursor_default()
             }
         });
-        let mut groups = vec![Group { title: "Shortcuts", rows: vec![Row::new("Change the shortcuts", hint, reset)] }];
+        let mut groups = vec![Group { title: "Shortcuts", rows: vec![Row::new("Change shortcuts", hint, reset)] }];
         for s in &all {
             let row = self.shortcut(s, cx);
             match groups.iter_mut().find(|g| g.title == s.group) {

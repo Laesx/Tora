@@ -293,7 +293,7 @@ impl Panels {
             .items_center()
             .gap(px(6.))
             .child(
-                Self::square("minus", "minus", "One episode back", a.user_progress > 0)
+                Self::square("minus", "minus", "−1 episode", a.user_progress > 0)
                     .on_click(move |_, _, cx| list::step(id, -1, cx)),
             )
             .child(div().w(px(58.)).child(self.input(Field::Progress)))
@@ -302,7 +302,7 @@ impl Panels {
                 total.map_or("?".to_string(), |n| n.to_string())
             )))
             .child(
-                Self::square("plus", "plus", "Watched one more", total.is_none_or(|n| a.user_progress < n))
+                Self::square("plus", "plus", "+1 episode", total.is_none_or(|n| a.user_progress < n))
                     .on_click(move |_, _, cx| list::step(id, 1, cx)),
             );
         let scale = format.scale();
@@ -385,7 +385,7 @@ impl Panels {
                     .gap(px(8.))
                     .text_size(px(11.))
                     .text_color(c(TEXT_MUTED))
-                    .child("Watched again")
+                    .child("Rewatched")
                     .child(div().w(px(48.)).child(self.input(Field::Rewatches)))
                     .child("times")
                     .children(self.line(Field::Rewatches).error.clone().map(|e| div().text_color(c(ROSE_400)).child(e))),
@@ -415,7 +415,7 @@ impl Panels {
                 .child(div().flex().flex_wrap().gap(px(6.)).children(chips))
                 .when(hidden || !on.lists.is_empty(), |el| {
                     el.child(div().flex().child(
-                        chip("hidden", "Hide from the status lists", hidden)
+                        chip("hidden", "Hide from status lists", hidden)
                             .role(gpui::Role::CheckBox)
                             .on_click(move |_, _, cx| list::set_hidden(&[id], !hidden, cx)),
                     ))
@@ -432,7 +432,7 @@ impl Panels {
             .items_center()
             .gap(px(6.))
             .child(div().flex_1().min_w_0().child(self.input(Field::Folder)))
-            .child(Self::square("browse", "folder-open", "Choose the folder", true).on_click(cx.listener(
+            .child(Self::square("browse", "folder-open", "Choose folder", true).on_click(cx.listener(
                 |this, _, _, cx| this.browse(cx),
             )));
         let library = store::prefs(cx).library;
@@ -460,9 +460,9 @@ impl Panels {
             .when(!library, |el| el.child(remove()))
             .when(library, |el| el
             .child(self.labelled(Field::Aliases, None, self.input(Field::Aliases)))
-            .child(hint("Names your files use, separated by commas. Files with one of them belong to this anime.".into()))
+            .child(hint("Other titles in your file names, separated by commas.".into()))
             .child(self.labelled(Field::Folder, None, folder))
-            .child(hint("Files in this folder belong to this anime when their name says nothing else.".into()))
+            .child(hint("Used when a file's name doesn't say which anime it is.".into()))
             .child(remove()))
     }
 

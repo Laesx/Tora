@@ -209,7 +209,7 @@ impl Torrents {
             let text = format!("Updated {}", relative(at, now_unix(), false));
             all.push(div().text_size(px(11.5)).text_color(c(TEXT_MUTED)).child(text).into_any_element());
         }
-        let label = if page.search.is_some() { "Search again" } else { "Refresh the feeds" };
+        let label = if page.search.is_some() { "Search again" } else { "Refresh feeds" };
         all.push(if t.loading {
             div().w(px(30.)).flex().justify_center().child(Spinner::new().small()).into_any_element()
         } else {
@@ -293,7 +293,7 @@ impl Torrents {
                 el.child(
                     chip("hidden", format!("Hidden ({hidden})"), t.choices.hidden)
                         .role(gpui::Role::Button)
-                        .tooltip(tip("Releases your filters hide"))
+                        .tooltip(tip("Releases hidden by your filters"))
                         .on_click(|_, _, cx| torrents::choose(cx, |c| c.hidden = !c.hidden)),
                 )
             })

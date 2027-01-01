@@ -68,7 +68,7 @@ impl HistoryTab {
             let mut all: Vec<_> =
                 s.episodes.iter().map(|e| format!("Ep {} at {about}{}", e.episode, dates.time(local(e.timestamp_unix)))).collect();
             if s.about() {
-                all.push(format!("{tracker} keeps one time for episodes marked together"));
+                all.push(format!("{tracker} logged these episodes together"));
             }
             div()
                 .id(("sitting", i))
@@ -146,7 +146,7 @@ impl HistoryTab {
             .py(px(16.))
             .child(head)
             .when(episodes.is_some_and(<[_]>::is_empty), |el| {
-                el.child(div().h(px(260.)).child(empty("clock", "Nothing logged", "Episodes you play or mark as watched from now on are listed here.")))
+                el.child(div().h(px(260.)).child(empty("clock", "Nothing logged", "Episodes you watch from now on show up here.")))
             })
             .children(cards)
             .into_any_element()

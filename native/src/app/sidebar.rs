@@ -97,7 +97,7 @@ pub fn confirm_sign_out(window: &mut Window, cx: &mut App) {
     let name = store::session(cx).tracker_name();
     ask(
         format!("Sign out of {name}?"),
-        "Your list stays on this computer. Changes you make while signed out are sent when you sign in again.",
+        "Your list stays here. Changes you make while signed out are sent when you sign in again.",
         "Sign out",
         false,
         session::sign_out,

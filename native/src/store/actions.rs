@@ -29,7 +29,7 @@ pub fn files(id: i64, cx: &mut App, done: impl FnOnce(Vec<LocalEpisodeFile>, &mu
         move |core| async move { core.blocking(move |db| db.list_local_episodes(Some(id))).await },
         |files, cx| match files {
             Ok(files) => done(files, cx),
-            Err(e) => toast(cx, Tone::Error, format!("The files could not be read: {e}")),
+            Err(e) => toast(cx, Tone::Error, format!("Couldn't load the files: {e}")),
         },
     );
 }
@@ -43,7 +43,7 @@ pub fn play_file(path: String, what: String, cx: &mut App) {
 
 pub fn play_episode(id: i64, episode: u32, cx: &mut App) {
     if !prefs(cx).library {
-        return toast(cx, Tone::Info, "Anime on this computer is turned off in the settings");
+        return toast(cx, Tone::Info, "The local library is turned off in Settings");
     }
     let l = list(cx);
     let Some(a) = l.get(id) else { return };

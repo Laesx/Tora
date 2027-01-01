@@ -4,6 +4,8 @@ pub mod hero;
 mod sections;
 
 use std::collections::{HashMap, HashSet};
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{div, prelude::*, px, App, Bounds, Context, Entity, FocusHandle, Focusable, Pixels, RenderImage, ScrollHandle, Window};
@@ -19,8 +21,8 @@ use crate::features::detail::Panels;
 use crate::features::nowplaying::{self, NowPlaying};
 use crate::model::anime_page::{columns, Section};
 use crate::model::details::split_relations;
-use crate::store::{self, session, Store, Tone};
-use crate::ui::covers::{self, CoverCache};
+use crate::store::{self, nav, session, Store, Tone};
+use crate::ui::covers::{self, optimized_cover_url, CoverCache};
 use crate::ui::motion::{Clock, Spring, REFLOW};
 use crate::ui::theme::*;
 use crate::ui::widgets::{empty, text_button};
@@ -70,7 +72,11 @@ struct Flight {
 }
 
 pub struct AnimePage {
+    /// Also while it fades out, once `left`
     id: Option<i64>,
+    left: bool,
+    /// Where the cover was last painted
+    cover_at: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Shown by Now Playing: its playback is in the hero, its link panel below
     playing: Option<Entity<NowPlaying>>,
     /// Newest last
@@ -110,6 +116,8 @@ impl AnimePage {
         cx.observe(&panels, |_, _, cx| cx.notify()).detach();
         Self {
             id: None,
+            left: false,
+            cover_at: Rc::default(),
             playing,
             pages: Vec::new(),
             epoch: 0,
@@ -131,10 +139,12 @@ impl AnimePage {
 
     pub fn show(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let glide = store::nav_entity(cx).update(cx, |nav, _| nav.glide.take()).filter(|g| g.id == id);
-        if self.id == Some(id) {
+        if self.id == Some(id) && !self.left {
             return;
         }
         self.id = Some(id);
+        self.left = false;
+        self.cover_at.set(None);
         let epoch = store::core(cx).db.account_epoch();
         if epoch != self.epoch {
             self.epoch = epoch;
@@ -161,7 +171,15 @@ impl AnimePage {
     /// Saves what was typed; the page is closing.
     pub fn leave(&mut self, cx: &mut Context<Self>) {
         self.panels.update(cx, |p, cx| p.save(cx));
-        self.id = None;
+        self.left = true;
+    }
+
+    /// The cover, if it is on screen: it flies back to its card when the page closes.
+    pub fn lift_cover(&self, cx: &App) -> Option<nav::Glide> {
+        let from = self.cover_at.get().filter(|at| at.intersects(&self.scroll.bounds()))?;
+        let url = optimized_cover_url(&self.anime(cx)?.entry.cover_image, true);
+        let image = self.covers.read(cx).ready(&url).or_else(|| self.glide.as_ref()?.image.clone())?;
+        Some(nav::Glide { id: self.id?, from, image: Some(image) })
     }
 
     pub fn panels(&self) -> &Entity<Panels> {
@@ -179,7 +197,7 @@ impl AnimePage {
 
     /// Asks for what the open sections need and isn't there: at most one request to the tracker.
     fn fetch(&mut self, refresh: Refresh, cx: &mut Context<Self>) {
-        let Some(id) = self.id else { return };
+        let Some(id) = self.id.filter(|_| !self.left) else { return };
         let s = session(cx);
         let choices = &store::prefs(cx).sections;
         let recommendations = Section::Recommendations.open(choices) && s.supports(TrackerFeature::Recommendations);
@@ -216,7 +234,7 @@ impl AnimePage {
                     Err(e) => {
                         log::warn!(target: "app", "anime page {id}: {e}");
                         if refresh != Refresh::No {
-                            store::toast(cx, Tone::Error, format!("It could not be refreshed: {e}"));
+                            store::toast(cx, Tone::Error, format!("Refresh failed: {e}"));
                         }
                     }
                 }
@@ -244,7 +262,7 @@ impl AnimePage {
                         if this.id == Some(id) {
                             this.open.characters = false;
                         }
-                        store::toast(cx, Tone::Error, format!("More characters could not be loaded: {e}"));
+                        store::toast(cx, Tone::Error, format!("Couldn't load more characters: {e}"));
                     }
                 }
                 this.loading_more = false;
@@ -346,7 +364,7 @@ impl Render for AnimePage {
                 div()
                     .size_full()
                     .relative()
-                    .child(empty("cloud-off", "This anime could not be loaded", hint))
+                    .child(empty("cloud-off", "Couldn't load this anime", hint))
                     .child(div().absolute().bottom(px(80.)).left_0().right_0().flex().justify_center().child(
                         text_button("retry", "Try again").on_click(cx.listener(|this, _, _, cx| {
                             if let Some(id) = this.id {
@@ -381,7 +399,7 @@ impl Render for AnimePage {
             div()
                 .text_size(px(12.))
                 .text_color(c(TEXT_MUTED))
-                .child(format!("{} can't be reached: this is what was stored.", session(cx).tracker_name()))
+                .child(format!("{} can't be reached. Showing saved data.", session(cx).tracker_name()))
         });
         frame
             .child(

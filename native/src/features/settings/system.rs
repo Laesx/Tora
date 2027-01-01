@@ -21,7 +21,7 @@ impl Settings {
             rows.push(
                 Row::new(
                     "Close to the tray",
-                    "The close button hides the window. Quit is in the icon's menu.",
+                    "Closing the window keeps Tora running.",
                     toggle("close-to-tray", s.close_to_tray, |s, on| s.close_to_tray = on),
                 )
                 .under(icon),
@@ -40,12 +40,12 @@ impl Settings {
                 title: "Startup",
                 rows: vec![
                     Row::new(
-                        "Start with the computer",
+                        "Start at login",
                         "",
                         toggle("autostart", start, |s, on| s.start_with_windows = on),
                     ),
                     Row::new(
-                        "Start without a window",
+                        "Start hidden",
                         if mac { "Only the menu bar icon shows." } else { "Only the tray icon shows." },
                         toggle("start-hidden", s.start_hidden, |s, on| s.start_hidden = on),
                     )

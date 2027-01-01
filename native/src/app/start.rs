@@ -191,7 +191,7 @@ impl Render for Welcome {
                             .bg(c(BG_SECONDARY))
                             .border_1()
                             .border_color(ca(ACCENT, 0.5))
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child("Bring your current Tora along"))
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child("Import your current Tora"))
                             .child(small(format!(
                                 "Copies the lists, history, library folders and settings from {shown}."
                             )))
@@ -290,10 +290,10 @@ impl Render for Problem {
                                 .on_click(|_, _, cx| cx.defer(begin)),
                         )
                     })
-                    .child(Button::new("copy").icon(icon("copy")).label("Copy the details").on_click(
+                    .child(Button::new("copy").icon(icon("copy")).label("Copy details").on_click(
                         move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(details.clone())),
                     ))
-                    .child(Button::new("logs").icon(icon("folder-open")).label("Open the log folder").on_click(
+                    .child(Button::new("logs").icon(icon("folder-open")).label("Open log folder").on_click(
                         move |_, _, _| {
                             if let Err(e) = tora_core::system::open_path(&logs) {
                                 log::warn!(target: "app", "log folder: {e}");

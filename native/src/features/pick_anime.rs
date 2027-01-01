@@ -97,7 +97,7 @@ impl Render for AnimePicker {
             .gap(px(10.))
             .child(Input::new(&self.input).prefix(icon("search").size(px(14.)).text_color(c(TEXT_MUTED))))
             .child(div().id("found").h(px(320.)).overflow_y_scroll().children(rows).when(nothing, |el| {
-                el.child(div().p(px(16.)).text_center().text_size(px(12.)).text_color(c(TEXT_MUTED)).child("No anime of your list is called that."))
+                el.child(div().p(px(16.)).text_center().text_size(px(12.)).text_color(c(TEXT_MUTED)).child("No match on your list."))
             }))
     }
 }

@@ -116,7 +116,7 @@ impl Dashboard {
         let change = s.filter(|s| s.episodes_last_week + s.episodes_prev_week > 0).map(|s| {
             match s.episodes_last_week as i64 - s.episodes_prev_week as i64 {
                 0 => "same as the week before".to_string(),
-                n => format!("{n:+} than the week before"),
+                n => format!("{n:+} vs. the week before"),
             }
         });
         // Two in a row when it is narrow
@@ -141,7 +141,7 @@ impl Dashboard {
         let library = style.library;
         let more = unwatched_on_disk(a, a.user_progress).saturating_sub(1);
         let hint = if away {
-            format!("Episode {next} is in a library folder that can't be read right now")
+            format!("Episode {next} is offline")
         } else if style.library {
             format!("Play episode {next}")
         } else {
@@ -251,7 +251,7 @@ impl Dashboard {
         let shown = if self.show_all { count } else { count.min(columns * ROWS) };
         let cards: Vec<_> = found.into_iter().take(shown).map(|a| Self::next_card(a, style, cx)).collect();
         let nothing = match &filter {
-            _ if !style.library => "You have seen everything that is out.".into(),
+            _ if !style.library => "You're all caught up.".into(),
             Some(name) => format!("No unwatched episodes on disk in “{name}”."),
             None => "No unwatched episodes on disk.".into(),
         };

@@ -344,19 +344,19 @@ fn picker_panel(view: &Entity<Seasons>, cx: &mut gpui::App) -> Div {
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(icon_button("picker-before", "chevron-left", if years { "Ten years earlier" } else { "The year before" }).on_click(set(clamp(year - step), years)))
+                .child(icon_button("picker-before", "chevron-left", if years { "Ten years earlier" } else { "Previous year" }).on_click(set(clamp(year - step), years)))
                 .child(
                     text_button("picker-years", SharedString::from(title))
                         .text_size(px(13.))
                         .text_color(c(TEXT_PRIMARY))
-                        .tooltip(tip(if years { "Back to the seasons" } else { "Choose a year" }))
+                        .tooltip(tip(if years { "Back to seasons" } else { "Choose a year" }))
                         .on_click(set(year, !years)),
                 )
-                .child(icon_button("picker-after", "chevron-right", if years { "Ten years later" } else { "The year after" }).on_click(set(clamp(year + step), years))),
+                .child(icon_button("picker-after", "chevron-right", if years { "Ten years later" } else { "Next year" }).on_click(set(clamp(year + step), years))),
         )
         .child(body)
         .when(!years, |el| {
-            el.child(div().text_size(px(10.5)).text_color(c(TEXT_MUTED)).child("A dot: already on this computer"))
+            el.child(div().text_size(px(10.5)).text_color(c(TEXT_MUTED)).child("Dot: on disk"))
         })
 }
 

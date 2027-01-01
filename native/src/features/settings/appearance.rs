@@ -153,14 +153,14 @@ impl Settings {
             .children(ACCENTS.map(|(name, color)| swatch(name, color, color == accent)))
             .child(ColorPicker::new(&self.accent).small());
         let follow = p.follow_system;
-        let hint = if follow { "Used while the system is dark. Picking one uses its accent." } else { "Picking one uses its accent." };
+        let hint = if follow { "Used when the system is dark. Also sets the accent." } else { "Also sets the accent." };
         let mut theme = vec![
             Row::wide("Theme", hint, themes),
-            Row::new("Accent color", "The last one is any color you like.", swatches),
+            Row::new("Accent color", "The last one is a custom color.", swatches),
             Row::new(
-                "Follow the system",
-                "A light theme while the system is light, yours while it is dark.",
-                switch("follow", "Follow the system", follow, |on, cx| {
+                "Follow system theme",
+                "Switches to a light theme with the system.",
+                switch("follow", "Follow system theme", follow, |on, cx| {
                     prefs::edit(cx, |p| p.follow_system = on);
                     session::apply_theme(cx);
                 }),
@@ -169,7 +169,7 @@ impl Settings {
         if follow {
             let light = PRESETS.iter().filter(|p| !p.dark).collect();
             theme.push(Row::wide(
-                "Theme while the system is light",
+                "Light theme",
                 "",
                 tiles("light-theme", &p.light_theme, light, |p, cx| set_light(p.id, cx)),
             ));
@@ -181,7 +181,7 @@ impl Settings {
         let formats = vec![
             Row::new(
                 "Title language",
-                "Missing titles fall back to Romaji. Torrent searches always use Romaji.",
+                "Romaji is used when one is missing, and for torrents.",
                 segmented(
                     "language",
                     TitleLanguage::ALL.map(|l| (l.id().to_string(), l.label().into())),
@@ -191,7 +191,7 @@ impl Settings {
             ),
             Row::new(
                 "Date format",
-                format!("Auto follows the system's region. Now: {}", example(&dates)),
+                format!("Auto uses your region: {}", example(&dates)),
                 segmented("dates", labels(&DATE_LOCALES), &s.date_locale, |id, cx| {
                     session::change_settings(cx, |s| s.date_locale = id)
                 }),
@@ -204,9 +204,9 @@ impl Settings {
                 }),
             ),
             Row::new(
-                "Skip openings and endings in time left",
-                "Counts 3 minutes less for each full-length episode.",
-                switch("skip-op", "Skip openings and endings in time left", s.skip_op_ed, |on, cx| {
+                "Leave openings and endings out of time left",
+                "About 3 minutes less per episode.",
+                switch("skip-op", "Leave openings and endings out of time left", s.skip_op_ed, |on, cx| {
                     session::change_settings(cx, |s| s.skip_op_ed = on)
                 }),
             ),
@@ -214,13 +214,13 @@ impl Settings {
         let behavior = vec![
             Row::new(
                 "Reopen where I left off",
-                "Starts on the page, list and anime that were open last.",
+                "Starts on the last page you had open.",
                 switch("reopen", "Reopen where I left off", p.reopen, |on, cx| prefs::edit(cx, |p| p.reopen = on)),
             ),
             Row::new(
-                "Dock the details",
-                "On wide windows the details sit beside the list instead of over it.",
-                switch("dock", "Dock the details", p.drawer_docked, |on, cx| prefs::edit(cx, |p| p.drawer_docked = on)),
+                "Dock details",
+                "Shown beside the list on wide windows.",
+                switch("dock", "Dock details", p.drawer_docked, |on, cx| prefs::edit(cx, |p| p.drawer_docked = on)),
             ),
         ];
         vec![

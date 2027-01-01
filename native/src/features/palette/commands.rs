@@ -170,7 +170,7 @@ pub fn all(cx: &App) -> Vec<Command> {
         all.push(Command::new(id, name, label, move |_, cx| set_mode(mode, cx)).words(&["layout"]).hint(key(id)));
     }
     all.push(
-        Command::new("dock", "panel-right", "Dock or Float the Details", |_, cx| {
+        Command::new("dock", "panel-right", "Dock or Float Details", |_, cx| {
             prefs::edit(cx, |p| p.drawer_docked = !p.drawer_docked)
         })
         .words(&["drawer", "panel", "side"])
@@ -249,14 +249,14 @@ pub fn for_anime(id: i64, cx: &App) -> Vec<Command> {
         all.push(play.hint(Some(format!("Ep {last}"))));
     }
     all.push(act("maximize-2", "Open Page", Box::new(move |_, cx| nav::open_sheet(Sheet::Anime(id), cx))).color(c(ACCENT)));
-    all.push(act("panel-right-open", "Details and Editing", Box::new(move |_, cx| open(id, true, cx))).color(c(ACCENT)));
+    all.push(act("panel-right-open", "Open Details", Box::new(move |_, cx| open(id, true, cx))).color(c(ACCENT)));
     all.push(act("network", "View Saga", Box::new(move |_, cx| nav::open_sheet(Sheet::Saga(id), cx))).color(c(ACCENT)));
     if a.episodes.is_none_or(|total| a.user_progress < total) {
-        let step = act("plus", "Watched One More", Box::new(move |_, cx| list::step(id, 1, cx)));
+        let step = act("plus", "+1 Episode", Box::new(move |_, cx| list::step(id, 1, cx)));
         all.push(Command { stay: true, ..step.hint(progress.clone()).color(c(EMERALD_400)) });
     }
     if a.user_progress > 0 {
-        let step = act("minus", "One Episode Back", Box::new(move |_, cx| list::step(id, -1, cx)));
+        let step = act("minus", "−1 Episode", Box::new(move |_, cx| list::step(id, -1, cx)));
         all.push(Command { stay: true, ..step.hint(progress) });
     }
     for status in Status::ALL.into_iter().filter(|s| s.id() != a.user_status) {

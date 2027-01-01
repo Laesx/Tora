@@ -38,9 +38,9 @@ fn restored(result: Result<tora_core::db::AppSettings, String>, cx: &mut App) {
             session::reload_folders(cx);
             torrents::load(false, cx);
             torrents::load_client(cx);
-            toast(cx, Tone::Success, "The settings are back");
+            toast(cx, Tone::Success, "Settings restored");
         }
-        Err(e) => toast(cx, Tone::Error, format!("The backup could not be restored: {e}")),
+        Err(e) => toast(cx, Tone::Error, format!("Restore failed: {e}")),
     }
 }
 
@@ -74,8 +74,8 @@ impl Settings {
             match found {
                 // The event says it
                 Ok(Some(_)) => {}
-                Ok(None) => toast(cx, Tone::Success, "The season rules are up to date"),
-                Err(e) => toast(cx, Tone::Error, format!("The season rules could not be updated: {}", torrents::short(&e))),
+                Ok(None) => toast(cx, Tone::Success, "Season rules are up to date"),
+                Err(e) => toast(cx, Tone::Error, format!("Couldn't update the season rules: {}", torrents::short(&e))),
             }
             let _ = view.update(cx, |this, cx| {
                 this.facts.checking = false;
@@ -102,13 +102,13 @@ impl Settings {
             .relations
             .as_ref()
             .map_or(String::new(), |r| {
-                format!("{} rules of {} that say which season an episode number belongs to.", grouped(r.rule_count as u64), dates.fuzzy(&r.last_modified))
+                format!("{} rules from {}, for episodes numbered across seasons.", grouped(r.rule_count as u64), dates.fuzzy(&r.last_modified))
             })
             .into();
         let update = if facts.checking {
             Spinner::new().small().into_any_element()
         } else {
-            button("relations", "refresh-cw", "Look for newer ones")
+            button("relations", "refresh-cw", "Check now")
                 .on_click(cx.listener(|this, _, _, cx| this.check_relations(cx)))
                 .into_any_element()
         };
@@ -134,8 +134,8 @@ impl Settings {
                         let file = file.clone();
                         store::run(cx, |core| async move { core.blocking(move |db| db.restore_settings_backup(&file)).await }, restored)
                     };
-                    let title = format!("Restore the settings of {when}?");
-                    ask(title, "The settings of now are backed up first. Your list and your account stay as they are.", "Restore", false, act, window, cx)
+                    let title = format!("Restore settings from {when}?");
+                    ask(title, "Your current settings are backed up first. Your list and account don't change.", "Restore", false, act, window, cx)
                 }))
         });
         let backups: Vec<_> = backups.collect();
@@ -146,7 +146,7 @@ impl Settings {
             .flex_col()
             .gap(px(6.))
             .children(backups)
-            .when(none, |el| el.child(div().text_size(px(12.)).text_color(c(TEXT_MUTED)).child("There is none yet.")))
+            .when(none, |el| el.child(div().text_size(px(12.)).text_color(c(TEXT_MUTED)).child("None yet.")))
             .child(
                 div()
                     .flex()
@@ -157,8 +157,8 @@ impl Settings {
                         let view = cx.weak_entity();
                         store::run(cx, |core| async move { core.blocking(|db| db.backup_settings_now()).await }, move |saved, cx| {
                             match saved {
-                                Ok(_) => toast(cx, Tone::Success, "The settings are backed up"),
-                                Err(e) => toast(cx, Tone::Error, format!("The settings could not be backed up: {e}")),
+                                Ok(_) => toast(cx, Tone::Success, "Settings backed up"),
+                                Err(e) => toast(cx, Tone::Error, format!("Backup failed: {e}")),
                             }
                             let _ = view.update(cx, |this, cx| this.refresh_facts(cx));
                         });
@@ -174,7 +174,7 @@ impl Settings {
             Group {
                 title: "Tora",
                 rows: vec![
-                    Row::new("Version", "A preview of the new Tora, next to the one you know.", version),
+                    Row::new("Version", "A preview of the new Tora.", version),
                     Row::new(
                         "Your data",
                         size,
@@ -187,7 +187,7 @@ impl Settings {
                 rows: vec![
                     Row::new("Season rules", rules, update),
                     Row::new(
-                        "Look for new rules at startup",
+                        "Update rules at startup",
                         "",
                         toggle("check-startup", check, |s, on| s.check_updates_on_startup = on),
                     ),
@@ -196,8 +196,8 @@ impl Settings {
             Group {
                 title: "Backups",
                 rows: vec![Row::wide(
-                    "Backups of the settings",
-                    "Made when Tora starts and when something changed, at most once an hour. The newest 20 are kept.",
+                    "Settings backups",
+                    "Made at startup and after changes. The last 20 are kept.",
                     list,
                 )],
             },

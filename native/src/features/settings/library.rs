@@ -106,8 +106,8 @@ fn folder_row(f: &LibraryFolder, since: Option<i64>, cx: &App) -> Div {
         )
         .child(button(("remove-folder", id as u64), "trash", "Remove").text_color(c(ROSE_400)).on_click(move |_, window, cx| {
             ask(
-                "Remove this folder from the library?",
-                format!("{path} and its files stay on the disk; Tora only stops listing them."),
+                "Remove folder from library?",
+                format!("Tora stops listing {path}. Nothing is deleted from disk."),
                 "Remove",
                 true,
                 move |cx| session::remove_folder(id, cx),
@@ -123,9 +123,9 @@ impl Settings {
         let used = Group {
             title: "Files",
             rows: vec![Row::new(
-                "Anime on this computer",
-                "Off, Tora is only a list: nothing about files, folders or playing them is shown.",
-                super::switch("library-on", "Anime on this computer", on, |on, cx| {
+                "Local library",
+                "Turn off to use Tora only as a list.",
+                super::switch("library-on", "Local library", on, |on, cx| {
                     prefs::edit(cx, |p| {
                         p.library = on;
                         p.columns.set_shown(crate::model::columns::Column::Ready, on);
@@ -177,7 +177,7 @@ impl Settings {
                         .text_size(px(12.5))
                         .text_color(c(TEXT_SECONDARY))
                         .child(icon("folder-plus").size(px(22.)).text_color(c(TEXT_MUTED)))
-                        .child("Add the folder your anime is in, or drop it here"),
+                        .child("Add or drop your anime folder here"),
                 )
             })
             .children(listed)
@@ -187,7 +187,7 @@ impl Settings {
                     .gap(px(8.))
                     .child(button("add-folder", "folder-plus", "Add folders…").on_click(|_, _, cx| browse(cx)))
                     .when(any_offline, |el| {
-                        el.child(button("retry", "refresh-cw", "Try the offline ones now").on_click(|_, _, cx| session::retry_offline(cx)))
+                        el.child(button("retry", "refresh-cw", "Retry offline folders").on_click(|_, _, cx| session::retry_offline(cx)))
                     }),
             );
         let scanning = store::activity_entity(cx).read(cx).scanning();
@@ -201,16 +201,16 @@ impl Settings {
             Group {
                 title: "Library",
                 rows: vec![
-                    Row::wide("Folders", "New, renamed and deleted files show up by themselves.", folders),
-                    Row::new("Rescan", "Reads every folder again and matches every file again.", rescan),
-                    Row::wide("Files", "Say which anime a file is when Tora doesn't know, or got it wrong.", files),
+                    Row::wide("Folders", "Changes show up automatically.", folders),
+                    Row::new("Rescan", "Reads and matches every file again.", rescan),
+                    Row::wide("Files", "Link files Tora didn't recognize or got wrong.", files),
                 ],
             },
             Group {
                 title: "Network folders",
                 rows: vec![Row::new(
                     "Scan network folders",
-                    "A network drive often doesn't say when its server changed something, so it is looked at this often.",
+                    "Network drives don't always report changes.",
                     segmented("network", every, &s.settings.library_network_rescan_minutes, |n, cx| {
                         session::change_settings(cx, |s| s.library_network_rescan_minutes = n)
                     }),

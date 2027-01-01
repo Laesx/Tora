@@ -104,7 +104,7 @@ impl Settings {
                     .on_click(move |_, window, cx| {
                         let tracker = tracker_label(&gone.tracker, cx);
                         let mut text = format!(
-                            "This deletes the account's list, history and settings from this computer. Your {tracker} list is not affected."
+                            "This deletes its list, history and settings here. Your {tracker} list stays."
                         );
                         if gone.unsent > 0 {
                             text += &format!(
@@ -149,7 +149,7 @@ impl Settings {
         let mut accounts = s.accounts.clone();
         accounts.sort_by_key(|a| !a.active);
         let list = div().flex().flex_col().children(accounts.iter().map(|a| Self::account(a, cx))).when(accounts.is_empty(), |el| {
-            el.child(div().text_size(px(12.)).text_color(c(TEXT_MUTED)).child("No account yet: the list only lives on this computer."))
+            el.child(div().text_size(px(12.)).text_color(c(TEXT_MUTED)).child("Not signed in. Your list is only on this computer."))
         });
         let trackers: Vec<TrackerDescriptor> = store::core(cx).trackers.descriptors();
         let waiting = s.signing_in.clone();
@@ -170,7 +170,7 @@ impl Settings {
                     Row::wide("Accounts", "Each account keeps its own list and history on this computer.", list),
                     Row::new(
                         "Add an account",
-                        "Signs in with the account your browser is signed in to: sign out there first to add another.",
+                        "Uses the account in your browser. Sign out there to add another.",
                         add,
                     ),
                 ],
@@ -180,10 +180,10 @@ impl Settings {
                 rows: vec![
                     Row::new(
                         "Score format",
-                        format!("Comes from your {tracker} account; it is changed there and follows with the next sync."),
+                        format!("Set in your {tracker} account."),
                         div().flex_none().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(example),
                     ),
-                    Row::wide("What each tracker supports", "What the tracker in use lacks is hidden or turned off.", support(&trackers)),
+                    Row::wide("What each tracker supports", "Missing features are hidden.", support(&trackers)),
                 ],
             },
         ];
@@ -224,23 +224,23 @@ impl Settings {
         };
         rows.push(Row::wide(
             "Imported history",
-            format!("What you watched before Tora, from your activity on {tracker}. It stays on this computer and is never sent anywhere."),
+            format!("Your past {tracker} activity, kept on this computer."),
             control,
         ));
         if done {
             rows.push(Row::new(
                 "Keep it updated",
-                format!("Adds what you mark as watched elsewhere, after each sync with {tracker}."),
+                format!("Adds new activity after each sync."),
                 super::playback::toggle("keep-history", keep, |s, on| s.anilist_history_enabled = on),
             ));
         }
         if r.has_import() && !r.status.active {
             let delete = button("history-delete", "trash", "Delete").text_color(c(ROSE_400)).on_click(move |_, window, cx| {
-                let title = "Delete the imported history?";
-                let text = format!("Your activity on {tracker} and what Tora logged itself stay as they are.");
+                let title = "Delete imported history?";
+                let text = format!("Your {tracker} activity and Tora's own history stay.");
                 ask(title, text, "Delete", true, records::clear, window, cx);
             });
-            rows.push(Row::new("Delete the imported history", "It can be imported again.", delete));
+            rows.push(Row::new("Delete imported history", "It can be imported again.", delete));
         }
         Some(Group { title: "History", rows })
     }

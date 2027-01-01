@@ -63,7 +63,7 @@ impl Render for Banner {
             } else {
                 update_badge(&s, cx)
             })
-            .child(icon_button("hide-banner", "x", "Hide until something else plays").on_click(|_, _, cx| {
+            .child(icon_button("hide-banner", "x", "Hide for now").on_click(|_, _, cx| {
                 cx.stop_propagation();
                 playing::hide(cx)
             }))

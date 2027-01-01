@@ -268,7 +268,7 @@ impl Toolbar {
                     }),
             )
             .when(on, |el| {
-                el.child(small_button("clear-filters", "x", "Clear the filters", false).on_click(|_, _, cx| {
+                el.child(small_button("clear-filters", "x", "Clear filters", false).on_click(|_, _, cx| {
                     list::show(cx, |v| v.filters = Filters::default())
                 }))
             })
@@ -308,7 +308,7 @@ impl Toolbar {
                 }),
             )
             .child(
-                small_button("group", "list-tree", "Group by status (All Anime and custom lists)", groups && sort.group)
+                small_button("group", "list-tree", "Group by status", groups && sort.group)
                     .when(!groups, |el| el.opacity(0.4))
                     .when(groups, |el| {
                         el.on_click(|_, _, cx| {
@@ -377,7 +377,7 @@ impl Toolbar {
     }
 
     fn random(&self) -> impl IntoElement {
-        small_button("random", "shuffle", "Open a random anime of those shown", false).on_click(|_, _, cx| {
+        small_button("random", "shuffle", "Random anime", false).on_click(|_, _, cx| {
             let ids = store::list(cx).shown_ids();
             if !ids.is_empty() {
                 let id = ids[crate::model::dates::random(ids.len())];
@@ -527,14 +527,14 @@ fn lists_panel(toolbar: &Entity<Toolbar>, cx: &mut App) -> gpui::Div {
                     close_a(cx);
                 })
                 .when(can_edit, |el| {
-                    el.child(row_button(format!("rename-{list}"), "pencil", "Rename the list").on_click(
+                    el.child(row_button(format!("rename-{list}"), "pencil", "Rename list").on_click(
                         move |_, window, cx| {
                             cx.stop_propagation();
                             close_b(cx);
                             name_list(Some(renamed.clone()), window, cx);
                         },
                     ))
-                    .child(row_button(format!("delete-{list}"), "trash", "Delete the list").on_click(
+                    .child(row_button(format!("delete-{list}"), "trash", "Delete list").on_click(
                         move |_, window, cx| {
                             cx.stop_propagation();
                             close_c(cx);
@@ -559,7 +559,7 @@ fn lists_panel(toolbar: &Entity<Toolbar>, cx: &mut App) -> gpui::Div {
                     });
                     close(cx);
                 })
-                .child(row_button(format!("forget-{i}"), "trash", "Forget this smart list").on_click(move |_, _, cx| {
+                .child(row_button(format!("forget-{i}"), "trash", "Delete smart list").on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     prefs::edit(cx, |p| {
                         p.smart_lists.remove(i);
@@ -594,7 +594,7 @@ fn lists_panel(toolbar: &Entity<Toolbar>, cx: &mut App) -> gpui::Div {
             })
             .child(section("Smart lists"))
             .when(smart.is_empty(), |el| {
-                el.child(none("Pick some filters and save them: they stay up to date by themselves.".into()))
+                el.child(none("Save a set of filters to find it here.".into()))
             })
             .children(smart),
     )
@@ -622,7 +622,7 @@ fn name_list(old: Option<String>, window: &mut Window, cx: &mut App) {
             }
             let same = |n: &String| n.to_lowercase() == name.to_lowercase() && old.as_ref() != Some(n);
             if store::list(cx).list_names.iter().any(same) {
-                return Err("There is a list with this name already".into());
+                return Err("That name is taken".into());
             }
             list::edit_list(
                 match &old {
@@ -641,8 +641,8 @@ fn name_list(old: Option<String>, window: &mut Window, cx: &mut App) {
 fn delete_list(name: String, count: usize, window: &mut Window, cx: &mut App) {
     let tracker = session(cx).tracker_name();
     ask(
-        format!("Delete the list {name}?"),
-        format!("It is deleted on {tracker} too, and this can't be undone. Its {count} anime stay on your list."),
+        format!("Delete {name}?"),
+        format!("It is also deleted on {tracker}, and this can't be undone. Its {count} anime stay on your list."),
         "Delete",
         true,
         move |cx| list::edit_list(ListEdit::Delete(name.clone()), cx),
@@ -716,7 +716,7 @@ fn filters_panel(years: &[Entity<InputState>; 2], cx: &mut App) -> gpui::Div {
                 .child(section("Season year", div().flex().items_center().gap(px(8.)).child(year(0)).child("–").child(year(1))))
                 .child(section("My score", row().children(mine)))
                 .child(section("Average score", row().children(average)))
-                .child(section("Genres (all of them)", row().children(genres))),
+                .child(section("Genres (match all)", row().children(genres))),
         )
         .child(
             div()
@@ -741,9 +741,9 @@ fn save_smart(window: &mut Window, cx: &mut App) {
     let format = session(cx).score_format;
     let chips = filters.chips(|s| format.label_of(s));
     let question = Prompt {
-        hint: "It shows every anime on your list that matches, now and later.".into(),
+        hint: "Updates as your list changes.".into(),
         value: chips.iter().take(3).cloned().collect::<Vec<_>>().join(", "),
-        ..Prompt::new("Save the filters as a smart list", "Save")
+        ..Prompt::new("Save as smart list", "Save")
     };
     prompt(
         question,

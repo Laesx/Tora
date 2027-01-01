@@ -16,7 +16,7 @@ use crate::model::episodes::total_label;
 use crate::model::format::{countdown, plural};
 use crate::model::navigation::Sheet;
 use crate::model::status::{status_label, Status};
-use crate::store::{actions, list, nav, session};
+use crate::store::{self, actions, list, nav, session};
 use crate::ui::covers::{optimized_cover_url, paint_cover, Cover};
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, open_link, tip};
@@ -82,7 +82,7 @@ pub fn button(id: &'static str, name: &'static str, label: impl Into<SharedStrin
         .child(label)
 }
 
-fn lerp(a: Bounds<Pixels>, b: Bounds<Pixels>, t: f32) -> Bounds<Pixels> {
+pub fn lerp(a: Bounds<Pixels>, b: Bounds<Pixels>, t: f32) -> Bounds<Pixels> {
     let l = |a: Pixels, b: Pixels| a + (b - a) * t;
     Bounds::new(
         gpui::point(l(a.origin.x, b.origin.x), l(a.origin.y, b.origin.y)),
@@ -107,11 +107,15 @@ impl AnimePage {
         }
         let behind = a.cover_color.as_deref().and_then(parse_hex).map_or(c(BG_TERTIARY), |hex| ca(hex, 0.35));
         let corners = Corners::all(px(12.));
-        let picture = image.map(|image| {
+        // It flies back to its card
+        let gone = self.left && store::nav(cx).landing.as_ref().is_some_and(|l| l.id == a.id && l.to.get().is_some());
+        let cover_at = self.cover_at.clone();
+        let picture = image.filter(|_| !gone).map(|image| {
             let paint = canvas(
                 |_, _, _| (),
                 move |b, _, window, _| {
                     let b = glide.map_or(b, |(from, t)| lerp(from, b, t));
+                    cover_at.set(Some(b));
                     paint_cover(b, &image, corners, 1., window)
                 },
             )
@@ -132,7 +136,7 @@ impl AnimePage {
             .w(px(COVER_W))
             .h(px(COVER_H))
             .rounded(px(12.))
-            .when(glide.is_none(), |el| el.bg(behind).shadow_lg())
+            .when(glide.is_none() && !gone, |el| el.bg(behind).shadow_lg())
             .cursor_pointer()
             .children(picture)
             .children(airing_dot(a, 11., &Style::now(cx)).map(|d| div().absolute().top(px(8.)).left(px(8.)).child(d)))
@@ -318,7 +322,7 @@ impl AnimePage {
         if relations.is_some_and(|r| r.iter().any(|r| r.media_type == "ANIME")) {
             buttons.push(
                 button("saga", "network", "Saga", false)
-                    .tooltip(tip("The whole franchise as a graph"))
+                    .tooltip(tip("Everything in this franchise"))
                     .on_click(move |_, _, cx| nav::open_sheet(Sheet::Saga(id), cx))
                     .into_any_element(),
             );
@@ -326,14 +330,14 @@ impl AnimePage {
         if in_list && crate::store::prefs(cx).torrents {
             buttons.push(
                 button("torrents", "download", "Torrents", false)
-                    .tooltip(tip("Look for its releases"))
+                    .tooltip(tip("Search torrents"))
                     .on_click(move |_, _, cx| nav::search_torrents(id, cx))
                     .into_any_element(),
             );
         }
         if in_list {
             buttons.push(
-                button("details", "panel-right-open", "Details and editing", false)
+                button("details", "panel-right-open", "Open details", false)
                     .on_click(move |_, _, cx| nav::open_drawer(id, cx))
                     .into_any_element(),
             );

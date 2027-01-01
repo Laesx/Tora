@@ -263,7 +263,7 @@ impl Panels {
                 crate::ui::widgets::chip(SharedString::from(format!("genre-{genre}")), genre.clone(), false)
                     .h(px(24.))
                     .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new("Show every anime of this genre on your list").build(window, cx)
+                        gpui_component::tooltip::Tooltip::new("Show this genre on your list").build(window, cx)
                     })
                     .on_click(move |_, _, cx| {
                         nav::to_list(cx);

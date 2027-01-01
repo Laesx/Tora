@@ -89,6 +89,15 @@ pub fn cover_place(l: &Layout) -> (f32, f32, f32) {
     }
 }
 
+/// The cover's, in its card.
+pub fn corners(mode: Mode) -> Corners<Pixels> {
+    match mode {
+        Mode::Grid => Corners { top_left: px(15.), top_right: px(15.), bottom_left: px(0.), bottom_right: px(0.) },
+        Mode::Compact => Corners::all(px(12.)),
+        Mode::Table => Corners::all(px(5.)),
+    }
+}
+
 /// Green while it airs, red before it does.
 pub fn airing_dot(a: &AnimeEntry, size: f32, style: &Style) -> Option<Stateful<Div>> {
     let (color, label) = match a.airing_status.as_str() {
@@ -107,7 +116,7 @@ pub fn airing_dot(a: &AnimeEntry, size: f32, style: &Style) -> Option<Stateful<D
 
 /// Changes the tracker doesn't have yet.
 fn pending_dot(a: &AnimeEntry, size: f32) -> Option<Stateful<Div>> {
-    a.sync_pending.then(|| dot(("pending", a.id as u64), AMBER_400, size, "Waiting to be sent to the tracker".into()))
+    a.sync_pending.then(|| dot(("pending", a.id as u64), AMBER_400, size, "Not synced yet".into()))
 }
 
 fn dot(id: (&'static str, u64), color: u32, size: f32, label: String) -> Stateful<Div> {
@@ -174,7 +183,7 @@ pub fn progress_bar(f: &Face, width: f32, height: f32, radius: f32) -> Stateful<
 pub fn step_button(a: &AnimeEntry, delta: i32, on_cover: bool) -> Stateful<Div> {
     let id = a.id;
     let off = if delta < 0 { a.user_progress == 0 } else { a.episodes.is_some_and(|total| a.user_progress >= total) };
-    let (name, label) = if delta < 0 { ("minus", "One episode back") } else { ("plus", "Watched one more episode") };
+    let (name, label) = if delta < 0 { ("minus", "−1 episode") } else { ("plus", "+1 episode") };
     div()
         .id((name, id as u64))
         .role(gpui::Role::Button)
@@ -286,7 +295,7 @@ pub fn poster(f: Face, l: &Layout) -> AnyElement {
     let steps = if f.selected { 1. } else { f.hover };
     let bar = progress_bar(&f, l.card_w - 2., 10., 0.);
     let text = title_color(&f);
-    let corners = Corners { top_left: px(15.), top_right: px(15.), bottom_left: px(0.), bottom_right: px(0.) };
+    let corners = corners(Mode::Grid);
     let (now, zoom) = (f.style.now, 1. + 0.045 * f.hover);
     let dots = [airing_dot(a, 10., f.style)].into_iter().flatten();
     let marks = div()
@@ -402,7 +411,7 @@ fn dotted(parts: Vec<AnyElement>) -> Div {
 pub fn compact(f: Face, l: &Layout) -> AnyElement {
     let a = f.a;
     let title = f.style.titles.title(a).to_string();
-    let corners = Corners::all(px(12.));
+    let corners = corners(Mode::Compact);
     let text_w = l.card_w - 28. - 80. - 16. - 2.;
     let bar = progress_bar(&f, text_w - 48., 10., 5.);
     let mut first: Vec<AnyElement> = Vec::new();
@@ -591,7 +600,7 @@ pub fn row(
                     .items_center()
                     .gap(px(12.))
                     .child(
-                        cover_box(a, cover, Corners::all(px(5.)), 1.).flex_none().w(px(29.)).h(px(41.)).children(
+                        cover_box(a, cover, corners(Mode::Table), 1.).flex_none().w(px(29.)).h(px(41.)).children(
                             airing_dot(a, 8., f.style)
                                 .map(|d| div().absolute().top(px(3.)).left(px(3.)).child(d)),
                         ),

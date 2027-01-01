@@ -128,7 +128,7 @@ pub fn toggle_detection(cx: &mut App) {
     // The settings come back as an event
     run(cx, |core| async move { core.toggle_detection().await }, |result, cx| {
         if let Err(e) = result {
-            toast(cx, Tone::Error, format!("Player detection could not be changed: {e}"));
+            toast(cx, Tone::Error, format!("Couldn't change player detection: {e}"));
         }
     });
 }

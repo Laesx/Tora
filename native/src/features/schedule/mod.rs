@@ -157,7 +157,7 @@ impl Schedule {
                         Err(e) => {
                             let e = crate::model::format::unreachable(&e).unwrap_or(e);
                             if this.week.as_ref().is_some_and(|w| w.from == from) {
-                                store::toast(cx, Tone::Error, format!("The schedule could not be refreshed: {e}"));
+                                store::toast(cx, Tone::Error, format!("Refresh failed: {e}"));
                             } else {
                                 this.week = None;
                                 this.error = Some(e);
@@ -217,7 +217,7 @@ impl Schedule {
             .flex_wrap()
             .items_center()
             .gap(px(8.))
-            .child(icon_button("week-before", "chevron-left", "The week before").size(px(30.)).on_click(|_, _, cx| turn(-1, cx)))
+            .child(icon_button("week-before", "chevron-left", "Previous week").size(px(30.)).on_click(|_, _, cx| turn(-1, cx)))
             .child(
                 div()
                     .min_w(px(150.))
@@ -233,7 +233,7 @@ impl Schedule {
                     )
                     .child(div().text_size(px(10.5)).line_height(px(13.)).text_color(c(TEXT_MUTED)).child(name)),
             )
-            .child(icon_button("week-after", "chevron-right", "The week after").size(px(30.)).on_click(|_, _, cx| turn(1, cx)))
+            .child(icon_button("week-after", "chevron-right", "Following week").size(px(30.)).on_click(|_, _, cx| turn(1, cx)))
             .when(week != 0, |el| {
                 el.child(chip("this-week", "This week", false).role(gpui::Role::Button).on_click(|_, _, cx| nav::alter(|p| p.week = 0, cx)))
             })
@@ -307,7 +307,7 @@ impl Schedule {
             .items_center()
             .gap(px(6.))
             .child(
-                chip("only-watching", "Only what I'm watching", p.watching)
+                chip("only-watching", "Only watching", p.watching)
                     .role(gpui::Role::CheckBox)
                     .aria_selected(p.watching)
                     .on_click(move |_, _, cx| prefs::edit(cx, |s| s.schedule.watching = !p.watching)),
@@ -614,7 +614,7 @@ impl Schedule {
 
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         if let Some(error) = &self.error {
-            return empty("cloud-off", "The schedule could not be loaded", error.clone())
+            return empty("cloud-off", "Couldn't load the schedule", error.clone())
                 .child(text_button("retry", "Try again").on_click(cx.listener(|this, _, _, cx| {
                     this.error = None;
                     this.load(true, cx)
@@ -622,7 +622,7 @@ impl Schedule {
                 .into_any_element();
         }
         if self.week.is_none() {
-            return empty("calendar-days", "Loading the week", "").into_any_element();
+            return empty("calendar-days", "Loading schedule", "").into_any_element();
         }
         let monday = Self::monday(cx);
         let current = self.week.as_ref().is_some_and(|w| w.from == schedule::bounds(monday).0);
@@ -631,9 +631,9 @@ impl Schedule {
             let p = &store::prefs(cx).schedule;
             let (title, hint): (&str, SharedString) = match (scoped > 0, p.all) {
                 (true, _) => ("Nothing matches the filters", "Show more formats or countries to see more.".into()),
-                (_, true) => ("Nothing is announced for this week", "Schedules are known a few weeks ahead.".into()),
-                _ if p.watching => ("Nothing you're watching airs this week", "What you plan to watch may.".into()),
-                _ => ("Nothing on your list airs this week", "Look at everything that airs to find something.".into()),
+                (_, true) => ("Nothing announced yet", "Schedules are known a few weeks ahead.".into()),
+                _ if p.watching => ("Nothing you're watching airs this week", "Your planned anime might.".into()),
+                _ => ("Nothing on your list airs this week", "Show all anime to see what airs.".into()),
             };
             let all = p.all;
             return empty("calendar-days", title, hint)

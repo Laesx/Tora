@@ -101,10 +101,10 @@ pub fn load(cx: &mut App) {
                 edit(cx, |s| s.score_format = ScoreFormat::parse(&format));
                 set_library_status(status, cx);
                 if recovered {
-                    toast(cx, Tone::Error, "The settings could not be read: the defaults are in use");
+                    toast(cx, Tone::Error, "Couldn't read your settings. Using the defaults");
                 }
             }
-            Err(e) => toast(cx, Tone::Error, format!("The settings could not be loaded: {e}")),
+            Err(e) => toast(cx, Tone::Error, format!("Couldn't load the settings: {e}")),
         },
     );
     reload_tracker(cx);
@@ -176,7 +176,7 @@ pub fn change_settings(cx: &mut App, change: impl FnOnce(&mut AppSettings)) {
     set_settings(settings.clone(), cx);
     run(cx, |core| async move { core.save_settings(settings).await }, |saved, cx| {
         if let Err(e) = saved {
-            toast(cx, Tone::Error, format!("The settings could not be saved: {e}"));
+            toast(cx, Tone::Error, format!("Couldn't save the settings: {e}"));
         }
     });
 }
@@ -244,7 +244,7 @@ pub fn switch_account(account: &StoredAccount, cx: &mut App) {
         run(cx, |core| async move { core.switch_account(&tracker, user_id).await }, |switched, cx| {
             edit(cx, |s| s.switching = None);
             if let Err(e) = switched {
-                toast(cx, Tone::Error, format!("The account could not be switched: {e}"));
+                toast(cx, Tone::Error, format!("Couldn't switch accounts: {e}"));
             }
             reload_accounts(cx);
         })
@@ -274,7 +274,7 @@ pub fn remove_account(account: &StoredAccount, cx: &mut App) {
     run(cx, |core| async move { core.blocking(move |db| db.remove_stored_account(&owner)).await }, move |r, cx| {
         match r {
             Ok(_) => toast(cx, Tone::Success, format!("Removed {name} from this computer")),
-            Err(e) => toast(cx, Tone::Error, format!("{name} could not be removed: {e}")),
+            Err(e) => toast(cx, Tone::Error, format!("Couldn't remove {name}: {e}")),
         }
         reload_accounts(cx);
     });
@@ -295,7 +295,7 @@ pub fn tracker_label(id: &str, cx: &App) -> String {
 pub fn rescan(cx: &mut App) {
     if super::session(cx).folders.is_empty() {
         let open = |cx: &mut App| super::nav::open_settings(crate::features::settings::LIBRARY, cx);
-        return super::toast_with(cx, "There are no library folders to scan yet", "Add one", open);
+        return super::toast_with(cx, "No library folders to scan yet", "Add one", open);
     }
     super::activity::reveal_scan(cx);
     run(cx, |core| async move { core.scan_library().await }, |_, cx| reload_folders(cx));
@@ -322,7 +322,7 @@ pub fn add_folders(paths: Vec<String>, cx: &mut App) {
         }
         Err(e) => {
             reload_folders(cx);
-            toast(cx, Tone::Error, format!("The folder could not be added: {e}"));
+            toast(cx, Tone::Error, format!("Couldn't add the folder: {e}"));
         }
     });
 }
@@ -333,7 +333,7 @@ pub fn remove_folder(id: i64, cx: &mut App) {
             edit(cx, |s| s.folders = folders);
             super::list::load(cx);
         }
-        Err(e) => toast(cx, Tone::Error, format!("The folder could not be removed: {e}")),
+        Err(e) => toast(cx, Tone::Error, format!("Couldn't remove the folder: {e}")),
     });
 }
 

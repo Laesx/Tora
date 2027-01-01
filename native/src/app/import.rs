@@ -80,7 +80,7 @@ fn copy_db(source: &Path, target: &Path) -> Result<(), String> {
             Err(e) => problem = e.to_string(),
         }
     }
-    Err(format!("The library could not be copied ({problem}). Close Tora and try again."))
+    Err(format!("Couldn't copy the library ({problem}). Close Tora and try again."))
 }
 
 fn has_table(conn: &Connection, table: &str) -> rusqlite::Result<bool> {

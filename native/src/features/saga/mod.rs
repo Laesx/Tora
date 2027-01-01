@@ -785,7 +785,7 @@ const LEGEND: [(Option<SagaLinkKind>, &str); 6] = [
     (Some(SagaLinkKind::Summary), "Summary, compilation"),
     (Some(SagaLinkKind::Alternative), "Alternative version"),
     (Some(SagaLinkKind::Weak), "Spin-off, other, same characters"),
-    (None, "Next in order, without a direct link"),
+    (None, "Next, not directly linked"),
 ];
 
 /// A panel floating over the board.
@@ -949,11 +949,11 @@ impl SagaView {
         let graph = self.graph()?;
         let tracker = session(cx).tracker_name();
         let (text, button) = if graph.error.is_some() || self.error.is_some() {
-            (format!("{tracker} can't be reached: this is what was stored."), Some("Retry"))
+            (format!("{tracker} can't be reached. Showing saved data."), Some("Retry"))
         } else if graph.more && !self.loading {
             ("Part of this saga isn't loaded yet.".to_string(), Some("Load more"))
         } else if graph.unwalked > 0 {
-            (format!("{} more linked anime are left out.", graph.unwalked), None)
+            (format!("{} more anime not shown.", graph.unwalked), None)
         } else {
             return None;
         };
@@ -1054,7 +1054,7 @@ impl Render for SagaView {
                     .items_center()
                     .gap(px(12.))
                     .child(icon("triangle-alert").size(px(24.)).text_color(c(AMBER_400)))
-                    .child(if error.is_empty() { "The saga could not be loaded.".to_string() } else { error })
+                    .child(if error.is_empty() { "Couldn't load the saga.".to_string() } else { error })
                     .child(text_button("saga-retry", "Try again").on_click(cx.listener(|this, _, _, cx| this.again(false, cx))))
             };
             div()
@@ -1085,10 +1085,10 @@ impl Render for SagaView {
                 icon_button("zoom-in", "plus", "Zoom in").on_click(cx.listener(|this, _, _, cx| this.zoom_at(1.2, None, cx))),
             )
             .child(
-                icon_button("zoom-fit", "maximize-2", "Fit the window").on_click(cx.listener(|this, _, _, cx| this.fit(cx))),
+                icon_button("zoom-fit", "maximize-2", "Fit to window").on_click(cx.listener(|this, _, _, cx| this.fit(cx))),
             )
             .child(
-                icon_button("zoom-root", "crosshair", "Back to the anime you came from")
+                icon_button("zoom-root", "crosshair", "Back to your anime")
                     .on_click(cx.listener(|this, _, _, cx| this.center(this.scale.target().max(0.6), cx))),
             )
             .child(

@@ -42,6 +42,8 @@ pub enum FieldEvent {
 }
 
 pub struct Field {
+    /// A cover flying back here from its page: its card waits for it
+    landing: Option<nav::Landing>,
     tab: Tab,
     focus: FocusHandle,
     covers: Entity<CoverCache>,
@@ -86,7 +88,16 @@ pub struct Shown {
 impl Field {
     pub fn new(tab: Tab, triage: bool, cx: &mut Context<Self>) -> Self {
         store::follow(&[Store::List, Store::Session, Store::Prefs], cx);
+        cx.observe(&store::nav_entity(cx), |this, nav, cx| {
+            let landing = nav.read(cx).landing.clone();
+            if this.landing.is_some() || landing.is_some() {
+                this.landing = landing;
+                cx.notify();
+            }
+        })
+        .detach();
         Self {
+            landing: None,
             tab,
             focus: cx.focus_handle(),
             covers: covers::shared(cx),
@@ -197,25 +208,31 @@ impl Field {
 
     /// Its cover glides from the card into its page.
     fn open_anime(&mut self, id: i64, other: bool, cx: &mut Context<Self>) {
-        let place = self.layout.zip(self.rows.line_of(|g, i| self.items[self.sections[g].items[i]].entry.id == id));
-        let from = place.and_then(|(layout, line)| {
-            let Kind::Cards(items) = &line.kind else { return None };
-            let col = items.clone().position(|i| self.items[self.sections[line.group].items[i]].entry.id == id)?;
-            let (w, h) = if self.extended { (EXTENDED_COVER, EXTENDED_HEIGHT - 2.) } else { (layout.card_w - 2., layout.cover_h) };
-            let origin = self.scroller.handle.bounds().origin + self.scroller.handle.offset();
-            let at = origin + point(px(layout.x(col) + 1.), px(line.top + 1.));
-            Some(gpui::Bounds::new(at, gpui::size(px(w), px(h))))
-        });
-        match from.zip(self.get(id)) {
-            Some((from, a)) => {
+        match self.cover_of(id).zip(self.get(id)) {
+            Some((spot, a)) => {
                 let image = self.covers.read(cx).ready(&optimized_cover_url(&a.entry.cover_image, true));
-                nav::open_anime_from(nav::Glide { id, from, image }, other, cx)
+                nav::open_anime_from(nav::Glide { id, from: spot.cover, image }, other, cx)
             }
             None => nav::open_anime(id, other, cx),
         }
     }
 
+    /// Where the cover of an anime's card is on screen.
+    fn cover_of(&self, id: i64) -> Option<nav::Spot> {
+        let (layout, line) = self.layout.zip(self.rows.line_of(|g, i| self.items[self.sections[g].items[i]].entry.id == id))?;
+        let Kind::Cards(items) = &line.kind else { return None };
+        let col = items.clone().position(|i| self.items[self.sections[line.group].items[i]].entry.id == id)?;
+        let (w, h) = if self.extended { (EXTENDED_COVER, EXTENDED_HEIGHT - 2.) } else { (layout.card_w - 2., layout.cover_h) };
+        let within = self.scroller.handle.bounds();
+        let at = within.origin + self.scroller.handle.offset() + point(px(layout.x(col) + 1.), px(line.top + 1.));
+        let cover = gpui::Bounds::new(at, gpui::size(px(w), px(h)));
+        Some(nav::Spot { cover, corners: cards::corners(self.extended), within })
+    }
+
     fn open_selected(&mut self, other: bool, cx: &mut Context<Self>) {
+        if other && nav::close_other(cx) {
+            return;
+        }
         if let Some(id) = self.selection.cursor() {
             self.open_anime(id, other, cx);
         }
@@ -402,7 +419,11 @@ impl Render for Field {
             for (col, item) in of_line.into_iter().enumerate() {
                 let a = &items[item];
                 let url = optimized_cover_url(&a.entry.cover_image, true);
-                let cover = self.covers.update(cx, |covers, cx| covers.cover(&url, window, cx));
+                let mut cover = self.covers.update(cx, |covers, cx| covers.cover(&url, window, cx));
+                if let Some(landing) = self.landing.as_ref().filter(|l| l.id == a.entry.id) {
+                    landing.to.set(self.cover_of(a.entry.id).filter(nav::Spot::seen));
+                    cover.image = None;
+                }
                 moving |= cover.image.is_some() && cover.alpha < 1.;
                 let at = point(layout.x(col), line.top);
                 let card = self.card(a, cover, at, &layout, &style, cx).into_any_element();

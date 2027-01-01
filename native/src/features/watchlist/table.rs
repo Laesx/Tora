@@ -85,7 +85,7 @@ fn choose(at: Point<Pixels>, window: &mut Window, cx: &mut gpui::App) {
             );
         }
         menu.separator().item(
-            PopupMenuItem::new("Reset the Table").on_click(|_, _, cx| prefs::edit(cx, |p| p.columns.reset())),
+            PopupMenuItem::new("Reset Table").on_click(|_, _, cx| prefs::edit(cx, |p| p.columns.reset())),
         )
     });
 }

@@ -181,7 +181,7 @@ fn priority(cx: &App) -> Div {
     let base = card(
         "arrow-up-to-line",
         "Release priority",
-        "For each new episode, the first rule that has a release picks it. Drag to change the order.",
+        "The first rule with a release wins. Drag to reorder.",
     );
     let Some(rules) = store::torrents(cx).rules.clone() else { return base };
     let tiers = rules.priority.tiers.iter().enumerate().map(|(i, t)| {
@@ -236,12 +236,12 @@ fn priority(cx: &App) -> Div {
                 edit_tier(PriorityTier { id: 0, query: String::new(), enabled: true }, window, cx)
             }))
             .child(div().flex_1())
-            .child(div().text_size(px(12.)).text_color(c(TEXT_SECONDARY)).child("When no rule has one, pick the best of the rest"))
+            .child(div().text_size(px(12.)).text_color(c(TEXT_SECONDARY)).child("Otherwise, pick the best of the rest"))
             .child(
                 Switch::new("fallback")
                     .small()
                     .checked(rules.priority.fallback_to_best)
-                    .accessibility_label("When no rule has one, pick the best of the rest")
+                    .accessibility_label("Otherwise, pick the best of the rest")
                     .on_change(|on, _, cx| {
                         let on = *on;
                         torrents::priority(cx, |p| p.fallback_to_best = on)
@@ -254,7 +254,7 @@ fn fansubs(cx: &App) -> Div {
     let base = card(
         "pin",
         "Release groups for one anime",
-        "Only these groups are used for the anime, the first one that has the episode. The priority above doesn't count for it.",
+        "Uses only these groups, in order, instead of the priority.",
     );
     let Some(rules) = store::torrents(cx).rules.clone() else { return base };
     let titles = store::session(cx).titles();
@@ -266,7 +266,7 @@ fn fansubs(cx: &App) -> Div {
             let (groups, count) = (f.groups.clone(), f.groups.len());
             chip(("group", (id as usize) * 100 + i), if i == 0 { g.clone() } else { format!("then {g}") }, i == 0)
                 .role(gpui::Role::Button)
-                .tooltip(tip("Change the order, or remove it"))
+                .tooltip(tip("Reorder or remove"))
                 .on_click(move |event, window, cx| {
                     let groups = groups.clone();
                     popup::open(event.position(), window, cx, move |menu, _, _| {
@@ -332,7 +332,7 @@ fn f_groups(id: i64, cx: &App) -> Vec<String> {
 }
 
 fn filters(cx: &App) -> Div {
-    let base = card("funnel", "Filters", "Hide releases, or always pick them, even if the list or the priority says otherwise.");
+    let base = card("funnel", "Filters", "Always hide or always pick certain releases.");
     let Some(rules) = store::torrents(cx).rules.clone() else { return base };
     let titles = store::session(cx).titles();
     let rows = rules.filters.iter().map(|f| {
@@ -372,7 +372,7 @@ fn filters(cx: &App) -> Div {
             .child(icon_button(("edit-filter", id as u64), "pencil", "Edit").on_click(move |_, window, cx| edit_filter(edited.clone(), window, cx)))
             .child(icon_button(("drop-filter", id as u64), "trash", "Delete").on_click(move |_, window, cx| {
                 let act = move |cx: &mut App| torrents::filters(cx, |all| all.retain(|f| f.id != id));
-                ask(format!("Delete “{name}”?"), "Its releases are treated like any other again.", "Delete", true, act, window, cx)
+                ask(format!("Delete “{name}”?"), "Its releases go back to normal.", "Delete", true, act, window, cx)
             }))
     });
     base.children(rows).when(rules.filters.is_empty(), |el| el.child(line("No filters yet."))).child(
@@ -391,7 +391,7 @@ fn filters(cx: &App) -> Div {
 }
 
 fn statuses(cx: &App) -> Div {
-    let base = card("list-filter", "Leave out by list status", "Releases of anime in these lists aren't shown, unless you search for the anime.");
+    let base = card("list-filter", "Leave out by list status", "Hides releases for these lists, except in searches.");
     let Some(rules) = store::torrents(cx).rules.clone() else { return base };
     let chips = Status::ALL.into_iter().map(|status| {
         let id = status.id();

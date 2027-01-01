@@ -74,7 +74,7 @@ pub fn start(cx: &mut App) {
     }
     run(cx, |core| async move { core.start_history_import().await }, |status, cx| match status {
         Ok(status) => edit(cx, |r| r.status = status),
-        Err(e) => toast(cx, Tone::Error, format!("The import could not start: {}", unreachable(&e).unwrap_or(e))),
+        Err(e) => toast(cx, Tone::Error, format!("Couldn't start the import: {}", unreachable(&e).unwrap_or(e))),
     });
 }
 
@@ -90,9 +90,9 @@ pub fn refresh(cx: &mut App) {
     run(cx, |core| async move { core.sync.refresh_history("asked").await }, |added, cx| {
         edit(cx, |r| r.refreshing = false);
         match added {
-            Ok(0) => toast(cx, Tone::Success, "The history is up to date"),
+            Ok(0) => toast(cx, Tone::Success, "History is up to date"),
             Ok(n) => toast(cx, Tone::Success, format!("{n} new from {}", session(cx).tracker_name())),
-            Err(e) => toast(cx, Tone::Error, format!("The history could not be updated: {}", unreachable(&e).unwrap_or(e))),
+            Err(e) => toast(cx, Tone::Error, format!("Couldn't update the history: {}", unreachable(&e).unwrap_or(e))),
         }
         load(cx);
     });
@@ -102,9 +102,9 @@ pub fn clear(cx: &mut App) {
     run(cx, |core| async move { core.sync.clear_history_import().await }, |result, cx| match result {
         Ok(()) => {
             session::change_settings(cx, |s| s.anilist_history_enabled = false);
-            toast(cx, Tone::Info, "The imported history is deleted");
+            toast(cx, Tone::Info, "Imported history deleted");
             load(cx);
         }
-        Err(e) => toast(cx, Tone::Error, format!("The imported history could not be deleted: {e}")),
+        Err(e) => toast(cx, Tone::Error, format!("Couldn't delete the imported history: {e}")),
     });
 }

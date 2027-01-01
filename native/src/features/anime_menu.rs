@@ -197,11 +197,11 @@ fn single(id: i64, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupM
             }))
         })
         .item(
-            item_with("plus", "Watched One More", hint("plus_one", cx), move |_, cx| list::step(id, 1, cx))
+            item_with("plus", "+1 Episode", hint("plus_one", cx), move |_, cx| list::step(id, 1, cx))
                 .disabled(finished),
         )
         .item(
-            item_with("minus", "One Episode Back", hint("minus_one", cx), move |_, cx| list::step(id, -1, cx))
+            item_with("minus", "−1 Episode", hint("minus_one", cx), move |_, cx| list::step(id, -1, cx))
                 .disabled(a.user_progress == 0),
         );
     if a.user_status == Status::Completed.id() {
@@ -214,7 +214,7 @@ fn single(id: i64, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupM
     menu = edits(vec![id], menu.separator(), window, cx);
     menu.separator()
         .item(item("maximize-2", "Open Page", move |_, cx| nav::open_sheet(Sheet::Anime(id), cx)))
-        .item(item_with("panel-right-open", "Details and Editing", hint(details_key, cx), move |_, cx| {
+        .item(item_with("panel-right-open", "Open Details", hint(details_key, cx), move |_, cx| {
             nav::open_drawer(id, cx)
         }))
         .item(item("network", "View Saga", move |_, cx| nav::open_sheet(Sheet::Saga(id), cx)))
@@ -242,9 +242,9 @@ fn several(ids: Vec<i64>, menu: PopupMenu, window: &mut Window, cx: &mut Context
     let all = ids.clone();
     let menu = menu
         .label(list::selection_summary(&ids, cx))
-        .item(item("plus", "Watched One More", step(1)))
-        .item(item("minus", "One Episode Back", step(-1)))
-        .item(item("circle-check-big", "Watched All Episodes", move |_, cx| {
+        .item(item("plus", "+1 Episode", step(1)))
+        .item(item("minus", "−1 Episode", step(-1)))
+        .item(item("circle-check-big", "Mark All Watched", move |_, cx| {
             let patch = BatchAnimeUpdatePatch {
                 user_status: Some(Status::Completed.id().into()),
                 mark_completed_progress: Some(true),
@@ -275,7 +275,7 @@ pub fn confirm_delete(ids: Vec<i64>, window: &mut Window, cx: &mut App) {
     };
     ask(
         format!("Delete {what}?"),
-        format!("This removes the progress, score, dates and notes from {where_}. Files on this computer stay."),
+        format!("This removes its progress, score, dates and notes from {where_}. Your files stay."),
         "Delete",
         true,
         move |cx| list::delete(ids.clone(), cx),
@@ -424,7 +424,7 @@ fn ask_progress(ids: Vec<i64>, window: &mut Window, cx: &mut App) {
         value: one.as_ref().map(|a| a.user_progress.to_string()).unwrap_or_default(),
         hint: match total {
             Some(total) => format!("Of {}.", plural(total as usize, "episode")),
-            None if one.is_none() => "Anime with fewer episodes are set to their last one.".into(),
+            None if one.is_none() => "Shorter anime stop at their last episode.".into(),
             None => String::new(),
         }
         .into(),
@@ -452,14 +452,14 @@ fn ask_notes(ids: Vec<i64>, window: &mut Window, cx: &mut App) {
     let question = Prompt {
         value: one.unwrap_or_default(),
         multi_line: true,
-        other: several.then_some("Add to the notes"),
-        ..Prompt::new(format!("Notes for {}", who(&ids, cx)), if several { "Replace the notes" } else { "Save" })
+        other: several.then_some("Add to notes"),
+        ..Prompt::new(format!("Notes for {}", who(&ids, cx)), if several { "Replace notes" } else { "Save" })
     };
     prompt(
         question,
         move |text, append, cx| {
             if append && text.trim().is_empty() {
-                return Err("There is nothing to add".into());
+                return Err("Nothing to add".into());
             }
             let patch = BatchAnimeUpdatePatch {
                 user_notes: Some(text.trim().to_string()),
@@ -510,7 +510,7 @@ fn ask_date(ids: Vec<i64>, which: Date, window: &mut Window, cx: &mut App) {
     let question = Prompt {
         value: now.map(|iso| style.iso(&iso)).unwrap_or_default(),
         placeholder: style.placeholder().into(),
-        hint: "Leave it empty to clear the date.".into(),
+        hint: "Leave empty to clear.".into(),
         ..Prompt::new(format!("{verb} {} on", who(&ids, cx)), "Save")
     };
     prompt(

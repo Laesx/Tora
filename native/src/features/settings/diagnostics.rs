@@ -114,7 +114,7 @@ impl Render for Parser {
             match (found.matched_anime_id, &found.matched_anime_title) {
                 (Some(id), Some(title)) => line
                     .child(cover(found.matched_cover_image.as_deref().unwrap_or_default(), 30., 42.))
-                    .child(div().text_color(c(TEXT_SECONDARY)).child("Your list calls it"))
+                    .child(div().text_color(c(TEXT_SECONDARY)).child("Matches"))
                     .child(
                         div()
                             .id("matched")
@@ -131,7 +131,7 @@ impl Render for Parser {
                                 nav::open_drawer(id, cx)
                             }),
                     ),
-                _ => line.text_color(c(AMBER_400)).child("It matches nothing on your list."),
+                _ => line.text_color(c(AMBER_400)).child("No match on your list."),
             }
         });
         div()
@@ -149,9 +149,9 @@ fn copy_log(cx: &mut App) {
     store::run(cx, |core| async move { core.recent_logs(LINES).await }, |text, cx| match text {
         Ok(text) => {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
-            toast(cx, Tone::Info, format!("The last {LINES} lines are copied"));
+            toast(cx, Tone::Info, format!("Copied the last {LINES} lines"));
         }
-        Err(e) => toast(cx, Tone::Error, format!("The log could not be read: {e}")),
+        Err(e) => toast(cx, Tone::Error, format!("Couldn't read the log: {e}")),
     });
 }
 
@@ -162,7 +162,7 @@ impl Settings {
         let log = div()
             .flex()
             .gap(px(8.))
-            .child(button("copy-log", "copy", "Copy the end of it").on_click(|_, _, cx| copy_log(cx)))
+            .child(button("copy-log", "copy", "Copy log").on_click(|_, _, cx| copy_log(cx)))
             .child(button("open-log", "folder-open", "Open").on_click({
                 let folder = folder.clone();
                 move |_, _, cx| store::actions::reveal(folder.clone(), cx)
@@ -171,8 +171,8 @@ impl Settings {
             Group {
                 title: "File names",
                 rows: vec![Row::wide(
-                    "Try a file name",
-                    "What Tora reads in it, and which anime of your list it belongs to.",
+                    "Test a file name",
+                    "See how Tora reads it and which anime it matches.",
                     self.parser.clone(),
                 )],
             },
@@ -182,13 +182,13 @@ impl Settings {
                     Row::new("Log", folder, log),
                     Row::new(
                         "Memory",
-                        "What Tora uses right now, as the system's monitor counts it.",
+                        "In use right now.",
                         div()
                             .flex()
                             .items_center()
                             .gap(px(12.))
                             .child(div().text_size(px(13.)).font_weight(FontWeight::BOLD).child(memory))
-                            .child(button("memory", "refresh-cw", "Look again").on_click(cx.listener(|this, _, _, cx| this.refresh_facts(cx)))),
+                            .child(button("memory", "refresh-cw", "Refresh").on_click(cx.listener(|this, _, _, cx| this.refresh_facts(cx)))),
                     ),
                 ],
             },
