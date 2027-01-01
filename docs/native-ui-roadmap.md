@@ -106,7 +106,7 @@ Every phase ends in a build you can try on both systems. Sizes are relative.
 - [x] Anime page: hero, info, synopsis, characters, staff, recommendations, history, collapsible sections. The cover glides in from the list.
 - [ ] Following on that page, with real people you follow. **Blocked: needs your account.** It is built, but signed out it is hidden, so it was never seen with data.
 - [x] Saga on real data: walk, expand, load more, formats, hover panel, legend, zoom.
-- [x] Now Playing: hero, countdown, manual update, link unmatched file, idle dashboard, banner, and a small window that stays on top.
+- [x] Now Playing: hero, countdown, manual update, link unmatched file, idle dashboard, banner, and a popup from the menu bar icon (Mac).
 - [x] Tray, minimize to tray, start with the computer, Discord, "new episode ready" notifications: built, and their settings and in-app parts were seen on the Mac.
 - [ ] The same for real: tray and start with Windows, Discord, notifications outside Tora. **Blocked: needs Windows, a running Discord and an installed app** (macOS only allows notifications from a bundled app, phase 7).
 - [x] Mac player detection, **prototype only**, off by default and labelled experimental: see "Mac / Linux media detection" below.
@@ -154,7 +154,7 @@ The real feature stays **out of this roadmap** and follows `media-detection.md`,
 | Combined filters (genre, year, format, score, on disk) saved as smart lists; poster size slider | 3 |
 | Palette edits directly ("score 8", "episode 5") and searches settings | 3, 6 |
 | Cover glides from the list into the anime page | 4 |
-| Small always-on-top Now Playing window; "new episode ready" notifications | 4 |
+| Menu bar popup on the Mac (it replaced a small always-on-top window); "new episode ready" notifications | 4 |
 | Screen reader support through the kit's AccessKit roles | every phase |
 
 **Not carried over:** browser guards, WebView2 crash recovery, accelerator key handling and the low-memory target. They only exist because of the webview.
@@ -237,7 +237,8 @@ Made without asking while phases 2 to 6 were built. Each one is cheap to change 
 
 **Menus and opening an anime**
 - The right-click menu's icons are colored, with each status in its own color, like the palette's.
-- Enter opens an anime the way Settings says, Space the other way.
+- Enter opens an anime the way Settings says, Space the other way. Space also closes the details or the page.
+- Closing an anime's page sends its cover back to its card, if the card is in sight and the page isn't scrolled past its cover.
 - Anime that aren't on your list have their own menu.
 
 **Saga**
@@ -245,7 +246,8 @@ Made without asking while phases 2 to 6 were built. Each one is cheap to change 
 - The prototype's `--tour` script is gone; the frame probe replaces it.
 
 **Now Playing, tray, notifications**
-- The banner's X hides it for that file only, and so does closing the small window.
+- The banner's X hides it for that file only.
+- On the Mac a left click on the menu bar icon opens a popup (what plays, its update, three to continue), a right click its menu. On Windows a left click still shows Tora.
 - A playing file without an episode number says so instead of counting down.
 - Something new playing doesn't switch the tab while Settings or the palette is open.
 - When macOS doesn't say which window is in front, the countdown goes on.
@@ -294,7 +296,7 @@ Everything that waits for you, old and new, in this order.
 7. **Details panel**: dates, notes, other names, folder, episodes of a long series, playing a file, middle-click play.
 8. **Palette** (Cmd+S): arrows to both ends of an anime's actions, "score 8", a setting's name.
 9. **Settings → Library**: add a real folder, copy a video in, rename a folder, eject an external disk or a network share, link an unknown file. Then turn the library off and on.
-10. **Settings → System**: the menu bar icon and its menu, start with the computer. Discord. Settings → Shortcuts: change one. Appearance: follow the system and switch macOS to light. About: restore a backup.
+10. **Settings → System**: the menu bar icon (left click: the popup, closing it with a second click, Esc or a click elsewhere, also with Tora in the background and on a second display; right click: the menu), start with the computer. Discord. Settings → Shortcuts: change one. Appearance: follow the system and switch macOS to light. About: restore a backup.
 
 ### On Windows
 

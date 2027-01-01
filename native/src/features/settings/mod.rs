@@ -133,7 +133,6 @@ pub const OPTIONS: &[Opt] = &[
     opt(Section::Playback, "Open Now Playing for known episodes", &["detection", "focus", "tab"]),
     opt(Section::Playback, "Open Now Playing for unknown files", &["detection", "focus", "tab", "link"]),
     opt(Section::Playback, "Players", &["detection", "mpv", "vlc", "mpc", "potplayer", "iina"]),
-    opt(Section::Playback, "Small playback window", &["mini player", "always on top", "picture in picture"]),
     opt(Section::Playback, "Show it on Discord", &["rich presence", "status"]),
     opt(Section::Playback, "Open episodes with", &["player", "mpv", "vlc", "app", "path"]),
     opt(Section::Playback, "Notify when the next episode is on disk", &["notification", "ready", "new episode"]),

@@ -55,6 +55,9 @@ impl Global for Tray {}
 
 enum Asked {
     Show,
+    /// The icon's place on the screen
+    #[cfg(target_os = "macos")]
+    Popover(gpui::Bounds<gpui::Pixels>),
     Detection,
     Quit,
 }
@@ -83,6 +86,13 @@ fn build(wishes: Wishes, cx: &mut App) -> anyhow::Result<Tray> {
         };
         let _ = menu_tx.unbounded_send(what);
     }));
+    #[cfg(target_os = "macos")]
+    TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
+        if let TrayIconEvent::Click { rect, button: MouseButton::Left, button_state: MouseButtonState::Down, .. } = e {
+            let _ = tx.unbounded_send(Asked::Popover(in_points(rect)));
+        }
+    }));
+    #[cfg(not(target_os = "macos"))]
     TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
         if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
             let _ = tx.unbounded_send(Asked::Show);
@@ -92,6 +102,8 @@ fn build(wishes: Wishes, cx: &mut App) -> anyhow::Result<Tray> {
         while let Some(what) = asked.next().await {
             cx.update(|cx| match what {
                 Asked::Show => window::show(cx),
+                #[cfg(target_os = "macos")]
+                Asked::Popover(icon) => crate::features::nowplaying::popover::toggle(icon, cx),
                 Asked::Detection => {
                     // The mark follows the setting, not the click
                     let tray = cx.global::<Tray>();
@@ -108,11 +120,23 @@ fn build(wishes: Wishes, cx: &mut App) -> anyhow::Result<Tray> {
         .with_icon(Icon::from_rgba(image.into_raw(), w, h)?)
         .with_tooltip(APP_NAME)
         .with_menu(Box::new(menu))
-        // A menu bar icon opens its menu on a click, a Windows one shows the app
-        .with_menu_on_left_click(cfg!(target_os = "macos"))
+        // A left click opens what plays on the Mac, and shows the app on Windows; the menu is on the right one
+        .with_menu_on_left_click(false)
         .build()?;
     icon.set_visible(wishes.icon)?;
     Ok(Tray { icon, now_playing, detection, label: None, wishes })
+}
+
+/// The icon's place in points. It comes in pixels without their scale, which its height tells: a menu bar is 22
+/// to 24 points high on a plain display, and up to 40 on one with a notch, which always has two pixels a point.
+#[cfg(target_os = "macos")]
+fn in_points(rect: tray_icon::Rect) -> gpui::Bounds<gpui::Pixels> {
+    let scale = if rect.size.height >= 40 { 2. } else { 1. };
+    let at = |v: f64| gpui::px((v / scale) as f32);
+    gpui::Bounds::new(
+        gpui::point(at(rect.position.x), at(rect.position.y)),
+        gpui::size(at(rect.size.width.into()), at(rect.size.height.into())),
+    )
 }
 
 /// Once the engine runs: the settings are read.
@@ -168,14 +192,17 @@ pub fn takes_minimized(cx: &App) -> bool {
     wishes(cx).is_some_and(|w| w.minimize)
 }
 
-/// A window is gone. Without the main one the app ends, unless it goes on here or in the Dock. The small
-/// playback window never keeps it alive.
+/// A window is gone. Without the main one the app ends, unless it goes on here or in the Dock. The menu bar's
+/// popup never keeps it alive.
 pub fn window_closed(id: WindowId, cx: &mut App) {
-    if store::main_window(cx).is_none_or(|w| w.window_id() != id) {
+    let main = store::main_window(cx).map(|w| w.window_id());
+    if main.is_none_or(|main| main == id) {
+        covers::shared(cx).update(cx, |covers, cx| covers.clear(cx));
+    }
+    if main != Some(id) {
         return;
     }
     store::set_window(None, cx);
-    covers::shared(cx).update(cx, |covers, cx| covers.clear(cx));
     if HIDES && !wishes(cx).is_some_and(|w| w.close || w.minimize) {
         cx.quit();
     }

@@ -71,10 +71,6 @@ pub struct Data {
     pub saga_hidden: Vec<String>,
     /// Tell when the next episode of an anime being watched is on disk
     pub notify_episodes: bool,
-    /// A small window over the others while something plays
-    pub mini_player: bool,
-    /// Where it is
-    pub mini_place: Option<(f32, f32)>,
     /// The custom list Continue watching is narrowed to
     pub continue_list: Option<String>,
     pub seasons: SeasonPrefs,
@@ -109,8 +105,6 @@ impl Default for Data {
             saga_order: Default::default(),
             saga_hidden: Vec::new(),
             notify_episodes: true,
-            mini_player: false,
-            mini_place: None,
             continue_list: None,
             seasons: SeasonPrefs::default(),
             schedule: SchedulePrefs::default(),

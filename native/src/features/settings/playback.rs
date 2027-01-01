@@ -97,7 +97,7 @@ impl Settings {
         let detecting = s.recognition_enabled;
         let mac = cfg!(target_os = "macos");
         let p = store::prefs(cx);
-        let (mini, told) = (p.mini_player, p.notify_episodes);
+        let told = p.notify_episodes;
         vec![
             Group {
                 title: "List updates",
@@ -160,11 +160,6 @@ impl Settings {
             Group {
                 title: "While playing",
                 rows: vec![
-                    Row::new(
-                        "Small playback window",
-                        "Stays over the other windows while something plays.",
-                        switch("mini-player", "Small playback window", mini, |on, cx| prefs::edit(cx, |p| p.mini_player = on)),
-                    ),
                     Row::new(
                         "Show it on Discord",
                         "“Watching …” with the cover and the episode.",

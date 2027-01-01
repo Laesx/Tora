@@ -175,7 +175,7 @@ Use the same window size for both. `native/mem.csv` is gitignored.
 - **Pictures need your own HTTP client.** `img(url)` loads nothing until the app supplies an `HttpClient`;
   `covers.rs` has one over `reqwest`.
 - **Decoded covers are kept forever by default** (limusic D51, still true in 0.3.0's source). `covers.rs`
-  has a cache of 96 pictures that drops the oldest from RAM and GPU. That it keeps memory flat on a real
+  has one bounded cache that drops the oldest from RAM and GPU. That it keeps memory flat on a real
   list was **not measured**.
 - **Clips are rectangles.** `overflow_hidden` ignores rounded corners, so a picture pokes out of a rounded
   card. `img` has to be rounded itself; plain backgrounds and gradients on top need the same. And
@@ -303,6 +303,23 @@ RAM here), so it can't be compared with the Windows figures above. This table is
 - In the tour's window at 286 MB, 100 MB was live heap (the grid's cache of 96 covers and up to 48 MB of downloads are
   the big bounded ones), 76 MB was free memory the allocator had not given back, and 59 MB was the window's own
   surfaces, there from the start.
+
+**A long session (1 January 2027).** The app in use had grown to 512 MB: about 300 decoded covers (100 MB) and 23
+banners (69 MB), because every screen had its own cache and none was ever emptied; the same pictures again as textures
+(86 MB); up to 48 MB of downloaded files; the window's three screen buffers (81 MB); the rest freed memory macOS's
+allocator kept. Now there is one cache of 32 MB, downloads are on disk, and big blocks bypass the allocator
+(`malloc_zone_pressure_relief` gave nothing back). The same scripted session, release build, 1700 x 1000 at 2x:
+
+| Step | Before | After |
+|---|---|---|
+| Started | 223 MB | 214 MB |
+| Four seasons scrolled | 411 MB | 209 MB |
+| Eight anime opened | 475 MB | 220 MB |
+| Back on the list | 596 MB | 241 MB |
+
+"Before" had allocation logging on, which adds some. The screen buffers (79 to 81 MB here) depend only on the window's
+size. A decoded picture is in memory twice, as bytes and as a texture: GPUI needs the bytes for its size, so they can't
+be dropped after the upload.
 
 ### The Tauri build on the Mac
 

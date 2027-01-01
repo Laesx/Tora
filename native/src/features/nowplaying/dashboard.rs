@@ -83,6 +83,11 @@ fn menu_of(id: i64, el: Stateful<Div>) -> Stateful<Div> {
     })
 }
 
+/// The custom list Continue watching is narrowed to.
+pub fn continue_list(cx: &App) -> Option<String> {
+    prefs(cx).continue_list.clone().filter(|name| list(cx).list_names.contains(name))
+}
+
 impl Dashboard {
     pub fn new(cx: &mut Context<Self>) -> Self {
         store::follow(&[Store::Session, Store::Prefs], cx);
@@ -214,10 +219,6 @@ impl Dashboard {
         menu_of(id, el)
     }
 
-    fn list_filter(cx: &App) -> Option<String> {
-        prefs(cx).continue_list.clone().filter(|name| list(cx).list_names.contains(name))
-    }
-
     fn filter_chip(now: Option<String>, cx: &App) -> Option<AnyElement> {
         let names = list(cx).list_names.clone();
         if names.is_empty() {
@@ -243,7 +244,7 @@ impl Dashboard {
     }
 
     fn continue_section(&self, width: f32, style: &Style, cx: &mut Context<Self>) -> Div {
-        let filter = Self::list_filter(cx);
+        let filter = continue_list(cx);
         let l = list(cx);
         let found = continue_watching(l.all(), style.library, style.now, |a| filter.as_ref().is_none_or(|name| l.membership(a.id).lists.contains(name)));
         let count = found.len();

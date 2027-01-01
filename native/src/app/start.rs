@@ -56,7 +56,6 @@ pub fn begin(cx: &mut App) {
                 store::init(core, rx, cx);
                 session::set_settings(settings.clone(), cx);
                 tray::init(&settings, cx);
-                crate::features::nowplaying::mini::init(cx);
                 restore_page(cx);
                 set_stage(Stage::Running, cx);
                 session::startup_scan(cx);

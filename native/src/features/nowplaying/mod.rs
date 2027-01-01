@@ -4,7 +4,8 @@
 pub mod banner;
 pub mod dashboard;
 mod link;
-pub mod mini;
+#[cfg(target_os = "macos")]
+pub mod popover;
 
 use std::time::Duration;
 
@@ -21,7 +22,7 @@ use crate::features::anime::AnimePage;
 use crate::model::dates::now_unix;
 use crate::model::episodes::total_label;
 use crate::model::playing::{clock, title, Update};
-use crate::store::{self, list, playing, prefs, session, Store};
+use crate::store::{self, list, playing, session, Store};
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, tip};
 use dashboard::Dashboard;
@@ -131,13 +132,6 @@ fn episode_line(episode: Option<u32>, total: Option<String>, progress: Option<u3
         }))
 }
 
-fn mini_button(cx: &App) -> Stateful<Div> {
-    let on = prefs(cx).mini_player;
-    button("mini", "picture-in-picture-2", if on { "Close small window" } else { "Small window" }, false)
-        .tooltip(tip("A small window that stays over the others while something plays"))
-        .on_click(|_, _, cx| mini::toggle(cx))
-}
-
 /// The playback in the hero of the anime page.
 pub fn slots(cx: &App) -> Slots {
     let Some(s) = store::playing(cx).session.as_ref() else { return Slots::default() };
@@ -154,7 +148,7 @@ pub fn slots(cx: &App) -> Slots {
     Slots {
         badges: badges(s, cx),
         line: Some(line.into_any_element()),
-        actions: Some(vec![relink.into_any_element(), mini_button(cx).into_any_element()]),
+        actions: Some(vec![relink.into_any_element()]),
     }
 }
 
@@ -242,8 +236,7 @@ impl NowPlaying {
             // Room for the switch in the corner
             .child(div().flex().flex_wrap().gap(px(6.)).pr(px(170.)).children(badges(s, cx)))
             .child(div().text_size(px(24.)).line_height(px(30.)).font_weight(FontWeight::EXTRA_BOLD).child(name))
-            .child(episode_line(s.parsed.episode_number, s.matched_total_episodes.map(|n| n.to_string()), None))
-            .child(div().flex().flex_wrap().gap(px(8.)).pt(px(3.)).child(mini_button(cx)));
+            .child(episode_line(s.parsed.episode_number, s.matched_total_episodes.map(|n| n.to_string()), None));
         div()
             .flex()
             .flex_col()

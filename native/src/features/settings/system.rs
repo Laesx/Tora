@@ -14,7 +14,7 @@ impl Settings {
         let icon = s.tray_icon_enabled;
         let mut rows = vec![Row::new(
             if mac { "Menu bar icon" } else { "Tray icon" },
-            "Shows what plays, and turns player detection on and off.",
+            if mac { "Click it for what's playing and what's next." } else { "Shows what's playing." },
             toggle("tray", icon, |s, on| s.tray_icon_enabled = on),
         )];
         if tray::HIDES {
