@@ -744,10 +744,9 @@ fn faces(graph: &SagaGraph, shape: &Shaper, cx: &App) -> HashMap<i64, Face> {
     let face = |n: &tora_core::sync::SagaNode| {
         let m = &n.media;
         let entry = entries.get(m.id);
-        let mut facts: Vec<String> = Vec::new();
-        facts.extend(m.format.as_deref().map(enum_label));
-        facts.extend(m.year.map(|y| y.to_string()));
-        facts.extend(m.episodes.filter(|n| *n > 1).map(|n| format!("{n} eps")));
+        let format = m.format.as_deref().map(enum_label);
+        let year = m.year.map(|y| y.to_string());
+        let episodes = m.episodes.filter(|n| *n > 1).map(|n| format!("{n} eps"));
         let chip = entry.map(|e| {
             let (bg, fg) = status_badge(&e.user_status);
             let mut text = status_label(&e.user_status).to_string();
@@ -757,8 +756,17 @@ fn faces(graph: &SagaGraph, shape: &Shaper, cx: &App) -> HashMap<i64, Face> {
             (shape.line(&text, 10., FontWeight::SEMIBOLD), bg, fg)
         });
         let left = width - chip.as_ref().map_or(0., |(l, ..)| f32::from(l.width) + 18.);
-        let facts = facts.join(" · ");
-        let facts = if chip.is_none() { format!("Not in list · {facts}") } else { facts };
+        // As much as fits whole beside the chip; the year stays longest
+        let facts = {
+            let place = chip.is_none().then(|| "Not in list".to_string());
+            let join = |parts: &[&Option<String>]| parts.iter().filter_map(|p| p.as_deref()).collect::<Vec<_>>().join(" · ");
+            let all = join(&[&place, &format, &year, &episodes]);
+            [all, join(&[&place, &format, &year]), join(&[&place, &year])]
+                .into_iter()
+                .map(|text| shape.line(&text, 10., FontWeight::NORMAL))
+                .find(|line| f32::from(line.width) <= left)
+                .unwrap_or_else(|| shape.cut(&join(&[&year]), 10., FontWeight::NORMAL, left.max(20.)))
+        };
         let cover = entry.map(|e| e.cover_image.clone()).or(m.cover_image.clone()).unwrap_or_default();
         let label = heads.get(&m.id).map(|head| {
             let text = edges.get(&edge_key(*head, m.id)).map_or("Related".into(), |e| words::relation_of(e, *head));
@@ -768,7 +776,7 @@ fn faces(graph: &SagaGraph, shape: &Shaper, cx: &App) -> HashMap<i64, Face> {
             label,
             title: shape.two_lines(&title_of(m, cx), 12., FontWeight::MEDIUM, width),
             chip,
-            facts: shape.cut(&facts, 10., FontWeight::NORMAL, left.max(20.)),
+            facts,
             cover: optimized_cover_url(&cover, false),
             on_list: entry.is_some(),
             end: !n.walked,
@@ -924,7 +932,7 @@ impl SagaView {
                             )
                             .children(words.map(|w| div().text_size(px(11.)).text_color(c(TEXT_MUTED)).truncate().child(w))),
                     )
-                    .child(div().flex().gap(px(6.)).max_w(px(300.)).overflow_hidden().children(sources))
+                    .child(div().flex().gap(px(6.)).max_w(px(300.)).overflow_hidden().children(sources.into_iter().map(|s| s.flex_shrink(1.).min_w_0())))
                     .child(segmented(
                         "saga-order",
                         [(Order::Story, "Story order".into()), (Order::Release, "Release order".into())],

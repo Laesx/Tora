@@ -79,18 +79,51 @@ at 150% scaling, RTX 3080 Ti, 60 Hz screen. A frame lasts 16.7 ms at 60 Hz, 8.3 
 
 ### Memory
 
-**To be filled in on Windows** from the commands below (private working set, MB):
+**To be filled in on Windows** from the commands below, with both apps on the same library (private working set, MB):
 
 | Point | Native app | Tauri release build |
 |---|---|---|
-| After start | | |
-| After scrolling the whole list | | |
-| After opening 5 anime | | |
-| 1 minute idle | | |
+| After start | 69 | |
+| After scrolling the whole list | 612 | |
+| After opening 5 anime | 618 | |
+| 1 minute idle | 610 | |
+
+**These numbers are from before a leak was fixed (2 January 2027):** a cover that finished loading after it was scrolled
+past was never drawn, so `CoverCache` never counted or dropped it. Scrolling with the wheel doesn't show it, dragging
+the scrollbar does. Downloads also had no limit. Now `ui/downloads.rs` queues them and only covers on screen are
+decoded. Dragging through all 1,931 anime in 4 s, no covers on disk, private working set:
+
+| | Before | After |
+|---|---|---|
+| After the drag | 688 MB | 81 MB |
+| Connections open | 906 | 12 to 13 |
+| The covers on screen at the end | among the last | after about 0.25 s |
+| Saved to disk | all at once | all, in the background |
+
+With all of them on disk: 120 to 166 MB after one drag. 17 passes over the whole list in a row stay between 138 and 221 MB,
+committed memory level at 350 to 400 MB, and 178 MB when idle after that: freed memory the heap keeps, not pictures.
+Re-encoding covers would not help memory (a decoded one takes 300 KB whatever the file was), only disk space.
 
 Since phase 2 the native app runs the whole engine (matcher index, library watcher, sync), so the totals can be
 compared directly; only player detection is off in it. Video memory is not in these numbers (Task Manager, Details,
 "Dedicated GPU memory" shows it).
+
+The native app alone, on a signed-out copy of a real library (1,931 anime, 12,000 files; 1 January 2027, 1320 x 860 at
+150%; private working set / committed, MB):
+
+| Point | Private | Committed |
+|---|---|---|
+| After start | 72 | 207 |
+| After scrolling the whole list | 114 | 294 |
+| After four seasons as well | 129 | 309 |
+| After opening 8 anime as well | 130 | 330 |
+| 1 minute idle | 122 | 313 |
+| Closed to the tray | 72 | 250 |
+| Opened again | 89 | 317 |
+
+More scrolling and two more seasons ended at 129 MB again, so it doesn't pile up. What is freed goes back to the system: the
+Mac's own allocator (`app/alloc.rs`) isn't needed here. Scrolling that list drew 60 frames per second, none late, about
+1 ms of CPU each.
 
 On the made-up list the prototype sat at about 31 MB private working set, 83 MB working set and 152 MB
 committed a few seconds after start. With 4 distinct covers that says nothing about a real list.
@@ -207,8 +240,7 @@ and banners load, the scripted tour runs. On made-up lists: loading leaves the s
 unchanged (a folder, a folder with rows still in its WAL, and a match lab style snapshot).
 
 Not checked: how the new animations feel by hand on Windows (wheel, drag, clicking a saga card), a 120 Hz
-screen on Windows, a **real saga** (the snapshot has no stored relations, so the boards use real anime with
-invented links), memory over time on Windows, screen readers, Linux.
+screen on Windows, screen readers, Linux.
 
 Simpler than Tora on purpose: the filter is a plain substring search (Tora's is fuzzy), titles are always
 Romaji, there are three sorts, and no grouping, selection, context menu or drag. The saga has no format

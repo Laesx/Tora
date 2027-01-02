@@ -6,10 +6,11 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use gpui::{actions, Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, NoAction, SharedString};
+use gpui::{actions, Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, Modifiers, NoAction, SharedString};
 use gpui_component::kbd::Kbd;
 
 use crate::model::navigation::Tab;
+use crate::store::nav::Held;
 use crate::store::prefs;
 
 actions!(
@@ -281,6 +282,23 @@ pub fn hint(id: &str, cx: &App) -> Option<String> {
     Some(label(keys_of(&s, cx).first()?, cx))
 }
 
+/// The keys of a shortcut on its badge while `held` is down: what is left to press ("1", not "Alt+1").
+pub fn held_hint(id: &str, held: Held, cx: &App) -> Option<String> {
+    let s = shortcuts().into_iter().find(|s| s.id == id)?;
+    let keys = keys_of(&s, cx);
+    let key = without(parse(keys.first()?, cx)?, held, Modifiers::secondary_key(cx));
+    Some(Kbd::format(&key))
+}
+
+fn without(mut key: Keystroke, held: Held, secondary: Modifiers) -> Keystroke {
+    match held {
+        Held::Alt => key.modifiers.alt = false,
+        Held::Secondary if secondary.platform => key.modifiers.platform = false,
+        Held::Secondary => key.modifiers.control = false,
+    }
+    key
+}
+
 /// "Back (Alt+←)"
 pub fn with_hint(text: &str, id: &str, cx: &App) -> SharedString {
     match hint(id, cx) {
@@ -293,6 +311,19 @@ pub fn with_hint(text: &str, id: &str, cx: &App) -> SharedString {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn a_badge_shows_what_is_left_to_press() {
+        let left = |keys: &str, held| {
+            let os = gpui::OperatingSystem::Linux;
+            let secondary = Modifiers { control: true, ..Default::default() };
+            Kbd::format(&without(Keystroke::parse_with_os(keys, os).unwrap(), held, secondary))
+        };
+        assert_eq!(left("alt-1", Held::Alt), "1");
+        assert_eq!(left("alt-q", Held::Alt), "Q");
+        assert_eq!(left("secondary-1", Held::Secondary), "1");
+        assert!(left("alt-shift-q", Held::Alt).len() > 1);
+    }
 
     #[test]
     fn ids_and_keys_are_unique() {

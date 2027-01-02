@@ -39,7 +39,7 @@ enum Room {
 
 fn room(width: f32) -> Room {
     match width {
-        w if w >= 1720. => Room::OneLine,
+        w if w >= 1790. => Room::OneLine,
         w if w >= 1050. => Room::TwoLines,
         w if w >= 760. => Room::Narrow,
         _ => Room::Tight,
@@ -140,18 +140,7 @@ impl Toolbar {
         let l = store::list(cx);
         let searching = !l.view.search.trim().is_empty();
         let hints = store::nav(cx).held == Some(Held::Alt);
-        let mut bar = div()
-            .id("scopes")
-            .role(gpui::Role::TabList)
-            .flex()
-            .min_w_0()
-            .items_center()
-            .gap(px(2.))
-            .p(px(3.))
-            .rounded(px(12.))
-            .bg(c(BG_SECONDARY))
-            .border_1()
-            .border_color(c(BORDER_SUBTLE));
+        let mut bar = framed(px(12.)).id("scopes").role(gpui::Role::TabList).min_w_0();
         for (i, scope) in Scope::TABS.into_iter().enumerate() {
             let on = !searching && l.view.scope == scope;
             let count = (!short).then_some(l.counts[i]);
@@ -330,16 +319,7 @@ impl Toolbar {
     fn views(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let now = mode(cx);
         let hints = store::nav(cx).held == Some(Held::Alt);
-        let mut bar = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(2.))
-            .p(px(3.))
-            .rounded(px(10.))
-            .bg(c(BG_SECONDARY))
-            .border_1()
-            .border_color(c(BORDER_SUBTLE));
+        let mut bar = framed(px(10.)).flex_none();
         for (view, name, label, id) in [
             (Mode::Grid, "layout-grid", "Posters", "view_grid"),
             (Mode::Compact, "rows-3", "Compact cards", "view_compact"),
@@ -435,9 +415,17 @@ impl Toolbar {
 const LIST_IDS: [&str; 6] =
     ["list_watching", "list_planning", "list_completed", "list_paused", "list_dropped", "list_all"];
 
+/// A row of segments. Its frame is a child of its own: an element's border is painted over its children, and
+/// would cross out the key badges.
+fn framed(radius: gpui::Pixels) -> gpui::Div {
+    div().relative().flex().items_center().gap(px(2.)).p(px(4.)).rounded(radius).bg(c(BG_SECONDARY)).child(
+        div().absolute().inset_0().rounded(radius).border_1().border_color(c(BORDER_SUBTLE)),
+    )
+}
+
 /// A shortcut on the corner of what it opens: over it, so that nothing moves.
 fn key_badge(id: &'static str, cx: &App) -> Option<impl IntoElement> {
-    let text = keymap::hint(id, cx)?;
+    let text = keymap::held_hint(id, Held::Alt, cx)?;
     Some(
         keys(text)
             .absolute()
@@ -481,7 +469,14 @@ fn sort_menu(mut menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>) -
 // ---------------------------------------------------------------------------------------------------
 // Lists
 
-fn list_row(id: String, name: String, count: Option<usize>, on: bool) -> gpui::Stateful<gpui::Div> {
+/// A row as wide as the panel. `buttons` show while the pointer is on it, before the count.
+fn list_row(
+    id: String,
+    name: String,
+    count: Option<usize>,
+    on: bool,
+    buttons: Vec<gpui::AnyElement>,
+) -> gpui::Stateful<gpui::Div> {
     div()
         .id(gpui::ElementId::Name(id.into()))
         .role(gpui::Role::Button)
@@ -490,18 +485,23 @@ fn list_row(id: String, name: String, count: Option<usize>, on: bool) -> gpui::S
         .flex()
         .items_center()
         .gap(px(8.))
-        .h(px(30.))
-        .px(px(10.))
-        .rounded(px(8.))
+        .flex_none()
+        .h(px(28.))
+        .px(px(12.))
         .cursor_pointer()
         .text_color(if on { c(ACCENT) } else { c(TEXT_SECONDARY) })
         .when(on, |el| el.font_weight(FontWeight::BOLD))
-        .hover(|s| s.bg(c(BG_TERTIARY)))
+        .hover(move |s| s.bg(c(BG_TERTIARY)).text_color(if on { c(ACCENT) } else { c(TEXT_PRIMARY) }))
         .child(div().flex_1().min_w_0().truncate().child(name))
-        .children(count.map(|n| div().text_size(px(10.)).text_color(c(TEXT_MUTED)).child(n.to_string())))
+        .when(!buttons.is_empty(), |el| {
+            let shown = div().flex().flex_none().gap(px(2.)).opacity(0.).group_hover("list-row", |s| s.opacity(1.));
+            el.child(shown.children(buttons))
+        })
+        .children(count.map(|n| div().flex_none().text_size(px(10.)).text_color(c(TEXT_MUTED)).child(n.to_string())))
 }
 
 fn row_button(id: String, name: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
+    let (tint, back) = if name == "trash" { (c(ROSE_400), ca(ROSE_400, 0.12)) } else { (c(ACCENT), ca(ACCENT, 0.12)) };
     div()
         .id(gpui::ElementId::Name(id.into()))
         .role(gpui::Role::Button)
@@ -509,9 +509,7 @@ fn row_button(id: String, name: &'static str, label: &'static str) -> gpui::Stat
         .p(px(3.))
         .rounded(px(5.))
         .text_color(c(TEXT_MUTED))
-        .opacity(0.)
-        .group_hover("list-row", |s| s.opacity(1.))
-        .hover(|s| s.bg(ca(ACCENT, 0.15)).text_color(c(ACCENT)))
+        .hover(move |s| s.bg(back).text_color(tint))
         .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
         .child(icon(name).size(px(12.)))
 }
@@ -538,84 +536,100 @@ fn lists_panel(toolbar: &Entity<Toolbar>, cx: &mut App) -> gpui::Div {
         let count = l.list_counts.get(list).copied().unwrap_or(0);
         let (picked, renamed, deleted) = (list.clone(), list.clone(), list.clone());
         let (close_a, close_b, close_c) = (close.clone(), close.clone(), close.clone());
-        rows.push(
-            list_row(format!("list-{list}"), list.clone(), Some(count), on)
-                .on_click(move |_, _, cx| {
-                    pick(Scope::Custom(picked.clone()), cx);
-                    close_a(cx);
-                })
-                .when(can_edit, |el| {
-                    el.child(row_button(format!("rename-{list}"), "pencil", "Rename list").on_click(
-                        move |_, window, cx| {
-                            cx.stop_propagation();
-                            close_b(cx);
-                            name_list(Some(renamed.clone()), window, cx);
-                        },
-                    ))
-                    .child(row_button(format!("delete-{list}"), "trash", "Delete list").on_click(
-                        move |_, window, cx| {
-                            cx.stop_propagation();
-                            close_c(cx);
-                            delete_list(deleted.clone(), count, window, cx);
-                        },
-                    ))
-                }),
-        );
+        let mut buttons = Vec::new();
+        if can_edit {
+            let rename = row_button(format!("rename-{list}"), "pencil", "Rename list").on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                close_b(cx);
+                name_list(Some(renamed.clone()), window, cx);
+            });
+            let delete = row_button(format!("delete-{list}"), "trash", "Delete list").on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                close_c(cx);
+                delete_list(deleted.clone(), count, window, cx);
+            });
+            buttons = vec![rename.into_any_element(), delete.into_any_element()];
+        }
+        rows.push(list_row(format!("list-{list}"), list.clone(), Some(count), on, buttons).on_click(move |_, _, cx| {
+            pick(Scope::Custom(picked.clone()), cx);
+            close_a(cx);
+        }));
     }
     let mut smart = Vec::new();
     for (i, saved) in store::prefs(cx).smart_lists.iter().enumerate() {
         let on = l.view.filters == saved.filters;
         let (filters, close) = (saved.filters.clone(), close.clone());
-        smart.push(
-            list_row(format!("smart-{i}"), saved.name.clone(), None, on)
-                .on_click(move |_, _, cx| {
-                    let filters = filters.clone();
-                    list::show(cx, |v| {
-                        v.scope = Scope::All;
-                        v.search.clear();
-                        v.filters = filters;
-                    });
-                    close(cx);
-                })
-                .child(row_button(format!("forget-{i}"), "trash", "Delete smart list").on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    prefs::edit(cx, |p| {
-                        p.smart_lists.remove(i);
-                    });
-                })),
-        );
+        let forget = row_button(format!("forget-{i}"), "trash", "Delete smart list").on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            prefs::edit(cx, |p| {
+                p.smart_lists.remove(i);
+            });
+        });
+        let row = list_row(format!("smart-{i}"), saved.name.clone(), None, on, vec![forget.into_any_element()]);
+        smart.push(row.on_click(move |_, _, cx| {
+            let filters = filters.clone();
+            list::show(cx, |v| {
+                v.scope = Scope::All;
+                v.search.clear();
+                v.filters = filters;
+            });
+            close(cx);
+        }));
     }
-    let none = |text: String| div().px(px(10.)).py(px(4.)).text_color(c(TEXT_MUTED)).child(text);
-    let section = |text: &'static str| heading(text).px(px(10.)).pt(px(8.)).pb(px(4.));
-    panel(270.).p(px(6.)).child(
-        div()
-            .id("lists-scroll")
-            .max_h(px(420.))
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .when(supported, |el| {
-                el.child(section("Custom lists"))
-                    .when(rows.is_empty(), |el| {
-                        el.child(none(if can_edit { "None yet".into() } else { format!("Sign in to {name} to make lists") }))
-                    })
-                    .children(rows)
-                    .when(can_edit, |el| {
-                        let close = close.clone();
-                        el.child(list_row("new-list".into(), "New list…".into(), None, false).on_click(
-                            move |_, window, cx| {
+    let none = |text: String| div().px(px(12.)).py(px(6.)).text_color(c(TEXT_MUTED)).child(text);
+    let section = |text: &'static str| heading(text).px(px(12.)).pt(px(4.)).pb(px(4.));
+    let line = || div().flex_none().h(px(1.)).my(px(6.)).bg(c(BORDER_SUBTLE));
+    // Only one kind of list needs no name
+    let both = supported && !smart.is_empty();
+    // The chip sits inside the bar's frame: the panel opens below that
+    div().pt(px(8.)).child(
+        panel(256.).py(px(6.)).child(
+            div()
+                .id("lists-scroll")
+                .max_h(px(420.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .when(supported, |el| {
+                    el.when(both, |el| el.child(section("Custom lists")))
+                        .when(rows.is_empty(), |el| {
+                            let text = if can_edit { "No custom lists yet".into() } else { format!("Sign in to {name} to make lists") };
+                            el.child(none(text))
+                        })
+                        .children(rows)
+                        .when(can_edit, |el| {
+                            let close = close.clone();
+                            el.child(line()).child(new_row().on_click(move |_, window, cx| {
                                 close(cx);
                                 name_list(None, window, cx);
-                            },
-                        ))
-                    })
-            })
-            .child(section("Smart lists"))
-            .when(smart.is_empty(), |el| {
-                el.child(none("Save a set of filters to find it here.".into()))
-            })
-            .children(smart),
+                            }))
+                        })
+                })
+                .when(both, |el| el.child(line()).child(section("Smart lists")))
+                .when(!supported && smart.is_empty(), |el| {
+                    el.child(none("Save a set of filters to find it here.".into()))
+                })
+                .children(smart),
+        ),
     )
+}
+
+fn new_row() -> gpui::Stateful<gpui::Div> {
+    div()
+        .id("new-list")
+        .role(gpui::Role::Button)
+        .aria_label("New list")
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(8.))
+        .h(px(28.))
+        .px(px(12.))
+        .cursor_pointer()
+        .text_color(c(TEXT_SECONDARY))
+        .hover(|s| s.bg(c(BG_TERTIARY)).text_color(c(TEXT_PRIMARY)))
+        .child(icon("plus").size(px(14.)).text_color(c(ACCENT)))
+        .child("New list…")
 }
 
 fn name_list(old: Option<String>, window: &mut Window, cx: &mut App) {

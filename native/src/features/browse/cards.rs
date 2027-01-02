@@ -437,7 +437,7 @@ impl Field {
             .text_size(px(12.))
             .line_height(px(17.))
             .text_color(c(TEXT_SECONDARY))
-            .line_clamp(9 - sequel as usize + on_list as usize).text_ellipsis()
+            .line_clamp(if sequel { 8 } else { 9 + on_list as usize }).text_ellipsis()
             .child(text)
     }
 

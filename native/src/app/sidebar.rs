@@ -150,7 +150,7 @@ impl Sidebar {
             })
             .when(hints, |el| {
                 let id = keymap::shortcuts().into_iter().filter(|s| s.group == "Tabs").nth(index).map(|s| s.id);
-                el.children(id.and_then(|id| keymap::hint(id, cx)).map(keys))
+                el.children(id.and_then(|id| keymap::held_hint(id, Held::Secondary, cx)).map(keys))
             })
             .when_some(why, |el, why| {
                 el.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(why.clone()).build(window, cx))

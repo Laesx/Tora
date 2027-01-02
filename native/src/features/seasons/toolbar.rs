@@ -126,9 +126,10 @@ impl Seasons {
     fn formats(&self, cx: &mut Context<Self>) -> Div {
         let shown = &store::prefs(cx).seasons.formats;
         let counts = self.season.as_ref().map(|s| s.formats);
-        row()
-            .gap(px(6.))
-            .children(FORMATS.into_iter().enumerate().map(|(i, format)| {
+        let mut formats: Vec<_> = FORMATS
+            .into_iter()
+            .enumerate()
+            .map(|(i, format)| {
                 let on = shown.iter().any(|f| f == format);
                 chip(("format", i), enum_label(format), on)
                     .role(gpui::Role::CheckBox)
@@ -136,8 +137,15 @@ impl Seasons {
                     .aria_selected(on)
                     .children(counts.map(|counts| badge(counts[i], false)))
                     .on_click(move |_, _, cx| prefs::edit(cx, |p| p.seasons.toggle_format(format)))
-            }))
-            .child(div().w(px(1.)).h(px(18.)).bg(c(BORDER_SUBTLE)))
+            })
+            .collect();
+        // The divider stays with the last one, so that it never starts a line
+        let last = formats.pop();
+        let divider = div().w(px(1.)).h(px(18.)).bg(c(BORDER_SUBTLE));
+        row()
+            .gap(px(6.))
+            .children(formats)
+            .child(div().flex().flex_none().items_center().gap(px(6.)).children(last).child(divider))
             .child({
                 let on = store::prefs(cx).seasons.not_on_list;
                 chip("not-on-list", "Not on my list", on)

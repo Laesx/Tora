@@ -306,11 +306,13 @@ fn main() {
     if let Some(library) = args.iter().position(|a| a == "--library").and_then(|i| args.get(i + 1)) {
         let library = std::path::Path::new(library);
         for (i, e) in entries.iter().take(80).enumerate() {
-            let folder = library.join(&e.title_romaji);
+            // Windows allows no ":" in a name
+            let title = e.title_romaji.replace(':', "");
+            let folder = library.join(&title);
             std::fs::create_dir_all(&folder).expect("make a library folder");
             let last = e.episodes.unwrap_or(6).min(if i % 3 == 0 { 26 } else { e.user_progress + 2 });
             for episode in 1..=last {
-                let name = format!("[Group{}] {} - {episode:02} (1080p) [HEVC].mkv", i % 3, e.title_romaji);
+                let name = format!("[Group{}] {} - {episode:02} (1080p) [HEVC].mkv", i % 3, title);
                 std::fs::write(folder.join(name), vec![0u8; 4096]).expect("write a file");
             }
         }

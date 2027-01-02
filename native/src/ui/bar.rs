@@ -95,13 +95,14 @@ pub fn small_button(id: &'static str, name: &'static str, label: impl Into<Share
         .child(icon(name).size(px(14.)))
 }
 
+/// What a button of a bar opens, in the colors of the menus.
 pub fn panel(width: f32) -> gpui::Div {
     div()
         .w(px(width))
         .flex()
         .flex_col()
         .rounded(px(12.))
-        .bg(c(BG_ELEVATED))
+        .bg(c(BG_SECONDARY))
         .border_1()
         .border_color(c(BORDER_SUBTLE))
         .shadow_xl()

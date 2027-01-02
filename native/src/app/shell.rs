@@ -68,6 +68,7 @@ pub struct Shell {
     /// The search field was focused by typing and isn't drawn yet: it can't take letters itself
     search_waits: bool,
     _focus_lost: Subscription,
+    _activation: Subscription,
     _tab: Subscription,
 }
 
@@ -160,6 +161,13 @@ impl Shell {
                 }
             }),
             _focus_lost: cx.on_focus_lost(window, |this, window, cx| this.focus_page(window, cx)),
+            // Windows doesn't say that a key was let go in another window (Alt+Tab)
+            _activation: cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.hint = None;
+                    nav::set_held(None, cx);
+                }
+            }),
         }
     }
 
@@ -529,6 +537,27 @@ pub fn region(width: Option<f32>) -> StyleRefinement {
     style
 }
 
+/// The mouse's back and forward buttons, wherever the pointer is: a listener on the shell itself hears nothing
+/// over what covers it (an anime's page, the details, Settings).
+fn mouse_navigation() -> impl IntoElement {
+    let paint = |_, _, window: &mut Window, _: &mut App| {
+        window.on_mouse_event(|event: &gpui::MouseDownEvent, phase, _, cx| {
+            let gpui::MouseButton::Navigate(way) = event.button else { return };
+            if phase == gpui::DispatchPhase::Capture && !store::nav(cx).palette {
+                cx.stop_propagation();
+                nav::go(
+                    match way {
+                        gpui::NavigationDirection::Back => Direction::Back,
+                        gpui::NavigationDirection::Forward => Direction::Forward,
+                    },
+                    cx,
+                );
+            }
+        });
+    };
+    gpui::canvas(|_, _, _| (), paint).absolute().size_0()
+}
+
 impl Focusable for Shell {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -547,15 +576,10 @@ impl Render for Shell {
             .size_full()
             .flex()
             .flex_col()
-            .on_modifiers_changed(cx.listener(|this, event, _, cx| this.modifiers(event, cx)))
-            .on_mouse_down(gpui::MouseButton::Navigate(gpui::NavigationDirection::Back), |_, _, cx| {
-                nav::go(Direction::Back, cx)
-            })
-            .on_mouse_down(gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward), |_, _, cx| {
-                nav::go(Direction::Forward, cx)
-            });
+            .on_modifiers_changed(cx.listener(|this, event, _, cx| this.modifiers(event, cx)));
         let shell = shell.on_key_down(cx.listener(|this, event, window, cx| this.typed(event, window, cx)));
         self.actions(shell, cx)
+            .child(mouse_navigation())
             .child(self.title_bar(cx))
             .child(
                 div()

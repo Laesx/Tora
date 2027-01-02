@@ -144,11 +144,19 @@ impl Torrents {
                 row()
                     .child(segmented("torrent-part", parts, &page.part, |part, cx| show(|p| p.part = part, cx)))
                     .when(page.part == Part::Releases, |el| el.child(self.search_field(cx)))
-                    .child(div().flex_1())
-                    .when(page.part == Part::Releases, |el| el.children(self.fetching(page, cx)))
+                    // One box, or the last button goes to a line of its own in a narrow window
                     .child(
-                        icon_button("torrent-settings", "settings", "Torrent settings")
-                            .on_click(|_, _, cx| nav::open_settings(Section::Torrents as usize, cx)),
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(8.))
+                            .ml_auto()
+                            .when(page.part == Part::Releases, |el| el.children(self.fetching(page, cx)))
+                            .child(
+                                icon_button("torrent-settings", "settings", "Torrent settings")
+                                    .on_click(|_, _, cx| nav::open_settings(Section::Torrents as usize, cx)),
+                            ),
                     ),
             )
             .when(page.part == Part::Releases, |el| el.child(self.sources(page, cx)))
@@ -163,7 +171,7 @@ impl Torrents {
             .items_center()
             .gap(px(8.))
             .child(
-                div().w(px(270.)).child(
+                div().w(px(240.)).child(
                     search_field(&self.text, "Search releases"),
                 ),
             )

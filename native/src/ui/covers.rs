@@ -6,6 +6,9 @@
 //! `image_cache(shared(cx))` the loads skip that cache. A decoded picture takes its full size twice, in RAM and
 //! as a GPU texture, so every view shares the one [`CoverCache`]: past [`DECODED`] bytes the pictures not drawn
 //! for the longest go (`cx.drop_image`) and decode again from disk when they are needed.
+//!
+//! Downloading and decoding are apart: a cover scrolled past is still downloaded, to disk ([`Downloads`]), but
+//! what was going to decode it is dropped ([`CoverCache::frame_end`]).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -16,8 +19,10 @@ use anyhow::anyhow;
 use gpui::http_client::{http::HeaderValue, AsyncBody, HttpClient, Request, Response, Url};
 use gpui::{
     hash, point, px, App, AppContext as _, Bounds, Corners, Entity, Global, ImageCache, ImageCacheError,
-    ImageCacheItem, Pixels, RenderImage, Resource, SharedString, Window,
+    EntityId, ImageCacheItem, Pixels, RenderImage, Resource, SharedString, Window,
 };
+
+use super::downloads::{Answer, Downloads};
 
 /// Port of `getOptimizedCoverUrl` (`src/lib/covers.ts`).
 pub fn optimized_cover_url(url: &str, large: bool) -> String {
@@ -46,14 +51,15 @@ fn allowed(url: &str) -> bool {
 }
 
 /// Downloaded pictures on disk. Past `LIMIT` the ones not used for the longest go, at the next start.
-struct Files {
+pub(super) struct Files {
     dir: PathBuf,
 }
 
 impl Files {
-    const LIMIT: u64 = 200 * 1024 * 1024;
+    /// Covers are about 75 KB each: a list of 2,000 takes 140 MB, the rest is for browsing
+    const LIMIT: u64 = 1024 * 1024 * 1024;
 
-    fn open(dir: PathBuf) -> std::io::Result<Self> {
+    pub(super) fn open(dir: PathBuf) -> std::io::Result<Self> {
         std::fs::create_dir_all(&dir)?;
         Ok(Self { dir })
     }
@@ -64,7 +70,7 @@ impl Files {
         self.dir.join(format!("{key:016x}"))
     }
 
-    fn get(&self, url: &str) -> Option<bytes::Bytes> {
+    pub(super) fn get(&self, url: &str) -> Option<bytes::Bytes> {
         let path = self.path(url);
         let data = std::fs::read(&path).ok().filter(|d| !d.is_empty())?;
         // Its date says when it was last used, to the day
@@ -75,7 +81,7 @@ impl Files {
         Some(data.into())
     }
 
-    fn put(&self, url: &str, data: &[u8]) -> std::io::Result<()> {
+    pub(super) fn put(&self, url: &str, data: &[u8]) -> std::io::Result<()> {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let part = self.dir.join(format!("{}-{n}.part", std::process::id()));
@@ -109,7 +115,7 @@ impl Files {
 }
 
 pub struct CoverHttp {
-    client: reqwest::Client,
+    downloads: Arc<Downloads>,
     runtime: tokio::runtime::Handle,
     /// Without it (the folder can't be written) covers are downloaded each time
     files: Option<Arc<Files>>,
@@ -132,7 +138,18 @@ impl CoverHttp {
                 }
             });
         }
-        Ok(Self { client, runtime, files })
+        let fetch = Box::new(move |url: String| -> futures::future::BoxFuture<'static, Answer> {
+            let client = client.clone();
+            Box::pin(async move {
+                let get = async {
+                    let resp = client.get(&url).send().await?;
+                    Ok::<_, reqwest::Error>((resp.status().as_u16(), resp.bytes().await?))
+                };
+                get.await.map_err(|e| e.to_string())
+            })
+        });
+        let downloads = Downloads::new(files.clone(), runtime.clone(), fetch);
+        Ok(Self { downloads, runtime, files })
     }
 }
 
@@ -157,33 +174,31 @@ impl HttpClient for CoverHttp {
         if req.method() != gpui::http_client::Method::GET || !allowed(&url) {
             return Box::pin(async move { Err(anyhow!("not a cover URL, refused: {url}")) });
         }
-        let client = self.client.clone();
-        let files = self.files.clone();
-        let task = self.runtime.spawn(async move {
-            if let Some(files) = files.clone() {
+        let (downloads, files) = (self.downloads.clone(), self.files.clone());
+        // On its own, so that a cover scrolled past before this has run is still asked for
+        let found = self.runtime.spawn(async move {
+            if let Some(files) = files {
                 let of = url.clone();
                 if let Some(data) = tokio::task::spawn_blocking(move || files.get(&of)).await? {
-                    return anyhow::Ok((200, data));
+                    return anyhow::Ok(Found::Here(data));
                 }
             }
-            let resp = client.get(&url).send().await?;
-            let status = resp.status().as_u16();
-            let data = resp.bytes().await?;
-            if let Some(files) = files.filter(|_| (200..300).contains(&status)) {
-                let data = data.clone();
-                tokio::task::spawn_blocking(move || {
-                    if let Err(e) = files.put(&url, &data) {
-                        log::debug!(target: "app", "a cover could not be kept: {e}");
-                    }
-                });
-            }
-            anyhow::Ok((status, data))
+            Ok(Found::Coming(downloads.ask(&url)))
         });
+        // Dropping this (a cover scrolled past) lets go of the answer, not of the download
         Box::pin(async move {
-            let (status, data) = task.await??;
+            let (status, data) = match found.await?? {
+                Found::Here(data) => (200, data),
+                Found::Coming(answer) => answer.await?.map_err(|e| anyhow!(e))?,
+            };
             response(status, data)
         })
     }
+}
+
+enum Found {
+    Here(bytes::Bytes),
+    Coming(futures::channel::oneshot::Receiver<Answer>),
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -195,6 +210,12 @@ const DECODED: usize = 32 * 1024 * 1024;
 /// A picture drawn this recently is on screen: it stays, whatever the size. Without that, a board with more
 /// covers than fit would load them in circles.
 const ON_SCREEN: Duration = Duration::from_millis(400);
+
+/// How often what has arrived is looked over.
+const SWEEP: Duration = Duration::from_millis(100);
+
+/// The view of a picture that arrived is drawn at once. One not drawn for this many sweeps is off screen.
+const UNSEEN: u8 = 3;
 
 /// How long until a cover that couldn't be loaded is tried again, the next time it is drawn.
 const TRY_AGAIN: Duration = Duration::from_secs(30);
@@ -214,6 +235,10 @@ struct Picture {
     /// When it was first drawn decoded
     came: Option<Instant>,
     failed: Option<Instant>,
+    /// Until it is drawn decoded: the views that asked for it, each with the frame it last did
+    asking: Vec<(EntityId, u64)>,
+    /// Sweeps since it arrived without being drawn
+    unseen: u8,
 }
 
 /// The decoded pictures; what falls out gives its RAM and GPU texture back (`cx.drop_image`).
@@ -221,6 +246,12 @@ struct Picture {
 pub struct CoverCache {
     items: HashMap<u64, Picture>,
     bytes: usize,
+    /// Frames that drew a picture while one was loading
+    frame: u64,
+    in_frame: bool,
+    sweeping: bool,
+    /// The frame each view last drew a picture in
+    drew: HashMap<EntityId, u64>,
 }
 
 struct Shared(Entity<CoverCache>);
@@ -264,7 +295,66 @@ fn surplus(pictures: impl Iterator<Item = (u64, usize, Duration)>, mut bytes: us
     out
 }
 
+/// Whether every view that asked was drawn again without it: it was scrolled past. A view that wasn't drawn
+/// again still shows its place.
+fn passed(asking: &[(EntityId, u64)], drew: &HashMap<EntityId, u64>) -> bool {
+    asking.iter().all(|(view, asked)| drew.get(view).is_some_and(|last| last > asked))
+}
+
 impl CoverCache {
+    /// Once all of a frame is drawn: lets go of what was loading for a place it scrolled past.
+    fn frame_end(&mut self, cx: &mut App) {
+        self.in_frame = false;
+        self.frame += 1;
+        let loading = self.items.iter().filter(|(_, p)| p.came.is_none() && p.failed.is_none());
+        let gone: Vec<u64> = loading.filter(|(_, p)| passed(&p.asking, &self.drew)).map(|(key, _)| *key).collect();
+        for key in gone {
+            self.remove(key, None, cx);
+        }
+    }
+
+    /// Lets go of what arrived for a view that is gone. Nothing else would: only drawing a picture counts it.
+    /// Says whether anything is left to look over.
+    fn sweep(&mut self, cx: &mut App) -> bool {
+        let (mut gone, mut left) = (Vec::new(), false);
+        for (key, picture) in &mut self.items {
+            if picture.came.is_some() || picture.failed.is_some() {
+                continue;
+            }
+            match picture.load.get() {
+                Some(Err(_)) => {
+                    picture.failed = Some(Instant::now());
+                    continue;
+                }
+                Some(Ok(_)) => picture.unseen += 1,
+                None => {}
+            }
+            if picture.unseen >= UNSEEN {
+                gone.push(*key);
+            } else {
+                left = true;
+            }
+        }
+        for key in gone {
+            self.remove(key, None, cx);
+        }
+        self.sweeping = left;
+        left
+    }
+
+    fn keep_sweeping(&mut self, cx: &mut App) {
+        if std::mem::replace(&mut self.sweeping, true) {
+            return;
+        }
+        cx.spawn(async move |cx| loop {
+            cx.background_executor().timer(SWEEP).await;
+            if !cx.update(|cx| shared(cx).update(cx, |covers, cx| covers.sweep(cx))) {
+                break;
+            }
+        })
+        .detach();
+    }
+
     /// The cover at `url`. One that has to be downloaded first fades in; one that is ready shows at once. The
     /// view asking is drawn again when it arrives.
     pub fn cover(&mut self, url: &str, window: &mut Window, cx: &mut App) -> Cover {
@@ -294,6 +384,7 @@ impl CoverCache {
         for key in self.items.keys().copied().collect::<Vec<_>>() {
             self.remove(key, None, cx);
         }
+        self.drew.clear();
     }
 
     fn remove(&mut self, key: u64, window: Option<&mut Window>, cx: &mut App) {
@@ -349,12 +440,22 @@ impl ImageCache for CoverCache {
             drawn: now,
             came: None,
             failed: None,
+            asking: Vec::new(),
+            unseen: 0,
         });
         picture.drawn = now;
+        let view = window.current_view();
+        self.drew.insert(view, self.frame);
+        let loading = picture.came.is_none() && picture.failed.is_none();
+        if loading {
+            picture.asking.retain(|(v, _)| *v != view);
+            picture.asking.push((view, self.frame));
+        }
         let result = picture.load.use_image(window);
         match &result {
             Some(Ok(image)) if picture.came.is_none() => {
                 picture.came = Some(now);
+                picture.asking = Vec::new();
                 picture.bytes = (0..image.frame_count()).filter_map(|i| image.as_bytes(i)).map(<[u8]>::len).sum();
                 self.bytes += picture.bytes;
                 self.trim(window, cx);
@@ -363,6 +464,12 @@ impl ImageCache for CoverCache {
                 picture.failed.get_or_insert(now);
             }
             _ => {}
+        }
+        if loading {
+            self.keep_sweeping(cx);
+        }
+        if self.sweeping && !std::mem::replace(&mut self.in_frame, true) {
+            cx.defer(|cx| shared(cx).update(cx, |covers, cx| covers.frame_end(cx)));
         }
         result
     }
@@ -379,6 +486,17 @@ mod tests {
         assert_eq!(surplus(pictures.into_iter(), 40, 40), Vec::<u64>::new());
         assert_eq!(surplus(pictures.into_iter(), 40, 25), vec![3, 1]);
         assert_eq!(surplus(pictures.into_iter(), 40, 0), vec![3, 1, 4]);
+    }
+
+    #[test]
+    fn only_a_view_drawn_again_without_it_passed_a_cover() {
+        let [list, page] = [1u64, 2].map(EntityId::from);
+        let drew = |l, p| HashMap::from([(list, l), (page, p)]);
+        // Drawn with it in the last frame, and a view that stands still
+        assert!(!passed(&[(list, 5)], &drew(5, 9)));
+        assert!(passed(&[(list, 5)], &drew(6, 5)));
+        assert!(!passed(&[(list, 5), (page, 5)], &drew(6, 5)));
+        assert!(passed(&[(list, 5), (page, 5)], &drew(6, 7)));
     }
 
     #[test]

@@ -137,7 +137,8 @@ impl Welcome {
             move |data| import::import(&source, data),
             |done| {
                 let accounts = if done.accounts > 1 { format!(" and {}", plural(done.accounts, "account")) } else { String::new() };
-                Some(format!("Imported {} anime{accounts}. Sign in to sync again", done.anime))
+                let next = if done.signed_in { "" } else { ". Sign in to sync again" };
+                Some(format!("Imported {} anime{accounts}{next}", done.anime))
             },
             cx,
         );
@@ -192,7 +193,7 @@ impl Render for Welcome {
                             .border_color(ca(ACCENT, 0.5))
                             .child(div().font_weight(FontWeight::SEMIBOLD).child("Import your current Tora"))
                             .child(small(format!(
-                                "Copies the lists, history, library folders and settings from {shown}."
+                                "Copies everything from {shown}: lists, history, library folders, settings and your sign-in."
                             )))
                             .child(
                                 Button::new("import")
@@ -228,8 +229,8 @@ impl Render for Welcome {
                         ))),
                 )
                 .child(small(
-                    "An import never copies your sign-in or changes that still wait to be sent. Player detection and \
-                     automatic downloads start turned off, so the two apps never do the same thing twice."
+                    "Player detection and automatic downloads stay as they are there. Close the other Tora while you \
+                     use this one, or both update your list and download."
                         .into(),
                 ))
                 .when_some(self.busy, |el, text| el.child(div().text_color(c(ACCENT)).child(text)))

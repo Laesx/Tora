@@ -2,9 +2,9 @@
 //!
 //! The source is only read. Its database files are copied as plain files (even a read-only SQLite
 //! connection creates `-wal` / `-shm` files next to a database), and everything else happens on the copy.
-//! What stays behind: every sign-in (MyAnimeList's refresh tokens rotate, so two apps can't share one) and
-//! every change still queued for the tracker (it would be sent twice). Player detection and automatic
-//! downloads start turned off, so that two running apps never do the same thing twice.
+//! Everything comes along as it was: sign-ins, the remote qBittorrent, player detection, automatic downloads.
+//! Only two things stay behind: changes still queued for the tracker (the other Tora sends them) and starting
+//! with the computer (the other Tora does).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -24,6 +24,8 @@ const ATTEMPTS: u32 = 3;
 pub struct Imported {
     pub anime: usize,
     pub accounts: usize,
+    /// The account in use came with its sign-in
+    pub signed_in: bool,
 }
 
 /// The device database and the account databases that belong to it.
@@ -89,32 +91,23 @@ fn has_table(conn: &Connection, table: &str) -> rusqlite::Result<bool> {
         .map(|found| found.is_some())
 }
 
-/// Settings of the copy: nothing that acts by itself, and no sign-in from before accounts had their own key.
-fn quiet_settings(json: &str) -> Option<String> {
+/// The settings without starting with the computer.
+fn not_at_login(json: &str) -> Option<String> {
     let mut settings: serde_json::Value = serde_json::from_str(json).ok()?;
-    let fields = settings.as_object_mut()?;
-    for off in ["recognition_enabled", "torrent_auto_download", "start_with_windows", "start_hidden"] {
-        fields.insert(off.into(), false.into());
-    }
-    for sign_in in ["anilist_token", "mal_token"] {
-        fields.remove(sign_in);
-    }
+    settings.as_object_mut()?.insert("start_with_windows".into(), false.into());
     serde_json::to_string(&settings).ok()
 }
 
-/// Takes the sign-in and the queued changes out of a copied database, also from its free pages.
-fn strip(path: &Path) -> Result<(), String> {
+/// Takes what the other Tora goes on doing out of a copied database.
+fn leave_behind(path: &Path) -> Result<(), String> {
     let run = || -> rusqlite::Result<()> {
         let conn = Connection::open(path)?;
-        conn.execute_batch("PRAGMA secure_delete = ON;")?;
         if has_table(&conn, "app_settings")? {
-            // `torrent_remote` holds the password or key of a remote qBittorrent
-            conn.execute("DELETE FROM app_settings WHERE key IN ('tracker_account', 'torrent_remote')", [])?;
             let settings: Option<String> = conn
                 .query_row("SELECT value_json FROM app_settings WHERE key = 'main'", [], |r| r.get(0))
                 .optional()?;
-            if let Some(quiet) = settings.and_then(|s| quiet_settings(&s)) {
-                conn.execute("UPDATE app_settings SET value_json = ?1 WHERE key = 'main'", params![quiet])?;
+            if let Some(changed) = settings.and_then(|s| not_at_login(&s)) {
+                conn.execute("UPDATE app_settings SET value_json = ?1 WHERE key = 'main'", params![changed])?;
             }
         }
         if has_table(&conn, "anime_entries")? {
@@ -126,7 +119,7 @@ fn strip(path: &Path) -> Result<(), String> {
         if has_table(&conn, "anime_custom_lists")? {
             conn.execute("UPDATE anime_custom_lists SET dirty = 0 WHERE dirty <> 0", [])?;
         }
-        conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
     };
     run().map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -151,20 +144,18 @@ pub fn import(source: &Path, data: &Path) -> Result<Imported, String> {
     let result = (|| {
         let device = staging.join(DB_FILE);
         copy_db(&from.device, &device)?;
-        strip(&device)?;
+        leave_behind(&device)?;
         let mut copied = Vec::new();
         for account in &from.accounts {
             let copy = accounts_dir.join(account.file_name().unwrap_or_default());
             copy_db(account, &copy)?;
-            strip(&copy)?;
+            leave_behind(&copy)?;
             copied.push(copy);
         }
         // Opening it migrates an older one, and shows that it works
-        let anime = {
+        let (anime, signed_in) = {
             let db = Database::open(&device)?;
-            // A library that never saved its settings has the defaults, with detection on
-            turn_off(&db)?;
-            db.list_anime_entries()?.len()
+            (db.list_anime_entries()?.len(), db.tracker_account()?.is_some())
         };
         let accounts = data.join(ACCOUNTS_DIR);
         fs::create_dir_all(&accounts).map_err(|e| e.to_string())?;
@@ -177,7 +168,7 @@ pub fn import(source: &Path, data: &Path) -> Result<Imported, String> {
         // Last: with it the folder counts as set up
         checkpoint(&device)?;
         move_db(&device, &data.join(DB_FILE))?;
-        Ok(Imported { anime, accounts: copied.len() })
+        Ok(Imported { anime, accounts: copied.len(), signed_in })
     })();
     let _ = fs::remove_dir_all(&staging);
     result
@@ -190,18 +181,14 @@ fn checkpoint(path: &Path) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Nothing that acts by itself.
-fn turn_off(db: &Database) -> Result<(), String> {
+/// A new, empty library, with nothing that acts by itself.
+pub fn start_empty(data: &Path) -> Result<(), String> {
+    fs::create_dir_all(data).map_err(|e| format!("{}: {e}", data.display()))?;
+    let db = Database::open(&data.join(DB_FILE))?;
     let mut settings = db.get_settings()?;
     settings.recognition_enabled = false;
     settings.torrent_auto_download = false;
     db.save_settings(&settings)
-}
-
-/// A new, empty library.
-pub fn start_empty(data: &Path) -> Result<(), String> {
-    fs::create_dir_all(data).map_err(|e| format!("{}: {e}", data.display()))?;
-    turn_off(&Database::open(&data.join(DB_FILE))?)
 }
 
 #[cfg(test)]
@@ -234,6 +221,11 @@ mod tests {
         let db = Database::open(&dir.join(DB_FILE)).unwrap();
         db.switch_account(&ListOwner::new("anilist", 42)).unwrap();
         db.set_tracker_account(&account()).unwrap();
+        let mut settings = db.get_settings().unwrap();
+        settings.recognition_enabled = true;
+        settings.torrent_auto_download = true;
+        settings.start_with_windows = true;
+        db.save_settings(&settings).unwrap();
         let queued = AnimeEntry { sync_pending: true, ..entry(1, "Frieren") };
         db.upsert_anime_entries_batch(&[queued, entry(2, "Bleach"), entry(3, "Naruto")]).unwrap();
         db.delete_entries_with_tombstones(&[3]).unwrap();
@@ -246,7 +238,8 @@ mod tests {
             if file.path().is_dir() {
                 out.extend(files(&file.path()));
             } else {
-                out.push((file.path(), file.metadata().unwrap().len()));
+                // Not the entry's own size: on Windows that is an old one while the file is open
+                out.push((file.path(), fs::metadata(file.path()).unwrap().len()));
             }
         }
         out.sort();
@@ -254,7 +247,7 @@ mod tests {
     }
 
     #[test]
-    fn the_list_comes_without_sign_in_or_queued_changes() {
+    fn everything_comes_but_queued_changes() {
         let (from, to) = (temp("from"), temp("to"));
         // Still open, as with a running Tora: its last changes are only in the write-ahead log
         let running = library(&from);
@@ -262,19 +255,17 @@ mod tests {
         let before = files(&from);
 
         let done = import(&from, &to).unwrap();
-        assert_eq!(done, Imported { anime: 2, accounts: files(&from.join(ACCOUNTS_DIR)).iter().filter(|f| f.0.extension().unwrap() == "db").count() });
+        let accounts = files(&from.join(ACCOUNTS_DIR)).iter().filter(|f| f.0.extension().unwrap() == "db").count();
+        assert_eq!(done, Imported { anime: 2, accounts, signed_in: true });
         assert_eq!(files(&from), before, "the source is untouched");
-        for (path, _) in files(&to) {
-            let bytes = fs::read(&path).unwrap();
-            let leaked = bytes.windows(17).any(|w| w == b"very-secret-token");
-            assert!(!leaked, "the sign-in is still in {}", path.display());
-        }
+        assert!(!to.join(STAGING).exists());
 
         let db = Database::open(&to.join(DB_FILE)).unwrap();
-        assert_eq!(db.tracker_account().unwrap(), None);
+        assert_eq!(db.tracker_account().unwrap(), Some(account()));
         assert_eq!(db.list_owner().unwrap(), Some(ListOwner::new("anilist", 42)));
         assert_eq!((db.count_pending().unwrap(), db.count_pending_deletions().unwrap()), (0, 0));
-        assert!(!db.get_settings().unwrap().recognition_enabled);
+        let s = db.get_settings().unwrap();
+        assert_eq!((s.recognition_enabled, s.torrent_auto_download, s.start_with_windows), (true, true, false));
         assert!(import(&from, &to).is_err(), "never over an existing library");
         let _ = (fs::remove_dir_all(from), fs::remove_dir_all(to));
     }

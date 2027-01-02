@@ -3,6 +3,7 @@
 pub mod bar;
 pub mod covers;
 pub mod dialogs;
+mod downloads;
 pub mod motion;
 pub mod popup;
 pub mod scroller;

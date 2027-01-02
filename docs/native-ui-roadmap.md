@@ -3,9 +3,10 @@
 The plan and its state: a box is ticked in the commit that finishes it. **Blocked** marks what is left for a
 person: it needs Windows, a signed-in account, or trying by hand.
 
-**State (31 December 2026):** phases 1 to 6 are built and run on the Mac: every screen of the Tauri app is there.
+**State (1 January 2027):** phases 1 to 6 are built and run on the Mac: every screen of the Tauri app is there.
 **You tried a real account in it (at phase 3) and it works.** Phases 4 to 6 were only run on made-up data and
-public AniList pages. Nothing has been built on Windows yet. Next is phase 7, the installers and the switch.
+public AniList pages. On Windows both apps build, pass their tests and start, and the native one was gone through on a
+signed-out copy of a real library ([On Windows](#on-windows)). Next is phase 7, the installers and the switch.
 [Decisions to review](#decisions-to-review) and [What to try](#what-to-try), the one queue of what waits for you,
 are at the end.
 
@@ -70,7 +71,7 @@ Every phase ends in a build you can try on both systems. Sizes are relative.
 - [x] Merge the updated master into `feat/native-ui`.
 - [x] This roadmap and `media-detection.md` in the repo; the recommendation in `native/NOTES.md` updated.
 - [x] Spike on the Mac: `tray-icon` on GPUI's event loop, one instance, custom title bar. GPUI can't hide one window, so "hide to tray" closes it and opens it again from state kept outside it, which should also free its graphics memory.
-- [ ] The same spike on Windows, by hand. **Blocked: needs Windows.** The example is gone: the app itself has the tray, the title bar and the single instance now (phase 4), so try those.
+- [x] The same on Windows, in the app itself: title bar, tray, one instance. Dragging and snapping with a real mouse are left to try by hand.
 - [x] Mac parsing: Anitomy builds with Apple's compiler (`fix/apple-clang` in the fork, merged into `tora`) and passes the same corpus test as on Windows. Minimum macOS 13.3 (`.cargo/config.toml`).
 - [x] Mac app identifier: `io.github.laesx.tora`, and `io.github.laesx.tora.preview` for the preview. Windows keeps `Tora`.
 
@@ -79,12 +80,12 @@ Every phase ends in a build you can try on both systems. Sizes are relative.
 - [x] Add `AppCore` and `CoreEvent`; reduce `lib.rs` to wrappers.
 - [x] Move the 2.5 s player poll from the webview into the engine.
 - [x] Update paths in `build.rs`, `scripts/*`, the release workflow, `bump-version.mjs` and `AGENTS.md`.
-- [ ] Try the Tauri app on Windows: nothing of the split has been built there yet. **Blocked: needs Windows.** Playback detection, scrobbling, the library watcher (its worker was changed again in phase 3), sign-in and the tray are what to look at.
+- [ ] Try the Tauri app on Windows. It builds, passes its tests and starts. **Blocked: needs you by hand** for playback detection, scrobbling, the library watcher (its worker was changed again in phase 3), sign-in, the tray and a torrent.
 - **Done when** the Tauri app behaves as before and all tests pass.
 
 ### Phase 2: App shell (M)
 - [x] Preview identifier (`ToraPreview` on Windows), Cmd shortcuts and Finder wording on Mac, logging, window state, crash panel instead of a blank window.
-- [x] First-run import from an existing Tora folder or a chosen file, read-only on the source. It copies **no sign-in and no queued changes**: MyAnimeList refresh tokens rotate, so sharing one could sign the other app out, and queued edits would be sent twice.
+- [x] First-run import from an existing Tora folder or a chosen file, read-only on the source. It copies everything, sign-ins included, but **no queued changes**: the other Tora sends those.
 - [x] Shared stores, delta updates, toasts, dialogs, menus, the activity toast (library scan and sync progress).
 - [x] 6 themes + accents, title language, date / time and score formats.
 - [x] Sidebar, sign-in, account menu and switching, Back / Forward, action-based shortcuts.
@@ -100,7 +101,7 @@ Every phase ends in a build you can try on both systems. Sizes are relative.
 - [x] Command palette with anime actions.
 - [x] Basic settings: Appearance, Tracker, Library folders (and Shortcuts).
 - [x] Mac library: shared path helpers, accented names in either Unicode form, the folder watcher (`library/unix_monitor.rs`, `notify` crate, same offline-folder logic), drive space and hidden files. The three scanner tests that failed on the Mac pass.
-- [ ] **Checkpoint:** the Windows memory table in `native/NOTES.md` gets filled in by hand; tune covers and caches from it. **Blocked: needs Windows.** The commands are in that file.
+- [ ] **Checkpoint:** the Windows memory table in `native/NOTES.md`. The native app is measured and gives its memory back, so nothing needs tuning. **Blocked: needs you by hand** for the comparison with the Tauri app on the same library; the commands are in that file.
 
 ### Phase 4: Anime page, saga, Now Playing (L)
 - [x] Anime page: hero, info, synopsis, characters, staff, recommendations, history, collapsible sections. The cover glides in from the list.
@@ -108,9 +109,10 @@ Every phase ends in a build you can try on both systems. Sizes are relative.
 - [x] Saga on real data: walk, expand, load more, formats, hover panel, legend, zoom.
 - [x] Now Playing: hero, countdown, manual update, link unmatched file, idle dashboard, banner, and a popup from the menu bar icon (Mac).
 - [x] Tray, minimize to tray, start with the computer, Discord, "new episode ready" notifications: built, and their settings and in-app parts were seen on the Mac.
-- [ ] The same for real: tray and start with Windows, Discord, notifications outside Tora. **Blocked: needs Windows, a running Discord and an installed app** (macOS only allows notifications from a bundled app, phase 7).
+- [x] The tray and notifications outside Tora on Windows.
+- [ ] Starting with Windows, Discord, and notifications on the Mac. **Blocked: needs the app's own data folder, a running Discord and a bundled Mac app** (phase 7).
 - [x] Mac player detection, **prototype only**, off by default and labelled experimental: see "Mac / Linux media detection" below.
-- Detection is off by default in the preview, so two running apps never both scrobble.
+- Detection is off in a new, empty library. An import keeps what the other Tora had.
 
 ### Phase 5: Discovery and records (L)
 - [x] Seasons: grid, large cards, tag filters, triage keys, not interested. Search.
@@ -171,9 +173,9 @@ The real feature stays **out of this roadmap** and follows `media-detection.md`,
 | Risk | Handling |
 |---|---|
 | Phase 1 touches everything and conflicts with work on master | Do it first, in one go, with no feature work beside it |
-| Tray and GPUI may not share an event loop | They do on the Mac (phase 0 spike); Windows still to try |
+| Tray and GPUI may not share an event loop | They do, on the Mac and on Windows |
 | Text at many zoom sizes caused 17 to 30 ms saga frames on the Mac | Tuned in phase 4: text sizes go in steps while the zoom moves. With the frame probe (`native/src/dev/probe.rs`), 95% of the frames while zooming take 3.6 to 11 ms on the Mac |
-| Memory ends up no better than now | Known and accepted; measured in Phase 3 |
+| Memory ends up no better than now | Known and accepted. On Windows it stays around 130 MB at most on a real library |
 
 ## Critical files
 
@@ -197,7 +199,7 @@ Made without asking while phases 2 to 6 were built. Each one is cheap to change 
 **App and data**
 - The crate folder is `native/`, the crate `tora-native` 0.4.0, the app "Tora Preview".
 - `--data` refuses the installed Tora's folder.
-- The import is only offered on the first run. It copies every account's list without its sign-in, drops the remote qBittorrent connection (it holds a password or key), and turns off player detection, torrent auto-download and starting with Windows.
+- The import is only offered on the first run. It copies every account with its sign-in, the remote qBittorrent connection, and player detection and torrent auto-download as they were (your choice, 1 January 2027). Only queued changes and starting with the computer stay behind. So close the other Tora while using this one: both would update the list and download. MyAnimeList's refresh tokens rotate, so once one app renews its sign-in, the other has to sign in again within a month. "Start empty" still starts with both off.
 - After a crash the app restarts once and shows a panel; a second crash within 30 s doesn't restart it again.
 - View preferences of this computer are in `ui.json`, not in the engine's settings.
 - On the Mac closing the window keeps the app running. On Windows and Linux closing quits, unless "close to the tray" is on.
@@ -301,19 +303,27 @@ Everything that waits for you, old and new, in this order.
 
 ### On Windows
 
-Nothing of this has been built there yet. `feat/native-ui` is on GitHub; `fix/apple-clang` and `tora` of the Anitomy
-fork are still only on the Mac (`~/Code/anitomy`), which the build doesn't need.
+Done on 1 January 2027, at 150% on a 4K screen, on a signed-out copy of a real library (1,931 anime, 12,000 files) and
+on made-up data: all tests, no console window, maximize and restore, the title bar's areas, a second start (window
+minimized, or closed to the tray), the tray's clicks and menu, close and minimize to it, the bar over the list from 860
+to 2200 px with a custom list and Alt held, every screen and Settings page, the light theme, season cards, toasts with
+Undo (5 seconds), covers gliding in and back, the saga, Open Folder, a notification, added / renamed / deleted files and
+a renamed folder, 100% scaling, 60 frames per second while scrolling, memory.
 
-1. `cargo test` in `crates/tora-core`, `src-tauri` and `native`.
-2. **The Tauri app from this branch**, because its engine was moved: playback detection, scrobbling, the library watcher, sign-in, the tray, a torrent.
-3. **The native app**: does it build and start, title bar, a second start showing the first window, tray (close and minimize to it, open again, its menu), start with Windows hidden, notifications, opening a folder in Explorer, player detection.
-4. The memory table in `native/NOTES.md`.
+Clicks, keys and the wheel were sent to the window as messages, not with a real mouse and keyboard. So, by hand:
+
+1. **The Tauri app from this branch**, because its engine was moved: playback detection, an episode counted, the library noticing a new file, sign-in, the tray, a torrent.
+2. **The native app's window**: drag it, snap it (edges, Win + arrows, the menu over the maximize button), 200% scaling, hold Alt and use Alt+1 to 6: no beep, no window menu.
+3. **With your account**: player detection, an episode reaching AniList, a real torrent, starting with Windows (hidden too), Discord.
+4. The commands in `native/NOTES.md` for the memory of both apps on the same library.
 5. Then the Mac list above.
+
+`fix/apple-clang` and `tora` of the Anitomy fork are still only on the Mac (`~/Code/anitomy`), which the build doesn't need.
 
 ### Never tried, by anyone
 
-- Anything on Windows or Linux.
-- A real torrent app or qBittorrent, Discord, system notifications, the tray or menu bar icon itself, a real player running for a whole episode.
+- Anything on Linux.
+- A real torrent app or qBittorrent, Discord, system notifications on the Mac, a real player running for a whole episode.
 - Following, a real activity import, switching real accounts, MyAnimeList in the native app.
 - Real network shares and ejected disks, the folder choosing dialogs, covers loading again after the connection was lost, screen readers.
 - Seen by nobody although built: a saga's "+N more", picking a range of months in the History, relinking a file that was matched wrongly while it plays, "recently aired" on the Now Playing page, the "Ask me" button.
