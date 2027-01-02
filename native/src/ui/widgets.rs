@@ -8,6 +8,7 @@ use gpui::{
 use gpui_component::tooltip::Tooltip;
 use gpui_component::Icon;
 
+use super::glide::Glide;
 use super::theme::*;
 use crate::ui::scale::px;
 
@@ -212,39 +213,55 @@ pub fn segmented<T: Clone + PartialEq + 'static>(
     choices: impl IntoIterator<Item = (T, SharedString)>,
     now: &T,
     pick: impl Fn(T, &mut App) + Clone + 'static,
-) -> Div {
-    let choices = choices.into_iter().enumerate().map(|(i, (value, label))| {
-        let on = value == *now;
-        let pick = pick.clone();
-        div()
-            .id((id, i))
-            .role(gpui::Role::RadioButton)
-            .aria_label(label.clone())
-            .aria_selected(on)
-            .px(px(10.))
-            .py(px(4.))
-            .rounded(px(7.))
-            .text_size(px(12.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .cursor_pointer()
-            .map(|el| {
-                if on {
-                    el.bg(c(ACCENT)).text_color(c(ON_ACCENT))
-                } else {
-                    el.text_color(c(TEXT_SECONDARY)).hover(|s| s.text_color(c(TEXT_PRIMARY)))
-                }
-            })
-            .child(label)
-            .when(!on, |el| el.on_click(move |_, _, cx| pick(value.clone(), cx)))
+) -> Segmented {
+    let choices = choices.into_iter().map(|(value, label)| {
+        let (on, pick) = (value == *now, pick.clone());
+        let pick: Box<dyn Fn(&mut App)> = Box::new(move |cx| pick(value.clone(), cx));
+        (label, on, pick)
     });
-    div()
-        .flex()
-        .flex_none()
-        .gap(px(2.))
-        .p(px(3.))
-        .rounded(px(10.))
-        .bg(c(BG_PRIMARY))
-        .border_1()
-        .border_color(c(BORDER_SUBTLE))
-        .children(choices)
+    Segmented { id, choices: choices.collect() }
+}
+
+#[derive(IntoElement)]
+pub struct Segmented {
+    id: &'static str,
+    choices: Vec<(SharedString, bool, Box<dyn Fn(&mut App)>)>,
+}
+
+impl RenderOnce for Segmented {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = self.id;
+        let glide = window.use_keyed_state(id, cx, |_, _| Glide::default()).read(cx).clone();
+        let highlight = glide.back(self.choices.iter().position(|(_, on, _)| *on), c(ACCENT), px(7.));
+        let choices = self.choices.into_iter().enumerate().map(|(i, (label, on, pick))| {
+            div()
+                .id((id, i))
+                .relative()
+                .role(gpui::Role::RadioButton)
+                .aria_label(label.clone())
+                .aria_selected(on)
+                .px(px(10.))
+                .py(px(4.))
+                .rounded(px(7.))
+                .text_size(px(12.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .cursor_pointer()
+                .text_color(glide.ink(i, on, c(TEXT_SECONDARY), c(ON_ACCENT)))
+                .child(glide.spot(i))
+                .child(label)
+                .when(!on, |el| el.hover(|s| s.text_color(c(TEXT_PRIMARY))).on_click(move |_, _, cx| pick(cx)))
+        });
+        div()
+            .flex()
+            .flex_none()
+            .gap(px(2.))
+            .p(px(3.))
+            .rounded(px(10.))
+            .bg(c(BG_PRIMARY))
+            .border_1()
+            .border_color(c(BORDER_SUBTLE))
+            .relative()
+            .child(highlight)
+            .children(choices)
+    }
 }

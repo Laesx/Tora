@@ -22,6 +22,7 @@ use crate::store::nav::Held;
 use crate::store::{self, list, nav, prefs, session, Store};
 use crate::ui::bar::{badge, panel, search_field, segment, small_button, Trigger};
 use crate::ui::dialogs::{ask, prompt, Prompt};
+use crate::ui::glide::Glide;
 use crate::ui::popup;
 use crate::ui::scale::px;
 use crate::ui::theme::*;
@@ -58,6 +59,9 @@ pub struct Toolbar {
     size: Entity<SliderState>,
     lists_open: bool,
     filters_open: bool,
+    /// The highlights of the tabs and of the views
+    scope_glide: Glide,
+    view_glide: Glide,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -99,7 +103,16 @@ impl Toolbar {
                 }
             }));
         }
-        Self { search, years, size, lists_open: false, filters_open: false, _subscriptions: subscriptions }
+        Self {
+            search,
+            years,
+            size,
+            lists_open: false,
+            filters_open: false,
+            scope_glide: Glide::default(),
+            view_glide: Glide::default(),
+            _subscriptions: subscriptions,
+        }
     }
 
     fn fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -141,7 +154,12 @@ impl Toolbar {
         let l = store::list(cx);
         let searching = !l.view.search.trim().is_empty();
         let hints = store::nav(cx).held == Some(Held::Alt);
-        let mut bar = framed(px(12.)).id("scopes").role(gpui::Role::TabList).min_w_0();
+        let chosen = match &l.view.scope {
+            Scope::Custom(_) => Some(LISTS),
+            scope => Scope::TABS.iter().position(|tab| tab == scope),
+        };
+        let highlight = self.scope_glide.back(chosen.filter(|_| !searching), c(ACCENT), px(9.));
+        let mut bar = framed(px(12.)).child(highlight).id("scopes").role(gpui::Role::TabList).min_w_0();
         for (i, scope) in Scope::TABS.into_iter().enumerate() {
             let on = !searching && l.view.scope == scope;
             let count = (!short).then_some(l.counts[i]);
@@ -153,15 +171,14 @@ impl Toolbar {
             };
             let all = format!("{label}: {}", l.counts[i]);
             bar = bar.child(
-                segment(("scope", i), on)
-                    .relative()
+                segment(("scope", i), &self.scope_glide, i, on)
                     .flex_none()
                     .role(gpui::Role::Tab)
                     .aria_label(label.clone())
                     .aria_selected(on)
                     .child(shown)
                     .when(short, |el| el.tooltip(move |window, cx| Tooltip::new(all.clone()).build(window, cx)))
-                    .children(count.map(|n| badge(n, on)))
+                    .children(count.map(|n| badge(n, self.scope_glide.cover(i, on) > 0.5)))
                     .when(hints, |el| el.children(key_badge(LIST_IDS[i], cx)))
                     .on_click(move |_, _, cx| pick(scope.clone(), cx)),
             );
@@ -196,7 +213,7 @@ impl Toolbar {
             })
             .appearance(false)
             .trigger(Trigger(
-                segment("lists-chip", on)
+                segment("lists-chip", &self.scope_glide, LISTS, on)
                     .role(gpui::Role::Button)
                     .aria_label("Custom lists")
                     .min_w(px(88.))
@@ -320,15 +337,16 @@ impl Toolbar {
     fn views(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let now = mode(cx);
         let hints = store::nav(cx).held == Some(Held::Alt);
-        let mut bar = framed(px(10.)).flex_none();
-        for (view, name, label, id) in [
+        let views = [
             (Mode::Grid, "layout-grid", "Posters", "view_grid"),
             (Mode::Compact, "rows-3", "Compact cards", "view_compact"),
             (Mode::Table, "table-2", "Table", "view_table"),
-        ] {
+        ];
+        let chosen = views.iter().position(|(view, ..)| *view == now);
+        let mut bar = framed(px(10.)).flex_none().child(self.view_glide.back(chosen, c(ACCENT), px(9.)));
+        for (i, (view, name, label, id)) in views.into_iter().enumerate() {
             bar = bar.child(
-                segment(id, now == view)
-                    .relative()
+                segment(id, &self.view_glide, i, now == view)
                     .role(gpui::Role::Button)
                     .aria_label(label)
                     .px(px(8.))
@@ -413,6 +431,8 @@ impl Toolbar {
     }
 }
 
+/// The custom lists' place among the tabs
+const LISTS: usize = Scope::TABS.len();
 const LIST_IDS: [&str; 6] =
     ["list_watching", "list_planning", "list_completed", "list_paused", "list_dropped", "list_all"];
 

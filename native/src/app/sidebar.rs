@@ -12,6 +12,7 @@ use crate::store::nav::{self, Held};
 use crate::store::session::{self, account_name, tracker_label};
 use crate::store::{self, Store};
 use crate::ui::dialogs::ask;
+use crate::ui::glide::Glide;
 use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, keys, mark, open_link};
@@ -22,6 +23,7 @@ pub struct Sidebar {
     /// The account menu, while it is open
     menu: Option<Entity<PopupMenu>>,
     _menu_closed: Option<Subscription>,
+    glide: Glide,
 }
 
 pub fn tab_icon(tab: Tab) -> &'static str {
@@ -110,7 +112,7 @@ pub fn confirm_sign_out(window: &mut Window, cx: &mut App) {
 impl Sidebar {
     pub fn new(cx: &mut Context<Self>) -> Self {
         store::follow(&[Store::Nav, Store::List, Store::Session, Store::Prefs], cx);
-        Self { menu: None, _menu_closed: None }
+        Self { menu: None, _menu_closed: None, glide: Glide::default() }
     }
 
     fn tab(&self, index: usize, tab: Tab, cx: &mut Context<Self>) -> impl IntoElement {
@@ -125,6 +127,7 @@ impl Sidebar {
             .role(gpui::Role::Tab)
             .aria_label(tab.label())
             .aria_selected(active)
+            .relative()
             .flex()
             .items_center()
             .gap(px(10.))
@@ -134,16 +137,18 @@ impl Sidebar {
             .text_size(px(13.))
             .font_weight(FontWeight::SEMIBOLD)
             .map(|el| {
+                let ink = self.glide.ink(index, active, c(TEXT_SECONDARY), c(ON_ACCENT));
                 if active {
-                    el.bg(c(ACCENT)).text_color(c(ON_ACCENT))
+                    el.text_color(ink)
                 } else if off {
                     el.text_color(ca(TEXT_MUTED, 0.6))
                 } else {
-                    el.text_color(c(TEXT_SECONDARY))
+                    el.text_color(ink)
                         .cursor_pointer()
                         .hover(|s| s.bg(c(BG_TERTIARY)).text_color(c(TEXT_PRIMARY)))
                 }
             })
+            .child(self.glide.spot(index))
             .child(icon(tab_icon(tab)).size(px(16.)))
             .child(div().flex_1().child(tab.label()))
             .when_some(count.filter(|n| *n > 0), |el, n| {
@@ -371,6 +376,9 @@ impl Render for Sidebar {
                 .into_iter()
                 .map(|(i, tab)| self.tab(i, tab, cx).into_any_element())
                 .collect();
+        let nav = store::nav(cx);
+        let chosen = Tab::ALL.iter().position(|tab| *tab == nav.tab).filter(|_| !nav.settings);
+        let highlight = self.glide.back(chosen, c(ACCENT), px(10.));
         let account = self.account(cx);
         let mut tabs = tabs.into_iter();
         div()
@@ -459,6 +467,8 @@ impl Render for Sidebar {
                             .flex()
                             .flex_col()
                             .gap(px(3.))
+                            .relative()
+                            .child(highlight)
                             .children(tabs.next())
                             .child(div().my(px(6.)).mx(px(4.)).h(px(1.)).bg(c(BORDER_SUBTLE)))
                             .children(tabs),

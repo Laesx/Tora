@@ -4,6 +4,7 @@ use gpui::{div, prelude::*, App, Entity, FontWeight, SharedString, Styled, Windo
 use gpui_component::input::{Input, InputState};
 use gpui_component::Sizable as _;
 
+use super::glide::Glide;
 use super::theme::*;
 use super::widgets::{icon, tip};
 use crate::ui::scale::px;
@@ -30,10 +31,11 @@ impl RenderOnce for Trigger {
     }
 }
 
-/// One choice of a row of them.
-pub fn segment(id: impl Into<gpui::ElementId>, on: bool) -> gpui::Stateful<gpui::Div> {
+/// One choice of a row of them, the one numbered `key`; the row holds the highlight (`Glide::back`).
+pub fn segment(id: impl Into<gpui::ElementId>, glide: &Glide, key: usize, on: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
+        .relative()
         .flex()
         .items_center()
         .gap(px(6.))
@@ -43,13 +45,9 @@ pub fn segment(id: impl Into<gpui::ElementId>, on: bool) -> gpui::Stateful<gpui:
         .text_size(px(12.))
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
-        .map(|el| {
-            if on {
-                el.bg(c(ACCENT)).text_color(c(ON_ACCENT))
-            } else {
-                el.text_color(c(TEXT_SECONDARY)).hover(|s| s.text_color(c(TEXT_PRIMARY)).bg(ca(BG_TERTIARY, 0.6)))
-            }
-        })
+        .text_color(glide.ink(key, on, c(TEXT_SECONDARY), c(ON_ACCENT)))
+        .when(!on, |el| el.hover(|s| s.text_color(c(TEXT_PRIMARY)).bg(ca(BG_TERTIARY, 0.6))))
+        .child(glide.spot(key))
 }
 
 /// A search field as tall as the buttons beside it.

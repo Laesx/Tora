@@ -10,7 +10,7 @@ use std::time::Instant;
 use gpui::{Hsla, Rgba, SpringConfig, SpringState};
 
 /// `response`: about how long it takes, in seconds. `damping`: 1 = no overshoot.
-const fn config(response: f32, damping: f32) -> SpringConfig {
+pub const fn config(response: f32, damping: f32) -> SpringConfig {
     let w = std::f32::consts::TAU / response;
     SpringConfig::new(w * w, 2. * damping * w, 1.)
 }

@@ -28,6 +28,7 @@ use gpui_component::tooltip::Tooltip;
 use crate::model::fuzzy::{Query, Record};
 use crate::store::{self, nav, session, Store};
 use crate::ui::covers::{self, CoverCache};
+use crate::ui::glide::Glide;
 use crate::ui::scale::{dp, px};
 use crate::ui::theme::*;
 use crate::ui::widgets::icon;
@@ -235,6 +236,8 @@ pub struct Settings {
     zoom: Entity<SliderState>,
     /// The zoom the slider was last set to
     zoom_shown: u16,
+    /// The highlight of the sections
+    glide: Glide,
     fields: HashMap<&'static str, fields::Field>,
     /// The shortcut waiting for its new keys
     recording: Option<shortcuts::Recording>,
@@ -310,6 +313,7 @@ impl Settings {
             accent,
             zoom,
             zoom_shown: store::prefs(cx).zoom,
+            glide: Glide::default(),
             fields: HashMap::new(),
             recording: None,
             notice: None,
@@ -465,6 +469,7 @@ fn hex_of(color: gpui::Hsla) -> u32 {
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.open {
+            self.glide.reset();
             return div().into_any_element();
         }
         let q = Query::new(&self.search.read(cx).value());
@@ -485,8 +490,10 @@ impl Render for Settings {
         let groups: Vec<_> = groups.into_iter().map(|g| self.group(g)).collect();
         let sections = Section::ALL.into_iter().map(|section| {
             let on = q.is_empty() && section == self.section;
+            let key = section as usize;
             div()
                 .id(section.label())
+                .relative()
                 .role(gpui::Role::Tab)
                 .aria_label(section.label())
                 .aria_selected(on)
@@ -499,13 +506,9 @@ impl Render for Settings {
                 .text_size(px(14.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
-                .map(|el| {
-                    if on {
-                        el.bg(ca(ACCENT, 0.16)).text_color(c(ACCENT))
-                    } else {
-                        el.text_color(c(TEXT_SECONDARY)).hover(|s| s.bg(c(BG_TERTIARY)).text_color(c(TEXT_PRIMARY)))
-                    }
-                })
+                .text_color(self.glide.ink(key, on, c(TEXT_SECONDARY), c(ACCENT)))
+                .when(!on, |el| el.hover(|s| s.bg(c(BG_TERTIARY)).text_color(c(TEXT_PRIMARY))))
+                .child(self.glide.spot(key))
                 .child(icon(section.icon()).size(px(16.)))
                 .child(section.label())
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -518,6 +521,7 @@ impl Render for Settings {
                 }))
         });
         let sections: Vec<_> = sections.collect();
+        let highlight = self.glide.back(q.is_empty().then_some(self.section as usize), ca(ACCENT, 0.16), px(9.));
         let size = window.viewport_size();
         let height = (dp(size.height) - 60.).clamp(320., 860.);
         let panel = div()
@@ -555,6 +559,8 @@ impl Render for Settings {
                     .border_r_1()
                     .border_color(c(BORDER_SUBTLE))
                     .bg(ca(BG_PRIMARY, 0.5))
+                    .relative()
+                    .child(highlight)
                     .child(div().px(px(4.)).pb(px(8.)).text_size(px(18.)).font_weight(FontWeight::BOLD).child("Settings"))
                     .child(
                         div().pb(px(8.)).child(
