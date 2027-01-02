@@ -147,11 +147,18 @@ pub fn empty(name: &'static str, title: impl Into<SharedString>, hint: impl Into
         .child(div().max_w(px(420.)).text_center().text_size(px(13.)).text_color(c(TEXT_SECONDARY)).child(hint.into()))
 }
 
-/// Opens a link in the browser.
+/// Opens a link in the browser. Never on the UI thread: Windows handles other messages meanwhile, and the window
+/// can't be drawn in the middle of a click.
 pub fn open_link(url: &str, cx: &mut App) {
-    if let Err(e) = tora_core::system::open_url(url) {
-        crate::store::toast(cx, crate::store::Tone::Error, e);
-    }
+    let url = url.to_string();
+    let open = |core: Arc<tora_core::app::AppCore>| async move {
+        core.blocking(move |_| tora_core::system::open_url(&url)).await
+    };
+    crate::store::run(cx, open, |opened, cx| {
+        if let Err(e) = opened {
+            crate::store::toast(cx, crate::store::Tone::Error, e);
+        }
+    });
 }
 
 /// The tooltip of an element: `.tooltip(tip("Close"))`.

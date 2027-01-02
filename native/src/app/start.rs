@@ -295,10 +295,15 @@ impl Render for Problem {
                         move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(details.clone())),
                     ))
                     .child(Button::new("logs").icon(icon("folder-open")).label("Open log folder").on_click(
-                        move |_, _, _| {
-                            if let Err(e) = tora_core::system::open_path(&logs) {
-                                log::warn!(target: "app", "log folder: {e}");
-                            }
+                        move |_, _, cx| {
+                            let logs = logs.clone();
+                            // Not on the UI thread, as `open_link`
+                            let open = async move {
+                                if let Err(e) = tora_core::system::open_path(&logs) {
+                                    log::warn!(target: "app", "log folder: {e}");
+                                }
+                            };
+                            cx.background_executor().spawn(open).detach();
                         },
                     )),
             )

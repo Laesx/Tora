@@ -257,9 +257,9 @@ pub fn for_anime(id: i64, cx: &App) -> Vec<Command> {
         let play = act("play", "Play Next Episode", Box::new(move |_, cx| actions::play_episode(id, next, cx)));
         all.push(play.hint(Some(format!("Ep {next} · on disk"))).color(c(ACCENT)));
     }
-    if let Some(last) = a.available_episodes.iter().max().copied().filter(|last| *last != next) {
-        let play = act("skip-forward", "Play Last Episode", Box::new(move |_, cx| actions::play_episode(id, last, cx)));
-        all.push(play.hint(Some(format!("Ep {last}"))));
+    if let Some(previous) = crate::model::episodes::previous(a) {
+        let play = act("skip-back", "Play Previous Episode", Box::new(move |_, cx| actions::play_episode(id, previous, cx)));
+        all.push(play.hint(Some(format!("Ep {previous}"))));
     }
     all.push(act("maximize-2", "Open Page", Box::new(move |_, cx| nav::open_sheet(Sheet::Anime(id), cx))).color(c(ACCENT)));
     all.push(act("panel-right-open", "Open Details", Box::new(move |_, cx| open(id, true, cx))).color(c(ACCENT)));

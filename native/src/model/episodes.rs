@@ -40,6 +40,11 @@ fn total(a: &AnimeEntry) -> Option<u32> {
     a.episodes.filter(|n| *n > 0)
 }
 
+/// The episode watched last, to see it again; `None` when it isn't on disk.
+pub fn previous(a: &AnimeEntry) -> Option<u32> {
+    Some(a.user_progress).filter(|n| a.available_episodes.contains(n))
+}
+
 /// The last episode that has aired, `None` when unknown. A past `next_airing_at` (data not refreshed
 /// since) means that episode has aired too.
 pub fn latest_aired(a: &AnimeEntry, now: i64) -> Option<u32> {
@@ -222,6 +227,16 @@ mod tests {
         assert_eq!(ranges_text(&[8, 1, 2, 3, 5, 2], 8), "Ep 1–3, 5, 8");
         assert_eq!(ranges_text(&[1, 3, 5], 2), "Ep 1, 3, …");
         assert_eq!(ranges_text(&[], 8), "");
+    }
+
+    #[test]
+    fn the_previous_episode() {
+        let disk = [1, 2, 3, 4, 12];
+        assert_eq!(previous(&airing(Some(12), None, 3, &disk)), Some(3));
+        assert_eq!(previous(&airing(Some(12), None, 12, &disk)), Some(12));
+        // Nothing watched yet, or its file is gone
+        assert_eq!(previous(&airing(Some(12), None, 0, &disk)), None);
+        assert_eq!(previous(&airing(Some(12), None, 5, &disk)), None);
     }
 
     #[test]

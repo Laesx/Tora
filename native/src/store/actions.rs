@@ -99,9 +99,7 @@ pub fn reveal(path: String, cx: &mut App) {
 
 pub fn open_page(id: i64, cx: &mut App) {
     let Some(url) = session(cx).anime_url(id) else { return };
-    if let Err(e) = tora_core::system::open_url(&url) {
-        toast(cx, Tone::Error, e);
-    }
+    crate::ui::widgets::open_link(&url, cx);
 }
 
 pub fn copy_titles(ids: &[i64], cx: &mut App) {

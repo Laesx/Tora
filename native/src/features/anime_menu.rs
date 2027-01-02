@@ -173,7 +173,7 @@ fn single(id: i64, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupM
     let Some(a) = crate::store::list(cx).get(id).cloned() else { return menu };
     let next = actions::next_episode(id, cx).unwrap_or(1);
     let on_disk = a.available_episodes.contains(&next);
-    let last = a.available_episodes.iter().max().copied();
+    let previous = crate::model::episodes::previous(&a);
     let tracker = session(cx).tracker_name();
     let quick = session(cx).settings.open_anime_with == "quick_edit";
     let details_key = if quick { "open" } else { "open_other" };
@@ -192,9 +192,9 @@ fn single(id: i64, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupM
         );
     }
     let mut menu = menu
-        .when_some(last.filter(|last| *last != next), |menu, last| {
-            menu.item(item_with("skip-forward", "Play Last Episode", format!("Ep {last}"), move |_, cx| {
-                actions::play_episode(id, last, cx)
+        .when_some(previous.filter(|_| library), |menu, previous| {
+            menu.item(item_with("skip-back", "Play Previous Episode", format!("Ep {previous}"), move |_, cx| {
+                actions::play_episode(id, previous, cx)
             }))
         })
         .item(
