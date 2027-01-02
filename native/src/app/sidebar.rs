@@ -1,6 +1,6 @@
 //! The sidebar: the way to every page, and the account.
 
-use gpui::{div, img, prelude::*, px, App, Context, Entity, Focusable as _, FontWeight, SharedString, Subscription, Window};
+use gpui::{div, img, prelude::*, App, Context, Entity, Focusable as _, FontWeight, SharedString, Subscription, Window};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::spinner::Spinner;
 use gpui_component::Sizable as _;
@@ -12,6 +12,7 @@ use crate::store::nav::{self, Held};
 use crate::store::session::{self, account_name, tracker_label};
 use crate::store::{self, Store};
 use crate::ui::dialogs::ask;
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, keys, mark, open_link};
 
@@ -26,11 +27,11 @@ pub struct Sidebar {
 pub fn tab_icon(tab: Tab) -> &'static str {
     match tab {
         Tab::NowPlaying => "circle-play",
-        Tab::Watchlist => "list",
-        Tab::Torrents => "download",
-        Tab::Seasons => "sparkles",
-        Tab::Schedule => "calendar-days",
-        Tab::Search => "globe",
+        Tab::Watchlist => "tv",
+        Tab::Torrents => "magnet",
+        Tab::Seasons => "calendar-days",
+        Tab::Schedule => "calendar-clock",
+        Tab::Search => "compass",
         Tab::History => "clock",
         Tab::Stats => "chart-column",
     }

@@ -6433,6 +6433,7 @@ dependencies = [
  "jiff 1.1.1",
  "libc",
  "log",
+ "raw-window-handle",
  "regex",
  "reqwest",
  "rusqlite",

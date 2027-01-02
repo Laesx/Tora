@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, App, Context, Entity, FontWeight, Subscription, Window};
+use gpui::{div, prelude::*, App, Context, Entity, FontWeight, Subscription, Window};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::WindowExt as _;
 use tora_core::db::AnimeEntry;
@@ -11,6 +11,7 @@ use crate::features::nowplaying::dashboard::thumb;
 use crate::model::fuzzy::{search, Query};
 use crate::model::status::status_label;
 use crate::store;
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::icon;
 

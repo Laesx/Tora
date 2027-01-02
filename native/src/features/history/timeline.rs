@@ -1,6 +1,6 @@
 //! One anime's episodes over time: each watch-through by months, a row for every day and source.
 
-use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight};
+use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight};
 
 use super::HistoryTab;
 use crate::features::nowplaying::dashboard::cover;
@@ -10,6 +10,7 @@ use crate::model::format::plural;
 use crate::model::history::{month_label, sittings, Sitting};
 use crate::model::rows::PAD;
 use crate::store::{self, nav, session};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{empty, heading, tag, text_button, tip};
 

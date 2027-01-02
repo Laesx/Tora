@@ -7,8 +7,8 @@ mod hero;
 pub mod related;
 
 use gpui::{
-    div, prelude::*, px, App, BoxShadow, Context, Div, Entity, FocusHandle, FontWeight, ScrollHandle, SharedString,
-    Subscription, Task, Window,
+    div, prelude::*, App, BoxShadow, Context, Div, Entity, FocusHandle, FontWeight, ScrollHandle, SharedString,
+    Subscription, Task, UniformListScrollHandle, Window,
 };
 use gpui_component::input::{InputState, TextareaState};
 use gpui_component::scroll::ScrollableElement as _;
@@ -21,6 +21,7 @@ use crate::model::releases::{group_releases, Release};
 use crate::store::{self, actions, nav, session, Store};
 use crate::ui::covers::{self, CoverCache};
 use crate::ui::motion::{Clock, Spring, SETTLE, SHEET};
+use crate::ui::scale::{dp, px};
 use crate::ui::theme::*;
 use crate::ui::widgets::icon;
 
@@ -60,6 +61,8 @@ pub struct Panels {
     page: Option<usize>,
     extras: bool,
     files_open: bool,
+    files_scroll: UniformListScrollHandle,
+    extras_scroll: UniformListScrollHandle,
 
     related: Vec<MediaRelation>,
     sources: Vec<MediaRelation>,
@@ -82,7 +85,7 @@ pub struct Drawer {
 /// Whether the details take their own room beside the list. Over another page they always float.
 pub fn docked(window: &Window, cx: &App) -> bool {
     let nav = store::nav(cx);
-    store::prefs(cx).drawer_docked && nav.tab == Tab::Watchlist && nav.sheet.is_none() && f32::from(window.viewport_size().width) >= DOCK_FROM
+    store::prefs(cx).drawer_docked && nav.tab == Tab::Watchlist && nav.sheet.is_none() && dp(window.viewport_size().width) >= DOCK_FROM
 }
 
 pub(super) fn section(name: &'static str) -> Div {
@@ -134,6 +137,8 @@ impl Panels {
             page: None,
             extras: false,
             files_open: false,
+            files_scroll: UniformListScrollHandle::new(),
+            extras_scroll: UniformListScrollHandle::new(),
             related: Vec::new(),
             sources: Vec::new(),
             fetch: None,
@@ -163,6 +168,7 @@ impl Panels {
         self.files_seen = None;
         (self.release, self.page) = (None, None);
         (self.extras, self.files_open, self.synopsis_open) = (false, false, false);
+        (self.files_scroll, self.extras_scroll) = (UniformListScrollHandle::new(), UniformListScrollHandle::new());
         self.related.clear();
         self.sources.clear();
         self.calendar = None;

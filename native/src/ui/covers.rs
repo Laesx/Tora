@@ -18,11 +18,12 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::anyhow;
 use gpui::http_client::{http::HeaderValue, AsyncBody, HttpClient, Request, Response, Url};
 use gpui::{
-    hash, point, px, App, AppContext as _, Bounds, Corners, Entity, Global, ImageCache, ImageCacheError,
+    hash, point, App, AppContext as _, Bounds, Corners, Entity, Global, ImageCache, ImageCacheError,
     EntityId, ImageCacheItem, Pixels, RenderImage, Resource, SharedString, Window,
 };
 
 use super::downloads::{Answer, Downloads};
+use crate::ui::scale::{dp, px};
 
 /// Port of `getOptimizedCoverUrl` (`src/lib/covers.ts`).
 pub fn optimized_cover_url(url: &str, large: bool) -> String {
@@ -374,6 +375,11 @@ impl CoverCache {
         Cover { image, alpha }
     }
 
+    /// What the decoded pictures take in RAM.
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
     /// The cover at `url` if it is decoded already.
     pub fn ready(&self, url: &str) -> Option<Arc<RenderImage>> {
         self.items.get(&key_of(url).0)?.load.get()?.ok()
@@ -411,7 +417,7 @@ impl CoverCache {
 pub fn paint_cover(bounds: Bounds<Pixels>, image: &Arc<RenderImage>, corners: Corners<Pixels>, zoom: f32, window: &mut Window) {
     let size = image.size(0);
     let (iw, ih) = (size.width.0 as f32, size.height.0 as f32);
-    let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let (w, h) = (dp(bounds.size.width), dp(bounds.size.height));
     if iw <= 0. || ih <= 0. || w <= 0. || h <= 0. {
         return;
     }

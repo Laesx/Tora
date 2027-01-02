@@ -1,6 +1,6 @@
 //! The table's header: sort by a click, drag to reorder, drag an edge to resize, right-click to choose.
 
-use gpui::{div, prelude::*, px, Context, DragMoveEvent, FontWeight, MouseButton, Pixels, Point, SharedString, Window};
+use gpui::{div, prelude::*, Context, DragMoveEvent, FontWeight, MouseButton, Pixels, Point, SharedString, Window};
 use gpui_component::menu::PopupMenuItem;
 
 use super::list_view::{refresh, ListView};
@@ -9,6 +9,7 @@ use crate::model::rows::PAD;
 use crate::model::sort::SortDir;
 use crate::store::{self, prefs};
 use crate::ui::popup;
+use crate::ui::scale::{dp, px};
 use crate::ui::theme::*;
 use crate::ui::widgets::icon;
 
@@ -54,8 +55,8 @@ impl Render for Nothing {
 fn resize(event: &DragMoveEvent<DragEdge>, cx: &mut gpui::App) {
     let DragEdge(edge) = *event.drag(cx);
     let left = event.bounds.left() + px(PAD);
-    let total = f32::from(event.bounds.size.width) - PAD * 2.;
-    let pointer = f32::from(event.event.position.x - left);
+    let total = dp(event.bounds.size.width) - PAD * 2.;
+    let pointer = dp(event.event.position.x - left);
     prefs::edit(cx, |p| {
         let Some((column, widens)) = p.columns.resized_at(edge) else { return };
         let mut x = 0.;

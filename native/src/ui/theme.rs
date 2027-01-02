@@ -6,8 +6,9 @@
 
 use std::cell::Cell;
 
-use gpui::{px, rgb, App, Hsla, Rgba, WindowAppearance};
+use gpui::{rgb, App, Hsla, Rgba, WindowAppearance};
 use gpui_component::{Theme, ThemeMode};
+use crate::ui::scale::px;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Var {
@@ -382,7 +383,7 @@ pub fn apply(preset: &Preset, accent: u32, cx: &mut App) {
         colors.danger = c(ROSE_500);
         t.radius = px(8.);
         t.radius_lg = px(12.);
-        t.font_size = px(14.);
+        t.font_size = px(15.);
         t.notification.placement = gpui::Anchor::BottomRight;
         t.notification.width = px(320.);
     });

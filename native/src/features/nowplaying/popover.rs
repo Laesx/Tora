@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, point, prelude::*, px, size, AnyElement, App, Bounds, Context, Div, FocusHandle, FontWeight, Global, Pixels,
+    div, point, prelude::*, size, AnyElement, App, Bounds, Context, Div, FocusHandle, FontWeight, Global, Pixels,
     Stateful, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
 use gpui_component::switch::Switch;
@@ -20,6 +20,7 @@ use crate::model::navigation::Tab;
 use crate::model::playing::{continue_watching, next_offline};
 use crate::store::{self, actions, list, nav, playing, session, Store};
 use crate::ui::covers::{self, CoverCache};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{heading, icon, icon_button};
 

@@ -6,6 +6,7 @@ pub mod dialogs;
 mod downloads;
 pub mod motion;
 pub mod popup;
+pub mod scale;
 pub mod scroller;
 pub mod theme;
 pub mod widgets;

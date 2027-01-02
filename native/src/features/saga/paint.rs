@@ -4,13 +4,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    fill, point, px, size, Bounds, Corners, FontWeight, Hsla, LineLayout, PathBuilder, Pixels, RenderImage, TextRun, Window,
+    fill, point, size, Bounds, Corners, FontWeight, Hsla, LineLayout, PathBuilder, Pixels, RenderImage, TextRun, Window,
 };
 use tora_core::sync::SagaLinkKind;
 
 use super::layout::{Seg, CARD_H, CARD_W, MORE_H};
 use crate::ui::covers::paint_cover;
 use crate::ui::motion::mix;
+use crate::ui::scale::{dp, px};
 use crate::ui::theme::*;
 
 /// Font sizes while the zoom moves are powers of `exp` of this
@@ -51,7 +52,7 @@ impl Shaper {
     /// One line no wider than `width`, with an ellipsis when it had to be cut.
     pub fn cut(&self, text: &str, size: f32, weight: FontWeight, width: f32) -> Line {
         let line = self.line(text, size, weight);
-        if f32::from(line.width) <= width {
+        if dp(line.width) <= width {
             return line;
         }
         let end = Self::fits(text, &line, width - size);
@@ -62,7 +63,7 @@ impl Shaper {
     fn fits(text: &str, line: &LineLayout, width: f32) -> usize {
         text.char_indices()
             .map(|(i, ch)| i + ch.len_utf8())
-            .take_while(|end| f32::from(line.x_for_index(*end)) <= width)
+            .take_while(|end| dp(line.x_for_index(*end)) <= width)
             .last()
             .unwrap_or(0)
     }
@@ -70,7 +71,7 @@ impl Shaper {
     /// Two lines at most, broken at a space when there is one.
     pub fn two_lines(&self, text: &str, size: f32, weight: FontWeight, width: f32) -> Vec<Line> {
         let line = self.line(text, size, weight);
-        if f32::from(line.width) <= width {
+        if dp(line.width) <= width {
             return vec![line];
         }
         let end = Self::fits(text, &line, width).max(text.chars().next().map_or(0, char::len_utf8));
@@ -132,11 +133,11 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
 /// Paints a line shaped at 100 % at `scale`, its top left corner at `(x, y)`, in a row `row` high (100 %).
 fn text(line: &LineLayout, x: f32, y: f32, row: f32, scale: f32, grain: f32, color: Hsla, window: &mut Window) {
     let device = window.scale_factor();
-    let exact = f32::from(line.font_size) * scale;
+    let exact = dp(line.font_size) * scale;
     if exact * device < MIN_GLYPH_PX {
         // Too small to read: a bar as long as the text
         let h = (exact * 0.4).max(0.7);
-        let bar = rect(x, y + (row * scale - h) / 2., f32::from(line.width) * scale, h);
+        let bar = rect(x, y + (row * scale - h) / 2., dp(line.width) * scale, h);
         window.paint_quad(fill(bar, color.opacity(0.45)));
         return;
     }
@@ -145,11 +146,11 @@ fn text(line: &LineLayout, x: f32, y: f32, row: f32, scale: f32, grain: f32, col
     } else {
         (exact * 4.).round() / 4.
     };
-    let (ascent, descent) = (f32::from(line.ascent), f32::from(line.descent).abs());
+    let (ascent, descent) = (dp(line.ascent), dp(line.descent).abs());
     let baseline = y + ((row - ascent - descent) / 2. + ascent) * scale;
     for run in &line.runs {
         for glyph in run.glyphs.iter() {
-            let at = point(px(x + f32::from(glyph.position.x) * scale), px(baseline + f32::from(glyph.position.y) * scale));
+            let at = point(px(x + dp(glyph.position.x) * scale), px(baseline + dp(glyph.position.y) * scale));
             let _ = if glyph.is_emoji {
                 window.paint_emoji(at, run.font_id, glyph.id, px(font_size))
             } else {
@@ -161,7 +162,7 @@ fn text(line: &LineLayout, x: f32, y: f32, row: f32, scale: f32, grain: f32, col
 
 impl Picture {
     pub fn paint(self, area: Bounds<Pixels>, window: &mut Window) {
-        let (ox, oy) = (f32::from(area.origin.x) + self.vx, f32::from(area.origin.y) + self.vy);
+        let (ox, oy) = (dp(area.origin.x) + self.vx, dp(area.origin.y) + self.vy);
         let (s, grain) = (self.scale, self.grain);
         // A layer is for things that don't overlap (one draw order, fewer batches): fine for dots and
         // lines, not for cards, where the text must stay above its background
@@ -179,7 +180,7 @@ impl Picture {
             let mut q = fill(b, c(BG_PRIMARY)).corner_radii(px(8. * s)).border_widths(px(1.));
             q.border_color = c(BORDER_SUBTLE);
             window.paint_quad(q);
-            let left = (CARD_W - f32::from(line.width)) / 2.;
+            let left = (CARD_W - dp(line.width)) / 2.;
             text(line, ox + (x + left) * s, oy + y * s, MORE_H, s, grain, c(TEXT_SECONDARY), window);
         }
         for card in &self.cards {
@@ -193,8 +194,8 @@ impl Picture {
         while gap < 18. {
             gap *= 2.;
         }
-        let (w, h) = (f32::from(area.size.width), f32::from(area.size.height));
-        let (ox, oy) = (f32::from(area.origin.x), f32::from(area.origin.y));
+        let (w, h) = (dp(area.size.width), dp(area.size.height));
+        let (ox, oy) = (dp(area.origin.x), dp(area.origin.y));
         let color = c(BORDER_SUBTLE);
         let mut y = self.vy.rem_euclid(gap);
         while y < h {
@@ -309,7 +310,7 @@ impl CardPicture {
         let foot = y0 + h - pad - 15. * k;
         let mut fx = left;
         if let Some((line, bg, fg)) = &self.chip {
-            let cw = (f32::from(line.width) + 12.) * k;
+            let cw = (dp(line.width) + 12.) * k;
             window.paint_quad(fill(rect(fx, foot, cw, 15. * k), *bg).corner_radii(px(4. * k)));
             text(line, fx + 6. * k, foot, 15., k, grain, *fg, window);
             fx += cw + 6. * k;
@@ -324,11 +325,11 @@ impl CardPicture {
         }
 
         if let Some(badge) = &self.badge {
-            let bw = (f32::from(badge.width) + 8.).max(20.);
+            let bw = (dp(badge.width) + 8.).max(20.);
             let (bx, by) = (x0 - 8. * k, y0 - 8. * k);
             let color = mix(c(BG_PRIMARY), c(ACCENT), self.shown * (1. - 0.6 * self.dim));
             window.paint_quad(fill(rect(bx, by, bw * k, 20. * k), color).corner_radii(px(10. * k)));
-            let tx = bx + (bw - f32::from(badge.width)) / 2. * k;
+            let tx = bx + (bw - dp(badge.width)) / 2. * k;
             text(badge, tx, by, 20., k, grain, ca(0xffffff, self.shown * (1. - 0.6 * self.dim)), window);
         }
         if let (true, Some(line)) = (self.end && self.shown > 0.5, links) {
@@ -338,12 +339,12 @@ impl CardPicture {
             q.border_color = if self.over { c(ACCENT) } else { c(BORDER_SUBTLE) };
             window.paint_quad(q);
             let color = if self.over { c(ACCENT) } else { c(TEXT_SECONDARY) };
-            let left = (area.2 - f32::from(line.width)) / 2.;
+            let left = (area.2 - dp(line.width)) / 2.;
             let color = color.opacity(if self.asking { 0.4 } else { 1. - 0.7 * self.dim });
             text(line, x0 + (area.0 + left) * k, y0 + area.1 * k, area.3, k, grain, color, window);
         }
         if let (true, Some(here)) = (self.root, here) {
-            let hw = f32::from(here.width) + 12.;
+            let hw = dp(here.width) + 12.;
             let (bx, by) = (x0 + w - (hw + 12.) * k, y0 - 9. * k);
             window.paint_quad(fill(rect(bx, by, hw * k, 15. * k), c(ACCENT)).corner_radii(px(8. * k)));
             text(here, bx + 6. * k, by, 15., k, grain, c(0xffffff), window);

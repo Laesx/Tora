@@ -1,7 +1,7 @@
 //! Importing the user's activity on the tracker: what it is, how far it got, and its buttons. The same card
 //! stands over the history and in the settings.
 
-use gpui::{div, prelude::*, px, App, Div, FontWeight, SharedString};
+use gpui::{div, prelude::*, App, Div, FontWeight, SharedString};
 use gpui_component::spinner::Spinner;
 use gpui_component::Sizable as _;
 use tora_core::db::ImportStatus;
@@ -11,6 +11,7 @@ use crate::model::dates::local;
 use crate::model::format::grouped;
 use crate::model::history::{import_share, month_label, month_of};
 use crate::store::{self, records, session};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::icon;
 

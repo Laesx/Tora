@@ -111,6 +111,27 @@ pnpm tauri dev     # development
 pnpm tauri build   # installer
 ```
 
+`pnpm tauri build` also signs the update files, so it needs `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` set.
+
+### Native app (preview)
+
+The app in [`native/`](native) will replace the one above. It needs Rust and the C++ Build Tools, but not Node.js; rustup downloads the Rust version it is pinned to. There is no installer yet.
+
+```bash
+cd native
+cargo run --release      # build and start
+cargo build --release    # only build: native/target/release/tora-native.exe
+cargo test               # tests
+```
+
+Quit Tora Preview before building, from the tray too: Windows can't replace a running program. It keeps its data apart from the installed Tora's. To use another folder, for example to try something out:
+
+```bash
+cargo run --release -- --data D:/tora-test
+```
+
+More options are in [`native/NOTES.md`](native/NOTES.md#running-it).
+
 ## Credits
 
 - [Taiga](https://github.com/erengy/taiga), [Anisthesia](https://github.com/erengy/anisthesia), [Anitomy](https://github.com/erengy/anitomy) and [anime-relations](https://github.com/erengy/anime-relations) by erengy.

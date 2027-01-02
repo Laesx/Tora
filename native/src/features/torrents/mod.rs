@@ -6,7 +6,7 @@ mod menu;
 mod query_editor;
 mod rules;
 
-use gpui::{div, prelude::*, px, AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, Stateful, Subscription, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, Stateful, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::menu::PopupMenuItem;
 use gpui_component::spinner::Spinner;
@@ -23,6 +23,7 @@ use crate::store::{self, nav, torrents, Store};
 use crate::ui::bar::search_field;
 use crate::ui::popup;
 use crate::ui::scroller::{self, Scroller, Scrolls};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{chip, icon, icon_button, segmented, text_button, tip};
 

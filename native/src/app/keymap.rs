@@ -16,7 +16,7 @@ use crate::store::prefs;
 actions!(
     tora,
     [
-        OpenPalette, OpenSettings, GoBack, GoForward, Rescan, SyncNow, ToggleFullscreen, ShowShortcuts, FindInList,
+        OpenPalette, OpenSettings, GoBack, GoForward, Rescan, SyncNow, ToggleFullscreen, ShowShortcuts, FindInList, ZoomIn, ZoomOut, ZoomReset,
         Undo, SelectAll, OpenSelected, OpenOther, PlayNext, NextEpisode, PreviousEpisode, DeleteSelected, ToggleDock, GridView,
         CompactView, TableView, Dismiss, Quit, CloseWindow, Minimize, Hide, MoveLeft, MoveRight, MoveUp, MoveDown,
         ExtendLeft, ExtendRight, ExtendUp, ExtendDown, AddPlanning, AddWatching, NotInterested, PaletteUp, PaletteDown, PaletteInto, PaletteOut, PaletteTab,
@@ -79,6 +79,9 @@ pub fn shortcuts() -> Vec<Shortcut> {
     add(app, "sync", "Sync", &["shift-f5"], ANYWHERE, Box::new(SyncNow));
     let fullscreen: &[&str] = if MAC { &["ctrl-cmd-f", "f11"] } else { &["f11"] };
     add(app, "fullscreen", "Full screen", fullscreen, ANYWHERE, Box::new(ToggleFullscreen));
+    add(app, "zoom_in", "Zoom in", &["secondary-=", "secondary-+"], ANYWHERE, Box::new(ZoomIn));
+    add(app, "zoom_out", "Zoom out", &["secondary--"], ANYWHERE, Box::new(ZoomOut));
+    add(app, "zoom_reset", "Normal zoom", &["secondary-0"], ANYWHERE, Box::new(ZoomReset));
     add(app, "shortcuts", "Keyboard shortcuts", &["?"], NOT_TYPING, Box::new(ShowShortcuts));
     for (i, tab) in Tab::ALL.into_iter().enumerate() {
         add("Tabs", TAB_IDS[i], tab.label(), TAB_KEYS[i], ANYWHERE, Box::new(OpenTab(i)));

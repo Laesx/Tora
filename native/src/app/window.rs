@@ -11,6 +11,7 @@ use super::shell::Shell;
 use super::start::{Problem, Welcome};
 use crate::store::prefs::{self, WindowPlace};
 use crate::store::{self, session};
+use crate::ui::scale;
 use crate::ui::theme::*;
 use crate::ui::widgets::mark;
 
@@ -54,7 +55,12 @@ pub struct Main {
 impl Main {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let stage = cx.observe_global_in::<CurrentStage>(window, |this, window, cx| this.enter(window, cx));
-        let bounds = cx.observe_window_bounds(window, |_, window, cx| remember_place(window, cx));
+        let bounds = cx.observe_window_bounds(window, |_, window, cx| {
+            remember_place(window, cx);
+            if store::ready(cx) {
+                prefs::fit_zoom(window, cx);
+            }
+        });
         let appearance = cx.observe_window_appearance(window, |_, _, cx| {
             if store::ready(cx) && store::prefs(cx).follow_system {
                 cx.defer(session::apply_theme);
@@ -76,6 +82,7 @@ impl Main {
             Stage::Opening => Content::Opening,
             Stage::Welcome => Content::Welcome(cx.new(|_| Welcome::new())),
             Stage::Running => {
+                prefs::fit_zoom(window, cx);
                 let shell = cx.new(|cx| Shell::new(window, cx));
                 window.focus(&shell.focus_handle(cx), cx);
                 Content::Running(shell)
@@ -99,9 +106,9 @@ impl Render for Main {
                 .child(div().flex_1().min_h_0().child(content))
                 .into_any_element()
         };
-        div().size_full().bg(c(BG_PRIMARY)).text_color(c(TEXT_PRIMARY)).text_size(px(14.)).child(match &self.content {
+        div().size_full().bg(c(BG_PRIMARY)).text_color(c(TEXT_PRIMARY)).text_size(scale::px(14.)).child(match &self.content {
             Content::Opening => {
-                bare(div().size_full().flex().items_center().justify_center().child(mark(px(96.))).into_any_element())
+                bare(div().size_full().flex().items_center().justify_center().child(mark(scale::px(96.))).into_any_element())
             }
             Content::Welcome(view) => bare(view.clone().into_any_element()),
             Content::Problem(view) => bare(view.clone().into_any_element()),

@@ -7,7 +7,7 @@ mod timeline;
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, px, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, MouseButton, SharedString, Stateful,
+    div, prelude::*, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, MouseButton, SharedString, Stateful,
     Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -27,6 +27,7 @@ use crate::store::{self, nav, records, session, Store, Tone};
 use crate::ui::bar::search_field;
 use crate::ui::popup;
 use crate::ui::scroller::{self, Scroller, Scrolls};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{empty, icon, icon_button, segmented, tag, text_button, tip};
 

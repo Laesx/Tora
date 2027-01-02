@@ -32,7 +32,6 @@ use app::window::{self, Stage};
 use store::prefs;
 use ui::covers::{self, CoverHttp};
 
-#[cfg(target_os = "macos")]
 #[global_allocator]
 static ALLOCATOR: app::alloc::Allocator = app::alloc::Allocator;
 

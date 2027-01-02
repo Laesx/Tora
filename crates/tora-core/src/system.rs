@@ -184,6 +184,91 @@ pub fn memory_used() -> Option<u64> {
     }
 }
 
+/// The parts of [`memory_used`] that aren't the app's own data.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MemoryMap {
+    /// Shared with the graphics card: what is on its way there
+    pub graphics: u64,
+    /// What libraries (Windows', the graphics driver's) changed of their own files' contents
+    pub libraries: u64,
+    /// The stacks of the threads
+    pub threads: u64,
+}
+
+/// Looks through the whole address space, which takes a few milliseconds. `None` where it can't be told.
+pub fn memory_map() -> Option<MemoryMap> {
+    #[cfg(windows)]
+    {
+        use std::collections::HashMap;
+        use windows_sys::Win32::System::Memory::{
+            VirtualQuery, MEMORY_BASIC_INFORMATION, MEM_COMMIT, MEM_IMAGE, MEM_PRIVATE, PAGE_GUARD, PAGE_WRITECOMBINE,
+        };
+        let mut map = MemoryMap::default();
+        // Private blocks by the reservation they are in: one with a guard page is a stack
+        let mut blocks: HashMap<usize, (u64, bool)> = HashMap::new();
+        let mut at = 0usize;
+        loop {
+            let mut region: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+            let size = std::mem::size_of::<MEMORY_BASIC_INFORMATION>();
+            if unsafe { VirtualQuery(at as *const _, &mut region, size) } == 0 || region.RegionSize == 0 {
+                break;
+            }
+            if region.State == MEM_COMMIT {
+                let held = || private_bytes(at, region.RegionSize);
+                if region.Type == MEM_IMAGE {
+                    map.libraries += held();
+                } else if region.Type == MEM_PRIVATE && region.Protect & PAGE_WRITECOMBINE != 0 {
+                    map.graphics += held();
+                } else if region.Type == MEM_PRIVATE {
+                    let block = blocks.entry(region.AllocationBase as usize).or_default();
+                    block.0 += held();
+                    block.1 |= region.Protect & PAGE_GUARD != 0;
+                }
+            }
+            let Some(next) = (region.BaseAddress as usize).checked_add(region.RegionSize) else { break };
+            at = next;
+        }
+        map.threads = blocks.values().filter(|(_, stack)| *stack).map(|(held, _)| held).sum();
+        Some(map)
+    }
+    #[cfg(not(windows))]
+    None
+}
+
+/// How much from `start` is in RAM and only this process's.
+#[cfg(windows)]
+fn private_bytes(start: usize, size: usize) -> u64 {
+    use windows_sys::Win32::System::ProcessStatus::{K32QueryWorkingSetEx, PSAPI_WORKING_SET_EX_INFORMATION};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    const PAGE: usize = 4096;
+    const AT_ONCE: usize = 1024;
+    const VALID: usize = 1;
+    const SHARED: usize = 1 << 15;
+    let (pages, mut held) = (size / PAGE, 0);
+    for first in (0..pages).step_by(AT_ONCE) {
+        let mut asked: Vec<PSAPI_WORKING_SET_EX_INFORMATION> = (first..(first + AT_ONCE).min(pages))
+            .map(|page| {
+                let mut info: PSAPI_WORKING_SET_EX_INFORMATION = unsafe { std::mem::zeroed() };
+                info.VirtualAddress = (start + page * PAGE) as *mut _;
+                info
+            })
+            .collect();
+        let bytes = std::mem::size_of_val(asked.as_slice()) as u32;
+        if unsafe { K32QueryWorkingSetEx(GetCurrentProcess(), asked.as_mut_ptr().cast(), bytes) } != 0 {
+            let flags = asked.iter().map(|info| unsafe { info.VirtualAttributes.Flags });
+            held += flags.filter(|f| f & VALID != 0 && f & SHARED == 0).count();
+        }
+    }
+    (held * PAGE) as u64
+}
+
+/// Keeps a window of this process (its `HWND`) over the others.
+#[cfg(windows)]
+pub fn keep_on_top(window: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE};
+    unsafe { SetWindowPos(window as _, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE) };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,6 +277,15 @@ mod tests {
     fn knows_its_own_memory() {
         let used = memory_used().unwrap_or(0);
         assert!((1 << 20..1 << 34).contains(&used), "{used}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_parts_of_memory_are_smaller_than_all_of_it() {
+        let map = memory_map().unwrap();
+        let all = memory_used().unwrap();
+        assert!(map.libraries > 0 && map.threads > 0);
+        assert!(map.graphics + map.libraries + map.threads < all * 11 / 10, "{map:?} of {all}");
     }
 
     #[test]

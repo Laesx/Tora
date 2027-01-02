@@ -1,6 +1,6 @@
 //! The releases, an anime at a time.
 
-use gpui::{div, prelude::*, px, AnyElement, App, Context, Div, FontWeight, MouseButton, SharedString, Stateful, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Div, FontWeight, MouseButton, SharedString, Stateful, Window};
 use gpui_component::spinner::Spinner;
 use tora_core::torrents::board::{AnimeReleaseCard, BoardRelease};
 
@@ -15,6 +15,7 @@ use crate::model::status::status_label;
 use crate::model::torrents::{age, episode_label, lines, request, Line, Part, TorrentsPage};
 use crate::store::{self, nav, torrents};
 use crate::ui::scroller;
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{empty, icon, tag, tip};
 
@@ -167,7 +168,7 @@ impl Torrents {
             .items_center()
             .justify_center()
             .gap(px(14.))
-            .child(empty("download", title, hint).h_auto().w_full())
+            .child(empty("magnet", title, hint).h_auto().w_full())
             .children(button)
             .into_any_element()
     }

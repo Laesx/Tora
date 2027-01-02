@@ -1,6 +1,6 @@
-//! The version, the data, the season rules and the backups of the settings.
+//! The version, the data, the anime relations and the backups of the settings.
 
-use gpui::{div, prelude::*, px, App, Context, FontWeight, SharedString};
+use gpui::{div, prelude::*, App, Context, FontWeight, SharedString};
 use gpui_component::spinner::Spinner;
 use gpui_component::Sizable as _;
 use tora_core::app::AppInfo;
@@ -8,11 +8,13 @@ use tora_core::db::SettingsBackupInfo;
 use tora_core::updates::{relations_info, RelationsInfo};
 
 use super::playback::toggle;
-use super::{button, Group, Row, Settings};
+use super::{button, memory, Group, Row, Settings};
 use crate::model::dates::now_unix;
 use crate::model::format::{bytes, grouped, relative};
+use crate::model::memory::Measured;
 use crate::store::{self, session, toast, torrents, Tone};
 use crate::ui::dialogs::ask;
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{open_link, text_button};
 
@@ -24,7 +26,7 @@ const FEW: usize = 5;
 #[derive(Default)]
 pub struct Facts {
     pub app: Option<AppInfo>,
-    pub memory: Option<u64>,
+    pub memory: Option<Measured>,
     relations: Option<RelationsInfo>,
     checking: bool,
     backups: Vec<SettingsBackupInfo>,
@@ -50,16 +52,17 @@ impl Settings {
         let work = |core: std::sync::Arc<tora_core::app::AppCore>| async move {
             let app = core.app_info().await?;
             core.blocking(move |db| {
-                Ok((app, tora_core::system::memory_used(), relations_info(), db.list_settings_backups().unwrap_or_default()))
+                Ok((app, memory::measure(), relations_info(), db.list_settings_backups().unwrap_or_default()))
             })
             .await
         };
         store::run(cx, work, move |facts, cx| {
             let _ = view.update(cx, |this, cx| {
-                if let Ok((app, memory, relations, backups)) = facts {
+                if let Ok((app, mut memory, relations, backups)) = facts {
+                    memory::finish(&mut memory, cx);
                     let all_backups = this.facts.all_backups;
                     this.facts =
-                        Facts { app: Some(app), memory, relations: Some(relations), checking: this.facts.checking, backups, all_backups };
+                        Facts { app: Some(app), memory: Some(memory), relations: Some(relations), checking: this.facts.checking, backups, all_backups };
                     cx.notify();
                 }
             });
@@ -74,8 +77,8 @@ impl Settings {
             match found {
                 // The event says it
                 Ok(Some(_)) => {}
-                Ok(None) => toast(cx, Tone::Success, "Season rules are up to date"),
-                Err(e) => toast(cx, Tone::Error, format!("Couldn't update the season rules: {}", torrents::short(&e))),
+                Ok(None) => toast(cx, Tone::Success, "Anime relations are up to date"),
+                Err(e) => toast(cx, Tone::Error, format!("Couldn't update the anime relations: {}", torrents::short(&e))),
             }
             let _ = view.update(cx, |this, cx| {
                 this.facts.checking = false;
@@ -102,7 +105,7 @@ impl Settings {
             .relations
             .as_ref()
             .map_or(String::new(), |r| {
-                format!("{} rules from {}, for episodes numbered across seasons.", grouped(r.rule_count as u64), dates.fuzzy(&r.last_modified))
+                format!("{} rules from {}", grouped(r.rule_count as u64), dates.fuzzy(&r.last_modified))
             })
             .into();
         let update = if facts.checking {
@@ -174,21 +177,19 @@ impl Settings {
             Group {
                 title: "Tora",
                 rows: vec![
-                    Row::new("Version", "A preview of the new Tora.", version),
+                    Row::new("Version", version),
                     Row::new(
                         "Your data",
-                        size,
                         button("data-folder", "folder-open", "Open").on_click(move |_, _, cx| store::actions::reveal(folder.clone(), cx)),
-                    ),
+                    ).note(size),
                 ],
             },
             Group {
-                title: "Season rules",
+                title: "Episode numbering",
                 rows: vec![
-                    Row::new("Season rules", rules, update),
+                    Row::new("Anime relations", update).note(rules).info("Which entry an episode belongs to when a show numbers its seasons as one."),
                     Row::new(
-                        "Update rules at startup",
-                        "",
+                        "Update relations at startup",
                         toggle("check-startup", check, |s, on| s.check_updates_on_startup = on),
                     ),
                 ],
@@ -197,9 +198,8 @@ impl Settings {
                 title: "Backups",
                 rows: vec![Row::wide(
                     "Settings backups",
-                    "Made at startup and after changes. The last 20 are kept.",
                     list,
-                )],
+                ).info("Made at startup and after changes. The last 20 are kept.")],
             },
         ]
     }

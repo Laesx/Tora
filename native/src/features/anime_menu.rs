@@ -13,6 +13,7 @@ use crate::model::navigation::Sheet;
 use crate::model::status::Status;
 use crate::store::{actions, list, nav, session};
 use crate::ui::dialogs::{ask, prompt, Prompt};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::icon;
 
@@ -34,7 +35,7 @@ fn tinted(name: &'static str) -> gpui_component::Icon {
         "play" | "panel-right-open" | "list-checks" | "arrow-right-left" | "maximize-2" | "network" | "search" => c(ACCENT),
         "plus" | "circle-check-big" | "calendar" => c(EMERALD_400),
         "folder-open" | "star" | "sticky-note" => c(AMBER_400),
-        "download" => c(SKY_400),
+        "magnet" => c(SKY_400),
         _ => return icon(name),
     };
     icon(name).text_color(color)
@@ -77,7 +78,7 @@ fn hint(id: &str, cx: &App) -> String {
 
 /// The menu for `ids`: one anime, or the selection.
 pub fn build(ids: Vec<i64>, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
-    let menu = menu.min_w(gpui::px(230.)).max_h(gpui::px(620.));
+    let menu = menu.min_w(px(230.)).max_h(px(620.));
     match ids[..] {
         [] => menu,
         [id] => single(id, menu, window, cx),
@@ -97,7 +98,7 @@ pub fn build_any(id: i64, title: String, menu: PopupMenu, window: &mut Window, c
     };
     let tracker = session(cx).tracker_name();
     let copied = title.clone();
-    menu.min_w(gpui::px(230.))
+    menu.min_w(px(230.))
         .label(title)
         .item(add(Status::Planning, "Add to Plan to Watch"))
         .item(add(Status::Current, "Add to Watching"))
@@ -152,7 +153,7 @@ pub fn build_mixed(
             .on_click(move |_, _, cx| list::add_many(new.clone(), status, cx))
     };
     let mut menu = menu
-        .min_w(gpui::px(250.))
+        .min_w(px(250.))
         .label(format!("{} anime · {} on your list", n + known.len(), known.len()))
         .item(add(Status::Current, format!("Add {n} to Watching")))
         .item(add(Status::Planning, format!("Add {n} to Plan to Watch")));
@@ -219,7 +220,7 @@ fn single(id: i64, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupM
         }))
         .item(item("network", "View Saga", move |_, cx| nav::open_sheet(Sheet::Saga(id), cx)))
         .when(torrents, |menu| {
-            menu.item(item("download", "Search Torrents", move |_, cx| nav::search_torrents(id, cx)))
+            menu.item(item("magnet", "Search Torrents", move |_, cx| nav::search_torrents(id, cx)))
         })
         .when(library, |menu| {
             let show = item("folder-open", actions::OPEN_FOLDER, move |_, cx| actions::open_folder(id, cx));

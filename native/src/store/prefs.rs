@@ -16,6 +16,7 @@ use crate::model::navigation::Location;
 use crate::model::schedule::SchedulePrefs;
 use crate::model::season_list::SeasonPrefs;
 use crate::model::watchlist::SortPrefs;
+use crate::ui::scale;
 
 const FILE: &str = "ui.json";
 /// Dragging a slider or the window saves once it stops
@@ -51,6 +52,8 @@ pub struct Data {
     pub sort: SortPrefs,
     pub columns: Columns,
     pub poster: f32,
+    /// How large everything is, in percent
+    pub zoom: u16,
     pub smart_lists: Vec<SmartList>,
     /// The drawer is a panel next to the list instead of a sheet over it (wide windows)
     pub drawer_docked: bool,
@@ -94,6 +97,7 @@ impl Default for Data {
             sort: SortPrefs::default(),
             columns: Columns::default(),
             poster: POSTER_DEFAULT,
+            zoom: scale::DEFAULT,
             smart_lists: Vec::new(),
             drawer_docked: false,
             keys: BTreeMap::new(),
@@ -131,6 +135,7 @@ fn parse(text: &str) -> Data {
         }
     }
     data.poster = data.poster.clamp(POSTER_MIN, POSTER_MAX);
+    data.zoom = data.zoom.clamp(scale::MIN, scale::MAX);
     data
 }
 
@@ -195,6 +200,27 @@ pub fn edit(cx: &mut App, edit: impl FnOnce(&mut Data)) {
 /// Remembers something no view shows (the window's place, the page): nothing is redrawn.
 pub fn note(cx: &mut App, edit: impl FnOnce(&mut Data)) {
     super::prefs_entity(cx).update(cx, |p, cx| p.change(edit, cx));
+}
+
+/// Shows everything at this size, in percent.
+pub fn set_zoom(percent: u16, cx: &mut App) {
+    let percent = percent.clamp(scale::MIN, scale::MAX);
+    if super::prefs(cx).zoom != percent {
+        edit(cx, |p| p.zoom = percent);
+        super::in_window(cx, |window, cx| fit_zoom(window, cx));
+    }
+}
+
+pub fn step_zoom(up: bool, cx: &mut App) {
+    set_zoom(scale::step(super::prefs(cx).zoom, up), cx);
+}
+
+/// Gives everything the chosen size, or what the window has room for.
+pub fn fit_zoom(window: &gpui::Window, cx: &mut App) {
+    if scale::fit(super::prefs(cx).zoom, window) {
+        // The kit's sizes are in its theme
+        cx.defer(super::session::apply_theme);
+    }
 }
 
 /// Before the app ends.

@@ -1,6 +1,6 @@
 //! A rule about releases, as conditions or as text: both are the same thing.
 
-use gpui::{div, prelude::*, px, App, Context, Div, Entity, Subscription, Window};
+use gpui::{div, prelude::*, App, Context, Div, Entity, Subscription, Window};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::PopupMenuItem;
 use gpui_component::Sizable as _;
@@ -8,6 +8,7 @@ use tora_core::torrents::query::{Op, ParsedQuery, Query, QueryRow};
 
 use crate::model::torrents::{field_info, rows_to_query, Kind, FIELDS, OPS};
 use crate::ui::popup;
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{chip, icon, icon_button, segmented, text_button};
 

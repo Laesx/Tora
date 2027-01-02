@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, App, Context, Div, FocusHandle, Focusable, FontWeight, MouseButton, SharedString, Stateful, Window,
+    div, prelude::*, App, Context, Div, FocusHandle, Focusable, FontWeight, MouseButton, SharedString, Stateful, Window,
 };
 use gpui_component::spinner::Spinner;
 use gpui_component::Sizable as _;
@@ -25,6 +25,7 @@ use crate::store::{self, actions, nav, prefs, session, Store, Tone};
 use crate::ui::bar::small_button;
 use crate::ui::popup;
 use crate::ui::scroller::{self, Scroller, Scrolls};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{chip, empty, icon, icon_button, segmented, text_button, tip};
 
@@ -622,7 +623,7 @@ impl Schedule {
                 .into_any_element();
         }
         if self.week.is_none() {
-            return empty("calendar-days", "Loading schedule", "").into_any_element();
+            return empty("calendar-clock", "Loading schedule", "").into_any_element();
         }
         let monday = Self::monday(cx);
         let current = self.week.as_ref().is_some_and(|w| w.from == schedule::bounds(monday).0);
@@ -636,7 +637,7 @@ impl Schedule {
                 _ => ("Nothing on your list airs this week", "Show all anime to see what airs.".into()),
             };
             let all = p.all;
-            return empty("calendar-days", title, hint)
+            return empty("calendar-clock", title, hint)
                 .when(!all && scoped == 0, |el| {
                     el.child(text_button("show-all", "Show all anime").on_click(|_, _, cx| {
                         prefs::edit(cx, |p| (p.schedule.all, p.schedule.watching) = (true, false))

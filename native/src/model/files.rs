@@ -43,7 +43,7 @@ pub fn matched_by(kind: &str) -> Option<&'static str> {
         "folder" => "by its folder",
         "directory" => "by the folder's name",
         "fuzzy" => "by a similar title",
-        "relation" => "by the season rules",
+        "relation" => "by the anime relations",
         _ => return None,
     })
 }

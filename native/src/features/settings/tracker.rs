@@ -1,6 +1,6 @@
 //! The accounts on this computer, and what their trackers can do.
 
-use gpui::{div, prelude::*, px, App, Context, Div, FontWeight, SharedString};
+use gpui::{div, prelude::*, App, Context, Div, FontWeight, SharedString};
 use gpui_component::spinner::Spinner;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::Sizable as _;
@@ -15,6 +15,7 @@ use crate::model::format::{grouped, plural};
 use crate::store::session::{self, account_name, tracker_label};
 use crate::store::{self, records};
 use crate::ui::dialogs::ask;
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, open_link, tag};
 
@@ -167,12 +168,11 @@ impl Settings {
             Group {
                 title: "Accounts",
                 rows: vec![
-                    Row::wide("Accounts", "Each account keeps its own list and history on this computer.", list),
+                    Row::wide("Accounts", list).info("Each keeps its own list and history on this computer."),
                     Row::new(
                         "Add an account",
-                        "Uses the account in your browser. Sign out there to add another.",
                         add,
-                    ),
+                    ).info("Uses the account in your browser. Sign out there to add another."),
                 ],
             },
             Group {
@@ -180,10 +180,9 @@ impl Settings {
                 rows: vec![
                     Row::new(
                         "Score format",
-                        format!("Set in your {tracker} account."),
                         div().flex_none().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(example),
-                    ),
-                    Row::wide("What each tracker supports", "Missing features are hidden.", support(&trackers)),
+                    ).info(format!("Set in your {tracker} account.")),
+                    Row::wide("What each tracker supports", support(&trackers)),
                 ],
             },
         ];
@@ -224,15 +223,13 @@ impl Settings {
         };
         rows.push(Row::wide(
             "Imported history",
-            format!("Your past {tracker} activity, kept on this computer."),
             control,
-        ));
+        ).info(format!("Your past {tracker} activity, kept on this computer.")));
         if done {
             rows.push(Row::new(
                 "Keep it updated",
-                format!("Adds new activity after each sync."),
                 super::playback::toggle("keep-history", keep, |s, on| s.anilist_history_enabled = on),
-            ));
+            ).info("Adds new activity after each sync."));
         }
         if r.has_import() && !r.status.active {
             let delete = button("history-delete", "trash", "Delete").text_color(c(ROSE_400)).on_click(move |_, window, cx| {
@@ -240,7 +237,7 @@ impl Settings {
                 let text = format!("Your {tracker} activity and Tora's own history stay.");
                 ask(title, text, "Delete", true, records::clear, window, cx);
             });
-            rows.push(Row::new("Delete imported history", "It can be imported again.", delete));
+            rows.push(Row::new("Delete imported history", delete));
         }
         Some(Group { title: "History", rows })
     }

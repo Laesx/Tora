@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use gpui::{div, ease_out_quint, prelude::*, px, Animation, AnimationExt as _, Context, Entity, FontWeight, Hsla, Pixels, Point, Window};
+use gpui::{div, ease_out_quint, prelude::*, Animation, AnimationExt as _, Context, Entity, FontWeight, Hsla, Pixels, Point, Window};
 use tora_core::trackers::TrackerFeature;
 
 use super::list_view::ListView;
@@ -11,8 +11,14 @@ use crate::model::status::Status;
 use crate::model::watchlist::Scope;
 use crate::store::{self, list, session};
 use crate::ui::covers::{optimized_cover_url, paint_cover, CoverCache};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::icon;
+
+/// How long a card is held before the board comes up.
+pub const HOLD: Duration = Duration::from_millis(250);
+/// How long the board is there before it takes a drop.
+pub const SEEN: Duration = Duration::from_millis(200);
 
 /// What is dragged; the list knows which anime.
 pub struct DragAnime;
@@ -99,7 +105,7 @@ fn drop_on(target: &Target, ids: Vec<i64>, cx: &mut Context<ListView>) {
     }
 }
 
-fn tile(id: String, target: Target, color: Hsla, on: bool, cx: &mut Context<ListView>) -> gpui::Stateful<gpui::Div> {
+fn tile(id: String, target: Target, color: Hsla, on: bool, armed: bool, cx: &mut Context<ListView>) -> gpui::Stateful<gpui::Div> {
     div()
         .id(gpui::ElementId::Name(id.into()))
         .w(px(168.))
@@ -111,17 +117,17 @@ fn tile(id: String, target: Target, color: Hsla, on: bool, cx: &mut Context<List
                 return el.border_dashed().opacity(0.5);
             }
             el.bg(ca(BG_TERTIARY, 0.5))
-                .drag_over::<DragAnime>(move |s, _, _, _| s.border_color(color).bg(color.opacity(0.2)))
+                .drag_over::<DragAnime>(move |s, _, _, _| if armed { s.border_color(color).bg(color.opacity(0.2)) } else { s })
                 .on_drop(cx.listener(move |this, _: &DragAnime, _, cx| {
-                    if let Some(ids) = this.dragging.take() {
-                        drop_on(&target, ids, cx);
+                    if let Some(drag) = this.dragging.take().filter(|d| d.armed()) {
+                        drop_on(&target, drag.ids, cx);
                     }
                     cx.notify();
                 }))
         })
 }
 
-pub fn board(ids: Vec<i64>, cx: &mut Context<ListView>) -> impl IntoElement {
+pub fn board(ids: Vec<i64>, armed: bool, cx: &mut Context<ListView>) -> impl IntoElement {
     let l = store::list(cx);
     let count = ids.len();
     let mut on_status = [0usize; Status::ALL.len()];
@@ -150,7 +156,7 @@ pub fn board(ids: Vec<i64>, cx: &mut Context<ListView>) -> impl IntoElement {
         let current = shared.as_deref() == Some(status.id());
         let color = status_badge(status.id()).0;
         statuses = statuses.child(
-            tile(format!("drop-{}", status.id()), Target::Status(status), color, !current, cx)
+            tile(format!("drop-{}", status.id()), Target::Status(status), color, !current, armed, cx)
                 .h(px(104.))
                 .flex()
                 .flex_col()
@@ -173,11 +179,11 @@ pub fn board(ids: Vec<i64>, cx: &mut Context<ListView>) -> impl IntoElement {
     };
     let mut tiles = Vec::new();
     if let Some((name, inside)) = viewing {
-        let el = tile("unlist".into(), Target::Unlist(name.clone()), c(ROSE_400), inside > 0, cx);
+        let el = tile("unlist".into(), Target::Unlist(name.clone()), c(ROSE_400), inside > 0, armed, cx);
         tiles.push(list_tile(el, "Remove from list".into(), name));
     }
     for (name, inside, total) in lists {
-        let el = tile(format!("list-{name}"), Target::List(name.clone()), c(ACCENT), inside < count, cx);
+        let el = tile(format!("list-{name}"), Target::List(name.clone()), c(ACCENT), inside < count, armed, cx);
         let note = if inside == count { "In this list".to_string() } else { format!("{total} anime") };
         tiles.push(list_tile(el, name, note));
     }

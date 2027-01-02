@@ -1,7 +1,7 @@
 //! How one anime looks in the list: a poster, a compact card or a table row.
 
 use gpui::{
-    canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px, AnyElement, App, BoxShadow, Corners, Div,
+    canvas, div, linear_color_stop, linear_gradient, point, prelude::*, AnyElement, App, BoxShadow, Corners, Div,
     FontWeight, Hsla, MouseButton, Pixels, SharedString, Stateful,
 };
 use gpui_component::tooltip::Tooltip;
@@ -19,6 +19,7 @@ use crate::model::titles::TitleLanguage;
 use crate::store::{list, session};
 use crate::ui::covers::{paint_cover, Cover};
 use crate::ui::motion::mix;
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::icon;
 

@@ -5,7 +5,7 @@ mod toolbar;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, App, Context, Div, Entity, FocusHandle, Focusable, Stateful, Subscription, Window};
+use gpui::{div, prelude::*, App, Context, Div, Entity, FocusHandle, Focusable, Stateful, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
 use tora_core::db::AnimeEntry;
 use tora_core::trackers::SeasonalAnime;
@@ -19,6 +19,7 @@ use crate::model::season_list::{arrange, format_counts, tag_options, Part, Secti
 use crate::model::seasons::{self, season_text, SeasonKey};
 use crate::model::status::Status;
 use crate::store::{self, list, nav, prefs, session, Store, Tone};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{empty, text_button};
 
@@ -336,7 +337,7 @@ impl Seasons {
                 .into_any_element();
         }
         let Some(season) = &self.season else {
-            return empty("sparkles", format!("Loading {}", key.label()), "The first time takes a few seconds.")
+            return empty("calendar-days", format!("Loading {}", key.label()), "The first time takes a few seconds.")
                 .into_any_element();
         };
         if self.shown == (0, 0) {

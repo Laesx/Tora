@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, uniform_list, Context, Div, FontWeight, Hsla, SharedString, Stateful};
+use gpui::{div, prelude::*, uniform_list, Context, Div, FontWeight, Hsla, SharedString, Stateful, UniformListScrollHandle};
 use gpui_component::tooltip::Tooltip;
 use tora_core::db::{AnimeEntry, LocalEpisodeFile};
 
@@ -12,6 +12,8 @@ use crate::model::details::episode_pages;
 use crate::model::format::{bytes, plural};
 use crate::model::releases::{effective_release, episode_files, episode_of, extra_kind, Release, EXTRA_KINDS};
 use crate::store::{self, actions, list, session};
+use crate::ui::scale::px;
+use crate::ui::scroller;
 use crate::ui::theme::*;
 use crate::ui::widgets::{chip, icon};
 
@@ -119,14 +121,15 @@ fn file_row(row: &Row) -> Stateful<Div> {
 }
 
 /// Only the rows on screen are built.
-fn file_list(id: &'static str, rows: Vec<Row>) -> Div {
+fn file_list(id: &'static str, scroll: &UniformListScrollHandle, rows: Vec<Row>) -> Div {
     let height = (rows.len() as f32 * ROW).min(LIST_MAX);
     let rows = Rc::new(rows);
-    div().rounded(px(10.)).border_1().border_color(c(BORDER_SUBTLE)).bg(ca(BG_PRIMARY, 0.6)).overflow_hidden().child(
+    div().rounded(px(10.)).border_1().border_color(c(BORDER_SUBTLE)).bg(ca(BG_PRIMARY, 0.6)).overflow_hidden().child(scroller::inner(
+        scroll,
         uniform_list(id, rows.len(), move |range, _, _| rows[range].iter().map(file_row).collect::<Vec<_>>())
             .h(px(height))
             .w_full(),
-    )
+    ))
 }
 
 impl Panels {
@@ -335,7 +338,7 @@ impl Panels {
                     this.files_open = !this.files_open;
                     cx.notify();
                 })))
-                .when(self.files_open, |el| el.child(file_list("file-rows", file_rows)))
+                .when(self.files_open, |el| el.child(file_list("file-rows", &self.files_scroll, file_rows)))
             })
             .when(!extra_rows.is_empty(), |el| {
                 let mut counts: BTreeMap<Option<usize>, usize> = BTreeMap::new();
@@ -350,7 +353,7 @@ impl Panels {
                         cx.notify();
                     },
                 )))
-                .when(self.extras, |el| el.child(file_list("extra-rows", extra_rows)))
+                .when(self.extras, |el| el.child(file_list("extra-rows", &self.extras_scroll, extra_rows)))
             })
     }
 }

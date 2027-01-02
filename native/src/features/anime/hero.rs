@@ -2,7 +2,7 @@
 //! Now Playing puts its playback in the slots.
 
 use gpui::{
-    canvas, deferred, div, img, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Bounds, Context, Corners,
+    canvas, deferred, div, img, linear_color_stop, linear_gradient, prelude::*, AnyElement, Bounds, Context, Corners,
     Div, FontWeight, Hsla, ObjectFit, Pixels, SharedString, Stateful, Window,
 };
 use tora_core::trackers::MediaMetadata;
@@ -18,6 +18,7 @@ use crate::model::navigation::Sheet;
 use crate::model::status::{status_label, Status};
 use crate::store::{self, actions, list, nav, session};
 use crate::ui::covers::{optimized_cover_url, paint_cover, Cover};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, open_link, tip};
 
@@ -329,7 +330,7 @@ impl AnimePage {
         }
         if in_list && crate::store::prefs(cx).torrents {
             buttons.push(
-                button("torrents", "download", "Torrents", false)
+                button("torrents", "magnet", "Torrents", false)
                     .tooltip(tip("Search torrents"))
                     .on_click(move |_, _, cx| nav::search_torrents(id, cx))
                     .into_any_element(),

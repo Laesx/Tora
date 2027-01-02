@@ -1,7 +1,7 @@
 //! The user's own fields: status, progress, score, dates, notes. Each saves when it is left.
 
 use chrono::{Datelike as _, NaiveDate};
-use gpui::{div, prelude::*, px, App, Context, Div, Entity, Focusable as _, FontWeight, SharedString, Subscription, Window};
+use gpui::{div, prelude::*, App, Context, Div, Entity, Focusable as _, FontWeight, SharedString, Subscription, Window};
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_component::calendar::{Calendar, CalendarEvent, CalendarState, Date};
 use gpui_component::tooltip::Tooltip;
@@ -15,6 +15,7 @@ use crate::model::dates::{parse_iso, today_iso};
 use crate::model::details::Field;
 use crate::model::status::Status;
 use crate::store::{self, actions, list, session, Tone};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{chip, icon};
 

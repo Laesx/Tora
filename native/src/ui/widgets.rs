@@ -3,12 +3,13 @@
 use std::sync::{Arc, LazyLock};
 
 use gpui::{
-    div, img, prelude::*, px, AnyView, App, Div, ElementId, FontWeight, Hsla, Image, ImageFormat, Pixels, SharedString, Stateful, Window,
+    div, img, prelude::*, AnyView, App, Div, ElementId, FontWeight, Hsla, Image, ImageFormat, Pixels, SharedString, Stateful, Window,
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::Icon;
 
 use super::theme::*;
+use crate::ui::scale::px;
 
 /// A Lucide icon by its file name ("folder-open").
 pub fn icon(name: &'static str) -> Icon {

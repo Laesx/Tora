@@ -1,12 +1,13 @@
 //! What plays, over every page but Now Playing.
 
-use gpui::{div, prelude::*, px, App, Context, FontWeight, Window};
+use gpui::{div, prelude::*, App, Context, FontWeight, Window};
 
 use super::{update_badge, update_of, Ticker};
 use crate::app::keymap;
 use crate::model::navigation::Tab;
 use crate::model::playing::Update;
 use crate::store::{self, nav, playing, Store};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, icon_button, tip};
 

@@ -1,6 +1,6 @@
 //! Where torrents go, which folder they are saved in, and how often the feeds are read.
 
-use gpui::{div, prelude::*, px, App, Context, Div, FontWeight, SharedString, Window};
+use gpui::{div, prelude::*, App, Context, Div, FontWeight, SharedString, Window};
 use gpui_component::input::Input;
 use gpui_component::spinner::Spinner;
 use gpui_component::Sizable as _;
@@ -11,6 +11,7 @@ use super::fields::Text;
 use super::playback::toggle;
 use super::{button, switch, Group, Row, Settings};
 use crate::store::{self, prefs, session, torrents};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, icon_button, segmented};
 
@@ -92,9 +93,8 @@ impl Settings {
             title: "Torrents",
             rows: vec![Row::new(
                 "Torrents",
-                "Turn off to hide the tab and stop automatic downloads.",
                 switch("torrents-on", "Torrents", on, turn),
-            )],
+            ).info("Off hides the tab and stops automatic downloads.")],
         }];
         if !on {
             return groups;
@@ -104,9 +104,8 @@ impl Settings {
         let to = [("app".to_string(), "This computer's app".into()), (REMOTE.to_string(), "Remote qBittorrent".into())];
         let mut rows = vec![Row::new(
             "Send torrents to",
-            "Remote means a server, NAS or seedbox with qBittorrent's Web UI.",
             segmented("send-to", to, &s.torrent_send_to, |to, cx| session::change_settings(cx, |s| s.torrent_send_to = to)),
-        )];
+        ).info("Remote: a server, NAS or seedbox with qBittorrent's Web UI.")];
         if remote {
             rows.extend(self.remote(window, cx));
         } else {
@@ -121,7 +120,6 @@ impl Settings {
         };
         rows.push(Row::new(
             "Category",
-            "qBittorrent files them under it.",
             div().w(px(200.)).child(self.text(category, window, cx)),
         ));
         groups.push(Group { title: "Torrent app", rows });
@@ -139,12 +137,10 @@ impl Settings {
         let mut rows = vec![
             Row::wide(
                 "Download folder",
-                "For anime without a folder. Added to your library.",
                 self.path(folder, true, window, cx),
-            ),
+            ).info("For anime without a folder of their own. Added to your library."),
             Row::new(
                 "A folder for each anime",
-                "Named after the anime, inside the download folder.",
                 toggle("torrent-subfolder", s.torrent_create_subfolder, |s, on| s.torrent_create_subfolder = on),
             ),
         ];
@@ -166,16 +162,14 @@ impl Settings {
             rows: vec![
                 Row::new(
                     "Refresh feeds",
-                    "How often Tora looks for new releases.",
                     segmented("feed-minutes", every, &s.torrent_refresh_minutes, |n, cx| {
                         session::change_settings(cx, |s| s.torrent_refresh_minutes = n)
                     }),
                 ),
                 Row::new(
                     "Download new episodes automatically",
-                    "Sends the preselected releases after each refresh.",
                     toggle("torrent-auto", s.torrent_auto_download, |s, on| s.torrent_auto_download = on),
-                )
+                ).info("Sends the preselected releases after each refresh.")
                 .under(s.torrent_refresh_minutes > 0),
             ],
         });
@@ -188,12 +182,11 @@ impl Settings {
         let path = app.map(|a| a.path.clone()).unwrap_or_default();
         Row::wide(
             "Torrent app",
-            hint,
             div()
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(icon("download").size(px(16.)).text_color(c(ACCENT)))
+                .child(icon("magnet").size(px(16.)).text_color(c(ACCENT)))
                 .child(
                     div()
                         .flex_1()
@@ -207,7 +200,7 @@ impl Settings {
                 .when(!chosen.is_empty(), |el| {
                     el.child(button("torrent-app-auto", "rotate-ccw", "Detect").on_click(|_, _, cx| use_app(String::new(), cx)))
                 }),
-        )
+        ).note(hint)
     }
 
     /// The connection. The address and the secret are only ever written: the address may hold a key.
@@ -225,23 +218,21 @@ impl Settings {
         let hint: SharedString = if now.has_url {
             format!("Saved: {}. Type to replace it.", now.url).into()
         } else {
-            "qBittorrent's Web UI, or a qui proxy URL.".into()
+            SharedString::default()
         };
-        let mut rows = vec![Row::wide("Address", hint, self.secret(address, false, window, cx))];
+        let mut rows = vec![Row::wide("Address", self.secret(address, false, window, cx)).note(hint).info("qBittorrent's Web UI, or a qui proxy URL.")];
         let ways = [
             (RemoteAuth::None, "Nothing".into()),
             (RemoteAuth::ApiKey, "API key".into()),
             (RemoteAuth::Login, "Username and password".into()),
         ];
-        rows.push(Row::new(
-            "Sign in with",
-            match now.auth {
-                RemoteAuth::None => "For qui, or a server that needs no sign-in.",
-                RemoteAuth::ApiKey => "qBittorrent 5.2 and newer can make one.",
-                RemoteAuth::Login => "The Web UI's sign-in.",
-            },
-            segmented("remote-auth", ways, &now.auth, |auth, cx| torrents::save_remote(cx, |r| r.auth = auth)),
-        ));
+        rows.push(
+            Row::new(
+                "Sign in with",
+                segmented("remote-auth", ways, &now.auth, |auth, cx| torrents::save_remote(cx, |r| r.auth = auth)),
+            )
+            .info("Nothing: for a qui proxy. API keys need qBittorrent 5.2."),
+        );
         let secret_hint = if now.has_secret { "Saved. Type to replace it." } else { "" };
         let secret = |label| Text {
             key: "remote-secret",
@@ -255,7 +246,7 @@ impl Settings {
             RemoteAuth::None => {}
             RemoteAuth::ApiKey => {
                 let input = self.secret(secret("API key"), true, window, cx);
-                rows.push(Row::new("API key", secret_hint, field(input)).under(true));
+                rows.push(Row::new("API key", field(input)).note(secret_hint).under(true));
             }
             RemoteAuth::Login => {
                 let name = Text {
@@ -266,19 +257,18 @@ impl Settings {
                     save: |text, cx| torrents::save_remote(cx, |r| r.username = text),
                 };
                 let name = self.text(name, window, cx);
-                rows.push(Row::new("Name", "", field(name)).under(true));
+                rows.push(Row::new("Name", field(name)).under(true));
                 let input = self.secret(secret("Password"), true, window, cx);
-                rows.push(Row::new("Password", secret_hint, field(input)).under(true));
+                rows.push(Row::new("Password", field(input)).note(secret_hint).under(true));
             }
         }
         let (hint, color): (SharedString, _) = match &answer {
-            None => ("Checks that Tora can connect.".into(), c(TEXT_MUTED)),
+            None => (SharedString::default(), c(TEXT_MUTED)),
             Some(Ok(version)) => (format!("Connected to qBittorrent {version}").into(), c(EMERALD_400)),
             Some(Err(e)) => (e.clone().into(), c(ROSE_400)),
         };
         rows.push(Row::wide(
             "Connection",
-            "",
             div()
                 .flex()
                 .items_center()
@@ -339,8 +329,7 @@ impl Settings {
         }
         Row::wide(
             "Folder mappings",
-            "Match folders here to the server's. Others use qBittorrent's default.",
             div().flex().flex_col().gap(px(8.)).children(lines),
-        )
+        ).info("What the server calls your folders. Others go where qBittorrent puts them.")
     }
 }

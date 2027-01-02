@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui::{div, img, prelude::*, px, uniform_list, AnyElement, App, Context, Div, FontWeight, ObjectFit, SharedString, Stateful};
+use gpui::{div, img, prelude::*, uniform_list, AnyElement, App, Context, Div, FontWeight, ObjectFit, SharedString, Stateful};
 use gpui_component::menu::PopupMenuItem;
 use tora_core::trackers::{CharacterRole, FollowingEntry, StaffRole, TrackerFeature};
 
@@ -21,6 +21,8 @@ use crate::model::seasons::season_text;
 use crate::model::status::{status_label, Status};
 use crate::store::{self, nav, prefs, session};
 use crate::ui::popup;
+use crate::ui::scale::px;
+use crate::ui::scroller;
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, icon_button, open_link, tag, text_button, tip};
 
@@ -443,7 +445,7 @@ impl AnimePage {
             let height = (rows as f32 * (CHARACTER_H + ROW_GAP)).min(LIST_MAX);
             let all: Rc<Vec<CharacterRole>> = Rc::new(details.characters.clone());
             let page = cx.weak_entity();
-            uniform_list("characters-all", rows, move |range, _, cx| {
+            let list = uniform_list("characters-all", rows, move |range, _, cx| {
                 if more && range.end + LOAD_AHEAD >= rows {
                     let page = page.clone();
                     cx.defer(move |cx| {
@@ -467,8 +469,8 @@ impl AnimePage {
                 range.map(row).collect::<Vec<_>>()
             })
             .h(px(height))
-            .w_full()
-            .into_any_element()
+            .w_full();
+            scroller::inner(&self.characters_scroll, list).into_any_element()
         } else {
             let shown = details.characters.iter().take(PREVIEW);
             grid(columns, shown.map(|who| character_card(who, &language, &links).into_any_element()).collect()).into_any_element()

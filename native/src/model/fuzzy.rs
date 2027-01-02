@@ -258,6 +258,7 @@ impl Query {
 }
 
 /// The searchable text of one thing: titles / labels first, then secondary fields (genres, keywords).
+#[derive(Clone)]
 pub struct Record {
     fields: Vec<Vec<char>>,
     primary: usize,

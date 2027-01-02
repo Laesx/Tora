@@ -4,7 +4,7 @@
 mod commands;
 
 use gpui::{
-    div, img, prelude::*, px, App, BoxShadow, Context, Div, Entity, FocusHandle, Focusable as _, FontWeight,
+    div, img, prelude::*, App, BoxShadow, Context, Div, Entity, FocusHandle, Focusable as _, FontWeight,
     HighlightStyle, ObjectFit, ScrollHandle, SharedString, Stateful, StyledText, Subscription, Window,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -17,11 +17,12 @@ use crate::model::fuzzy::{match_ranges, search, Query, Record};
 use crate::model::status::status_label;
 use crate::store::{self, actions, nav, prefs, session, Store};
 use crate::ui::covers::optimized_cover_url;
+use crate::ui::scale::{dp, px};
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, keys, tag};
 use commands::Command;
 
-const WIDTH: f32 = 640.;
+const WIDTH: f32 = 700.;
 const ANIME_SHOWN: usize = 40;
 const COMMANDS_UNDER_ANIME: usize = 5;
 const RECENT: usize = 8;
@@ -269,7 +270,7 @@ impl Palette {
             let ranges = match_ranges(q, &text);
             StyledText::new(text).with_highlights(ranges.into_iter().map(|r| (r, style)))
         };
-        let label = |content: StyledText| div().flex_1().min_w_0().truncate().text_size(px(13.)).child(content);
+        let label = |content: StyledText| div().flex_1().min_w_0().truncate().text_size(px(15.)).child(content);
         let el = div()
             .id(("row", index))
             .role(gpui::Role::ListBoxOption)
@@ -312,12 +313,12 @@ impl Palette {
                 let total = a.episodes.map_or("?".to_string(), |n| n.to_string());
                 let (badge, text) = status_badge(&a.user_status);
                 let next = a.available_episodes.contains(&(a.user_progress + 1));
-                el.h(px(48.))
+                el.h(px(58.))
                     .aria_label(title.clone())
                     .child(
                         img(SharedString::from(optimized_cover_url(&a.cover_image, false)))
-                            .w(px(27.))
-                            .h(px(38.))
+                            .w(px(33.))
+                            .h(px(46.))
                             .flex_none()
                             .rounded(px(5.))
                             .object_fit(ObjectFit::Cover),
@@ -330,11 +331,11 @@ impl Palette {
                             .flex_col()
                             .child(div().flex().child(label(marked(title))))
                             .children(other.map(|t| {
-                                div().text_size(px(11.)).text_color(c(TEXT_MUTED)).truncate().child(marked(t))
+                                div().text_size(px(12.5)).text_color(c(TEXT_MUTED)).truncate().child(marked(t))
                             })),
                     )
                     .when(next, |el| el.child(icon("play").size(px(12.)).text_color(c(EMERALD_400))))
-                    .child(div().text_size(px(11.)).text_color(c(TEXT_MUTED)).child(format!("{}/{total}", a.user_progress)))
+                    .child(div().text_size(px(12.5)).text_color(c(TEXT_MUTED)).child(format!("{}/{total}", a.user_progress)))
                     .child(tag(status_label(&a.user_status).to_string(), text).bg(badge))
                     .child(
                         div()
@@ -353,9 +354,9 @@ impl Palette {
                     )
             }
             Item::Command(command) => el
-                .h(px(36.))
+                .h(px(44.))
                 .aria_label(command.label.clone())
-                .child(icon(command.icon).size(px(15.)).text_color(match command.color {
+                .child(icon(command.icon).size(px(18.)).text_color(match command.color {
                     _ if danger => c(RED_400),
                     Some(color) => color,
                     None if on => c(ACCENT),
@@ -366,11 +367,11 @@ impl Palette {
             Item::Edit(edit, ids) => {
                 let who = if let [id] = ids[..] { actions::title(id, cx) } else { format!("{} anime", ids.len()) };
                 let what = edit.label(session(cx).score_format);
-                el.h(px(40.))
+                el.h(px(46.))
                     .aria_label(format!("{what}: {who}"))
                     .child(icon("pencil").size(px(15.)).text_color(c(ACCENT)))
-                    .child(div().flex_none().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(what))
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(c(TEXT_SECONDARY)).child(who))
+                    .child(div().flex_none().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(what))
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(13.5)).text_color(c(TEXT_SECONDARY)).child(who))
             }
         }
     }
@@ -385,7 +386,7 @@ impl Palette {
                 .px(px(9.))
                 .py(px(3.))
                 .rounded(px(7.))
-                .text_size(px(12.))
+                .text_size(px(13.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
                 .map(|el| if on { el.bg(ca(ACCENT, 0.16)).text_color(c(ACCENT)) } else { el.text_color(c(TEXT_MUTED)) })
@@ -409,7 +410,7 @@ impl Palette {
                             this.out(window, cx);
                         })),
                 )
-                .child(div().truncate().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(actions::title(acting.id, cx))),
+                .child(div().truncate().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(actions::title(acting.id, cx))),
             None => div()
                 .flex()
                 .gap(px(4.))
@@ -419,13 +420,13 @@ impl Palette {
         let help = |key: &'static str, what: &'static str| {
             div().flex().flex_none().items_center().gap(px(4.)).child(keys(key)).child(what)
         };
-        let right = div().flex().flex_none().gap(px(10.)).text_size(px(11.)).text_color(c(TEXT_MUTED));
+        let right = div().flex().flex_none().gap(px(10.)).text_size(px(12.5)).text_color(c(TEXT_MUTED));
         div()
             .flex()
             .items_center()
             .justify_between()
             .gap(px(12.))
-            .h(px(40.))
+            .h(px(46.))
             .px(px(14.))
             .border_b_1()
             .border_color(c(BORDER_SUBTLE))
@@ -534,7 +535,7 @@ impl Render for Palette {
                     .px(px(18.))
                     .pt(px(10.))
                     .pb(px(4.))
-                    .text_size(px(11.))
+                    .text_size(px(12.5))
                     .font_weight(FontWeight::BOLD)
                     .text_color(c(TEXT_MUTED))
                     .child(*name)
@@ -546,7 +547,7 @@ impl Render for Palette {
             });
         }
         let nothing = rows.is_empty();
-        let height = (f32::from(window.viewport_size().height) - 260.).clamp(200., 520.);
+        let height = (dp(window.viewport_size().height) - 250.).clamp(200., 620.);
         let panel = div()
             .id("palette")
             .role(gpui::Role::Dialog)
@@ -584,10 +585,10 @@ impl Render for Palette {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .h(px(50.))
+                    .h(px(58.))
                     .px(px(14.))
-                    .child(icon("search").size(px(17.)).text_color(c(TEXT_MUTED)))
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.input).appearance(false).aria_label("Quick jump"))),
+                    .child(icon("search").size(px(19.)).text_color(c(TEXT_MUTED)))
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.input).text_size(px(17.)).line_height(px(25.)).h(px(40.)).appearance(false).aria_label("Quick jump"))),
             )
             .child(self.head(cx))
             .child(
@@ -609,7 +610,7 @@ impl Render for Palette {
                                     div()
                                         .py(px(28.))
                                         .text_center()
-                                        .text_size(px(13.))
+                                        .text_size(px(15.))
                                         .text_color(c(TEXT_MUTED))
                                         .child("Nothing matches"),
                                 )
@@ -623,7 +624,7 @@ impl Render for Palette {
             .flex()
             .flex_col()
             .items_center()
-            .pt(px(90.))
+            .pt(px(70.))
             .px(px(24.))
             .bg(ca(0x000000, 0.45))
             .occlude()

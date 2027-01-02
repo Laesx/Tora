@@ -67,6 +67,11 @@ impl ListStore {
         &self.entries
     }
 
+    /// What the list and its search take in RAM: measured on a copy.
+    pub fn cost(&self) -> usize {
+        crate::app::alloc::cost(|| (self.entries.clone(), self.records.clone(), self.index.clone(), self.membership.clone()))
+    }
+
     /// Also an anime that isn't on the list, if the tracker told about it.
     pub fn known(&self, id: i64) -> Option<&AnimeEntry> {
         self.get(id).or_else(|| self.found.get(&id))

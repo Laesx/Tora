@@ -1,11 +1,12 @@
 //! What the bars over the lists are made of.
 
-use gpui::{div, prelude::*, px, App, Entity, FontWeight, SharedString, Styled, Window};
+use gpui::{div, prelude::*, App, Entity, FontWeight, SharedString, Styled, Window};
 use gpui_component::input::{Input, InputState};
 use gpui_component::Sizable as _;
 
 use super::theme::*;
 use super::widgets::{icon, tip};
+use crate::ui::scale::px;
 
 /// Lets any element open a popover.
 #[derive(IntoElement)]

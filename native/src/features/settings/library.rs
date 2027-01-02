@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use gpui::{div, prelude::*, px, App, Context, Div, ExternalPaths, FontWeight, SharedString, Window};
+use gpui::{div, prelude::*, App, Context, Div, ExternalPaths, FontWeight, SharedString, Window};
 use gpui_component::tooltip::Tooltip;
 use tora_core::db::LibraryFolder;
 
@@ -12,6 +12,7 @@ use crate::model::dates::now_unix;
 use crate::model::format::{bytes, plural, relative};
 use crate::store::{self, prefs, session, Tone};
 use crate::ui::dialogs::ask;
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, segmented};
 
@@ -124,7 +125,6 @@ impl Settings {
             title: "Files",
             rows: vec![Row::new(
                 "Local library",
-                "Turn off to use Tora only as a list.",
                 super::switch("library-on", "Local library", on, |on, cx| {
                     prefs::edit(cx, |p| {
                         p.library = on;
@@ -132,7 +132,7 @@ impl Settings {
                     });
                     store::list::load(cx);
                 }),
-            )],
+            ).info("Turn it off to use Tora only as a list.")],
         };
         if !on {
             return vec![used];
@@ -201,20 +201,19 @@ impl Settings {
             Group {
                 title: "Library",
                 rows: vec![
-                    Row::wide("Folders", "Changes show up automatically.", folders),
-                    Row::new("Rescan", "Reads and matches every file again.", rescan),
-                    Row::wide("Files", "Link files Tora didn't recognize or got wrong.", files),
+                    Row::wide("Folders", folders),
+                    Row::new("Rescan", rescan).info("Reads and matches every file again."),
+                    Row::wide("Files", files).info("Link the ones Tora didn't recognize or got wrong."),
                 ],
             },
             Group {
                 title: "Network folders",
                 rows: vec![Row::new(
                     "Scan network folders",
-                    "Network drives don't always report changes.",
                     segmented("network", every, &s.settings.library_network_rescan_minutes, |n, cx| {
                         session::change_settings(cx, |s| s.library_network_rescan_minutes = n)
                     }),
-                )],
+                ).info("Network drives don't always report changes.")],
             },
         ]
     }

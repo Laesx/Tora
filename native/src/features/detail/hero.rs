@@ -1,7 +1,7 @@
 //! The top of the details: banner, cover, titles, and what can be done right away.
 
 use gpui::{
-    div, img, linear_color_stop, linear_gradient, prelude::*, px, App, Div, FontWeight, Hsla, ObjectFit,
+    div, img, linear_color_stop, linear_gradient, prelude::*, App, Div, FontWeight, Hsla, ObjectFit,
     SharedString, Stateful,
 };
 use gpui_component::tooltip::Tooltip;
@@ -17,6 +17,7 @@ use crate::model::seasons::season_text;
 use crate::store::{actions, nav, prefs, session};
 use crate::ui::covers::optimized_cover_url;
 use crate::ui::popup;
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::icon;
 
@@ -205,7 +206,7 @@ pub(super) fn actions(a: &AnimeEntry, cx: &mut App) -> Div {
             el.child(button("folder", "folder-open", actions::OPEN_FOLDER).on_click(move |_, _, cx| actions::open_folder(id, cx)))
         })
         .when(torrents, |el| {
-            el.child(button("torrents", "download", "Torrents").on_click(move |_, _, cx| nav::search_torrents(id, cx)))
+            el.child(button("torrents", "magnet", "Torrents").on_click(move |_, _, cx| nav::search_torrents(id, cx)))
         })
         .child(button("page", "external-link", page).on_click(move |_, _, cx| actions::open_page(id, cx)))
 }

@@ -280,7 +280,11 @@ Made without asking while phases 2 to 6 were built. Each one is cheap to change 
 - Turning the library off only hides files: folders are kept and come back with it. Continue watching then shows what has aired.
 
 **Settings**
-- "Season rules" is the name for anime-relations. The changelog and app updates wait for phase 7; About links to the releases page.
+- Anime relations keep their name ("Anime relations"). Zoom (80 to 160%, 110% at first) scales the whole interface; Ctrl + plus, minus and 0 do the same. In a window too narrow for it everything gets smaller instead.
+- Settings have no subtitles: an explanation waits behind the small (i) beside the name, only a state (a path, a count, what was found) is always visible.
+- Dragging an anime only moves it once it was held for a quarter of a second and the board has been on screen for a moment.
+- Diagnostics shows memory by part. Its "Live graph" is a window of its own, above the others: memory and frames per second. Frames only count while something moves, and a window in the background draws at most 30 per second.
+- The changelog and app updates wait for phase 7; About links to the releases page.
 
 ## What to try
 

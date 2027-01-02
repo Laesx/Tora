@@ -1,14 +1,17 @@
 //! Theme, languages and formats, and how the window behaves.
 
-use gpui::{div, prelude::*, px, App, Context, Div, FontWeight, SharedString, Window};
+use gpui::{div, prelude::*, App, Context, Div, Entity, FontWeight, SharedString, Window};
 use gpui_component::color_picker::ColorPicker;
+use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::Sizable as _;
 
-use super::{switch, Group, Row, Settings};
+use super::{button, switch, Group, Row, Settings};
+use crate::app::keymap;
 use crate::model::dates::{now_unix, DateStyle, DATE_LOCALES, TIME_FORMATS};
 use crate::model::titles::TitleLanguage;
 use crate::store::{self, prefs, session};
+use crate::ui::scale::{self, px};
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, segmented};
 
@@ -26,6 +29,20 @@ pub fn use_theme(preset: &'static Preset, cx: &mut App) {
 fn set_light(id: &'static str, cx: &mut App) {
     prefs::edit(cx, |p| p.light_theme = id.into());
     session::apply_theme(cx);
+}
+
+pub(super) fn zoom_slider(cx: &mut Context<Settings>) -> Entity<SliderState> {
+    let now = f32::from(store::prefs(cx).zoom);
+    let (min, max, step) = (f32::from(scale::MIN), f32::from(scale::MAX), f32::from(scale::STEP));
+    cx.new(|_| SliderState::new().min(min).max(max).step(step).default_value(now))
+}
+
+/// Only once it is let go: everything moves under the pointer, the slider too.
+pub(super) fn zoom_moved(event: &SliderEvent, cx: &mut Context<Settings>) {
+    match event {
+        SliderEvent::Change(_) => cx.notify(),
+        SliderEvent::Release(value) => prefs::set_zoom(value.end() as u16, cx),
+    }
 }
 
 pub fn set_accent(color: u32, cx: &mut App) {
@@ -153,13 +170,11 @@ impl Settings {
             .children(ACCENTS.map(|(name, color)| swatch(name, color, color == accent)))
             .child(ColorPicker::new(&self.accent).small());
         let follow = p.follow_system;
-        let hint = if follow { "Used when the system is dark. Also sets the accent." } else { "Also sets the accent." };
         let mut theme = vec![
-            Row::wide("Theme", hint, themes),
-            Row::new("Accent color", "The last one is a custom color.", swatches),
+            if follow { Row::wide("Theme", themes).info("Used while the system is dark.") } else { Row::wide("Theme", themes) },
+            Row::new("Accent color", swatches),
             Row::new(
                 "Follow system theme",
-                "Switches to a light theme with the system.",
                 switch("follow", "Follow system theme", follow, |on, cx| {
                     prefs::edit(cx, |p| p.follow_system = on);
                     session::apply_theme(cx);
@@ -170,61 +185,82 @@ impl Settings {
             let light = PRESETS.iter().filter(|p| !p.dark).collect();
             theme.push(Row::wide(
                 "Light theme",
-                "",
                 tiles("light-theme", &p.light_theme, light, |p, cx| set_light(p.id, cx)),
             ));
         }
 
+        let percent = p.zoom;
+        // The shortcuts change it too. While it is dragged the slider is ahead: the size follows once it is let go
+        if self.zoom_shown != percent {
+            self.zoom_shown = percent;
+            self.zoom.update(cx, |slider, cx| slider.set_value(f32::from(percent), window, cx));
+        }
+        let moving = self.zoom.read(cx).value().end();
+        let zoom = Row::new(
+            "Zoom",
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(
+                    // As wide at every zoom, so the thumb stays under the pointer
+                    div().w(gpui::px(220.)).child(Slider::new(&self.zoom).accessibility_label("Zoom")),
+                )
+                .child(div().w(px(44.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(format!("{moving:.0}%")))
+                .child(
+                    button("zoom-reset", "rotate-ccw", "Reset")
+                        .when(percent == scale::DEFAULT, |el| el.opacity(0.4))
+                        .on_click(|_, _, cx| prefs::set_zoom(scale::DEFAULT, cx)),
+                ),
+        )
+        .info(format!("Also {} and {}. A narrow window shows less of it.", keymap::hint("zoom_in", cx).unwrap_or_default(), keymap::hint("zoom_out", cx).unwrap_or_default()));
+
+        let p = store::prefs(cx);
         let dates = session(cx).dates();
         let now = now_unix();
         let example = |style: &DateStyle| style.exact(now);
         let formats = vec![
             Row::new(
                 "Title language",
-                "Romaji is used when one is missing, and for torrents.",
                 segmented(
                     "language",
                     TitleLanguage::ALL.map(|l| (l.id().to_string(), l.label().into())),
                     &session(cx).titles().id().to_string(),
                     |id, cx| session::change_settings(cx, |s| s.title_language = id),
                 ),
-            ),
+            ).info("Romaji is used when one is missing, and for torrents."),
             Row::new(
                 "Date format",
-                format!("Auto uses your region: {}", example(&dates)),
                 segmented("dates", labels(&DATE_LOCALES), &s.date_locale, |id, cx| {
                     session::change_settings(cx, |s| s.date_locale = id)
                 }),
-            ),
+            ).info(format!("Auto uses your region. Now: {}", example(&dates))),
             Row::new(
                 "Clock",
-                "",
                 segmented("clock", labels(&TIME_FORMATS), &s.time_format, |id, cx| {
                     session::change_settings(cx, |s| s.time_format = id)
                 }),
             ),
             Row::new(
                 "Leave openings and endings out of time left",
-                "About 3 minutes less per episode.",
                 switch("skip-op", "Leave openings and endings out of time left", s.skip_op_ed, |on, cx| {
                     session::change_settings(cx, |s| s.skip_op_ed = on)
                 }),
-            ),
+            ).info("About 3 minutes less per episode."),
         ];
         let behavior = vec![
             Row::new(
                 "Reopen where I left off",
-                "Starts on the last page you had open.",
                 switch("reopen", "Reopen where I left off", p.reopen, |on, cx| prefs::edit(cx, |p| p.reopen = on)),
             ),
             Row::new(
                 "Dock details",
-                "Shown beside the list on wide windows.",
                 switch("dock", "Dock details", p.drawer_docked, |on, cx| prefs::edit(cx, |p| p.drawer_docked = on)),
-            ),
+            ).info("Beside the list instead of over it, in wide windows."),
         ];
         vec![
             Group { title: "Theme", rows: theme },
+            Group { title: "Size", rows: vec![zoom] },
             Group { title: "Language and formats", rows: formats },
             Group { title: "Behavior", rows: behavior },
         ]

@@ -1,10 +1,10 @@
 //! Text fields of the settings: saved with Enter or when they lose the focus, never per keystroke.
 
-use gpui::{div, prelude::*, px, App, Context, Div, Entity, Focusable as _, Subscription, Window};
+use gpui::{div, prelude::*, App, Context, Div, Entity, Focusable as _, Subscription, Window};
 use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::Sizable as _;
 
 use super::{button, Settings};
+use crate::ui::scale::px;
 
 pub(super) struct Field {
     pub input: Entity<InputState>,
@@ -71,12 +71,12 @@ impl Settings {
             let input = input.clone();
             cx.defer_in(window, move |_, window, cx| input.update(cx, |i, cx| i.set_masked(masked, window, cx)));
         }
-        Input::new(&input).small().when(masked, |el| el.mask_toggle()).aria_label(label)
+        Input::new(&input).when(masked, |el| el.mask_toggle()).aria_label(label)
     }
 
     pub(super) fn text(&mut self, text: Text, window: &mut Window, cx: &mut Context<Self>) -> Input {
         let label = text.label;
-        Input::new(&self.input(text, window, cx)).small().aria_label(label)
+        Input::new(&self.input(text, window, cx)).aria_label(label)
     }
 
     /// A path with a button that opens the system's dialog.

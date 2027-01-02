@@ -1,13 +1,13 @@
 //! For finding out what goes wrong: how a file name is read, the log, the memory.
 
-use gpui::{div, prelude::*, px, App, ClipboardItem, Context, Div, Entity, FontWeight, SharedString, Subscription, Window};
+use gpui::{div, prelude::*, App, ClipboardItem, Context, Div, Entity, FontWeight, Subscription, Window};
 use gpui_component::input::{Input, InputEvent, InputState};
 use tora_core::app::FilenameTestResult;
 
 use super::{button, Group, Row, Settings};
 use crate::features::nowplaying::dashboard::cover;
-use crate::model::format::bytes;
 use crate::store::{self, nav, toast, Tone};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::chip;
 
@@ -158,7 +158,6 @@ fn copy_log(cx: &mut App) {
 impl Settings {
     pub(super) fn diagnostics(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
         let folder = self.facts.app.as_ref().map(|a| a.log_dir.clone()).unwrap_or_default();
-        let memory: SharedString = self.facts.memory.map_or("Not known on this system".into(), |n| bytes(n).into());
         let log = div()
             .flex()
             .gap(px(8.))
@@ -172,24 +171,14 @@ impl Settings {
                 title: "File names",
                 rows: vec![Row::wide(
                     "Test a file name",
-                    "See how Tora reads it and which anime it matches.",
                     self.parser.clone(),
                 )],
             },
             Group {
                 title: "This copy of Tora",
                 rows: vec![
-                    Row::new("Log", folder, log),
-                    Row::new(
-                        "Memory",
-                        "In use right now.",
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(12.))
-                            .child(div().text_size(px(13.)).font_weight(FontWeight::BOLD).child(memory))
-                            .child(button("memory", "refresh-cw", "Refresh").on_click(cx.listener(|this, _, _, cx| this.refresh_facts(cx)))),
-                    ),
+                    Row::new("Log", log).note(folder),
+                    self.memory(cx),
                 ],
             },
         ]

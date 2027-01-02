@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, relative, App, Context, Entity, FocusHandle, Focusable, FontWeight,
+    div, prelude::*, relative, App, Context, Entity, FocusHandle, Focusable, FontWeight,
     SharedString, StyleRefinement, Subscription, Task, Window,
 };
 use gpui_component::tooltip::Tooltip;
@@ -38,6 +38,7 @@ use crate::store::nav::{self, Held};
 use crate::store::{self, actions, list, prefs, session, Store};
 use crate::ui::covers::{self, CoverCache};
 use crate::ui::popup::{self, PopupHost};
+use crate::ui::scale::{dp, px};
 use crate::ui::theme::*;
 use crate::ui::widgets::{heading, icon, keys};
 
@@ -456,6 +457,9 @@ impl Shell {
             })
             .on_action(|_: &SyncNow, _, cx| session::sync_now(cx))
             .on_action(|_: &ToggleFullscreen, window, _| window.toggle_fullscreen())
+            .on_action(|_: &ZoomIn, _, cx| prefs::step_zoom(true, cx))
+            .on_action(|_: &ZoomOut, _, cx| prefs::step_zoom(false, cx))
+            .on_action(|_: &ZoomReset, _, cx| prefs::set_zoom(crate::ui::scale::DEFAULT, cx))
             .on_action(|_: &ShowShortcuts, window, cx| show_shortcuts(window, cx))
             .on_action(|_: &Undo, _, cx| list::undo(cx))
             .on_action(cx.listener(|this, _: &FindInList, window, cx| this.find(window, cx)))
@@ -500,7 +504,7 @@ impl Shell {
 
 /// How wide the page beside the sidebar is.
 pub fn page_width(window: &Window, cx: &App) -> f32 {
-    f32::from(window.viewport_size().width) - sidebar::WIDTH - docked_width(window, cx)
+    dp(window.viewport_size().width) - sidebar::WIDTH - docked_width(window, cx)
 }
 
 /// What the docked details take of it.
@@ -616,6 +620,6 @@ impl Render for Shell {
             .when(store::nav(cx).settings, |el| el.child(over().child(self.settings.clone().cached(region(None)))))
             .when(store::nav(cx).palette, |el| el.child(over().child(self.palette.clone().cached(region(None)))))
             .child(self.popups.clone())
-            .when(crate::dev::probe::enabled(), |el| el.child(crate::dev::probe::frame_end_marker()))
+            .when(crate::dev::probe::measures(), |el| el.child(crate::dev::probe::frame_end_marker()))
     }
 }

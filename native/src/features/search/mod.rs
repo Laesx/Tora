@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, App, Context, Entity, FocusHandle, Focusable, Subscription, Window};
+use gpui::{div, prelude::*, App, Context, Entity, FocusHandle, Focusable, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::spinner::Spinner;
 use gpui_component::Sizable as _;
@@ -17,6 +17,7 @@ use crate::model::season_list::{Part, Section, Tags};
 use crate::store::{self, list, nav, prefs, session, Store};
 use crate::app::keymap::with_hint;
 use crate::ui::bar::{search_field, small_button};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{empty, text_button};
 
@@ -172,9 +173,9 @@ impl Search {
                 .into_any_element();
         }
         match &self.items {
-            None if self.loading => empty("globe", format!("Searching {tracker}"), "").into_any_element(),
+            None if self.loading => empty("compass", format!("Searching {tracker}"), "").into_any_element(),
             None => empty(
-                "globe",
+                "compass",
                 format!("Search {tracker}"),
                 "Find anime that aren't on your list yet.",
             )

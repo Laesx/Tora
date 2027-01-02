@@ -121,6 +121,9 @@ The native app alone, on a signed-out copy of a real library (1,931 anime, 12,00
 | Closed to the tray | 72 | 250 |
 | Opened again | 89 | 317 |
 
+In use on the user's own PC, the app settles at about 130 MB after running for a while and a hibernation (2 January 2027).
+Settings → Diagnostics → Memory shows what it is made of (`model/memory.rs`), "Live graph" follows it over time.
+
 More scrolling and two more seasons ended at 129 MB again, so it doesn't pile up. What is freed goes back to the system: the
 Mac's own allocator (`app/alloc.rs`) isn't needed here. Scrolling that list drew 60 frames per second, none late, about
 1 ms of CPU each.

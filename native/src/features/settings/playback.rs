@@ -1,12 +1,13 @@
 //! How a playing episode is found and when it updates the list.
 
-use gpui::{div, prelude::*, px, App, Context, SharedString, Window};
+use gpui::{div, prelude::*, App, Context, SharedString, Window};
 use tora_core::db::AppSettings;
 use tora_core::detection::source::known_players;
 
 use super::fields::Text;
 use super::{switch, Group, Row, Settings};
 use crate::store::{self, prefs, session};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{segmented, text_button};
 
@@ -104,21 +105,18 @@ impl Settings {
                 rows: vec![
                     Row::new(
                         "Update mode",
-                        "Ask me: confirm each episode in Now Playing.",
                         segmented("update-mode", modes, &s.update_mode, |mode, cx| {
                             session::change_settings(cx, |s| s.update_mode = mode)
                         }),
-                    ),
-                    Row::new("Update after", "", delay).under(auto),
+                    ).info("Ask me: you confirm each episode in Now Playing."),
+                    Row::new("Update after", delay).under(auto),
                     Row::new(
                         "Wait for the player to close",
-                        "Updates once you close the player.",
                         toggle("wait-close", s.update_wait_for_close, |s, on| s.update_wait_for_close = on),
                     )
                     .under(auto),
                     Row::new(
                         "Only count while the player is in front",
-                        "",
                         toggle("in-front", s.update_require_focus, |s, on| s.update_require_focus = on),
                     )
                     .under(auto),
@@ -129,32 +127,29 @@ impl Settings {
                 rows: vec![
                     Row::new(
                         "Detect media players",
-                        if mac {
-                            "Experimental on the Mac: it can't tell when you pause."
-                        } else {
-                            "Updates your list as you watch. Keep it off if the other Tora is running."
-                        },
                         toggle("detect", detecting, |s, on| s.recognition_enabled = on),
-                    ),
+                    )
+                    .info(if mac { "Experimental on the Mac: it can't tell when you pause." } else { "Updates your list as you watch." })
+                    // Both would update the same account
+                    .note(if detecting { "Close the other Tora while this is on." } else { "" }),
                     Row::new(
                         "Only files in my library",
-                        "Ignores streams and other videos.",
                         toggle("library-only", s.recognition_library_only, |s, on| s.recognition_library_only = on),
                     )
+                    .info("Ignores streams and other videos.")
                     .under(detecting),
                     Row::new(
                         "Open Now Playing for known episodes",
-                        "",
                         toggle("focus-matched", s.now_playing_focus_matched, |s, on| s.now_playing_focus_matched = on),
                     )
                     .under(detecting),
                     Row::new(
                         "Open Now Playing for unknown files",
-                        "So you can link them.",
                         toggle("focus-unmatched", s.now_playing_focus_unmatched, |s, on| s.now_playing_focus_unmatched = on),
                     )
+                    .info("So you can link them.")
                     .under(detecting),
-                    Row::wide("Players", format!("{count} of {} enabled.", known.len()), players).under(detecting),
+                    Row::wide("Players", players).note(format!("{count} of {} on", known.len())).under(detecting),
                 ],
             },
             Group {
@@ -162,25 +157,20 @@ impl Settings {
                 rows: vec![
                     Row::new(
                         "Show it on Discord",
-                        "“Watching …” with the cover and the episode.",
                         toggle("discord", s.discord_presence_enabled, |s, on| s.discord_presence_enabled = on),
                     ),
-                    Row::wide("Open episodes with", "", player),
+                    Row::wide("Open episodes with", player),
                 ],
             },
             Group {
                 title: "New episodes",
                 rows: vec![Row::new(
                     "Notify when the next episode is on disk",
-                    if mac {
-                        "For anime you're watching. In the background this needs the installed app."
-                    } else {
-                        "For anime you're watching."
-                    },
                     switch("notify", "Notify when the next episode is on disk", told, |on, cx| {
                         prefs::edit(cx, |p| p.notify_episodes = on)
                     }),
-                )],
+                )
+                .info(if mac { "For anime you're watching. In the background this needs the installed app." } else { "For anime you're watching." })],
             },
         ]
     }

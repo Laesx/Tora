@@ -1,7 +1,7 @@
 //! The period of the history: a year × month grid shaded by episodes watched, seasons and whole years.
 
 use chrono::Datelike as _;
-use gpui::{div, prelude::*, px, AnyElement, Context, Div, Entity, FontWeight, SharedString};
+use gpui::{div, prelude::*, AnyElement, Context, Div, Entity, FontWeight, SharedString};
 use gpui_component::popover::Popover;
 
 use super::{show, HistoryTab};
@@ -11,6 +11,7 @@ use crate::model::history::{heat, month_label, month_of, season_months, HistoryP
 use crate::model::seasons::{Season, SeasonKey};
 use crate::store::{self, session};
 use crate::ui::bar::{panel, Trigger};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{chip, heading, icon, icon_button, text_button, tip};
 

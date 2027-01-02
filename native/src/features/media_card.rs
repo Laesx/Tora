@@ -1,13 +1,14 @@
 //! A small card for an anime that a page points to (relations, recommendations): its place in the list, or
 //! a quick add when it isn't on it. A click opens it the way the user chose, with Cmd / Ctrl the other way.
 
-use gpui::{div, img, prelude::*, px, App, Div, FontWeight, ObjectFit, SharedString, Stateful};
+use gpui::{div, img, prelude::*, App, Div, FontWeight, ObjectFit, SharedString, Stateful};
 use tora_core::trackers::MediaRelation;
 
 use crate::model::anime::enum_label;
 use crate::model::status::{status_label, Status};
 use crate::store::{self, list, nav, session};
 use crate::ui::covers::optimized_cover_url;
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, tag, tip};
 

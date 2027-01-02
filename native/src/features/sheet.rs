@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    canvas, div, prelude::*, px, App, Bounds, ContentMask, Context, Corners, Entity, FocusHandle, Focusable, FontWeight,
+    canvas, div, prelude::*, App, Bounds, ContentMask, Context, Corners, Entity, FocusHandle, Focusable, FontWeight,
     Pixels, RenderImage, Window,
 };
 
@@ -16,6 +16,7 @@ use crate::model::navigation::{Direction, Sheet};
 use crate::store::{self, nav, Store};
 use crate::ui::covers::paint_cover;
 use crate::ui::motion::{Clock, Spring, FADE, REFLOW, SHEET};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, tip};
 

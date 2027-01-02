@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, px, App, Bounds, Context, Entity, FocusHandle, Focusable, Pixels, RenderImage, ScrollHandle, Window};
+use gpui::{div, prelude::*, App, Bounds, Context, Entity, FocusHandle, Focusable, Pixels, RenderImage, ScrollHandle, UniformListScrollHandle, Window};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::spinner::Spinner;
 use tora_core::db::{AnimeEntry, TimelineEpisode};
@@ -24,6 +24,7 @@ use crate::model::details::split_relations;
 use crate::store::{self, nav, session, Store, Tone};
 use crate::ui::covers::{self, optimized_cover_url, CoverCache};
 use crate::ui::motion::{Clock, Spring, REFLOW};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{empty, text_button};
 
@@ -88,6 +89,7 @@ pub struct AnimePage {
     /// The last one that was answered, per anime
     answered: HashMap<i64, (bool, bool)>,
     loading_more: bool,
+    characters_scroll: UniformListScrollHandle,
     watched: Vec<TimelineEpisode>,
     /// Whose history `watched` is, and the progress it had
     watched_of: Option<(i64, u32, u32)>,
@@ -124,6 +126,7 @@ impl AnimePage {
             asking: None,
             answered: HashMap::new(),
             loading_more: false,
+            characters_scroll: UniformListScrollHandle::new(),
             watched: Vec::new(),
             watched_of: None,
             open: Open::default(),
@@ -158,6 +161,7 @@ impl AnimePage {
         self.open = Open::default();
         self.spoilers = false;
         self.loading_more = false;
+        self.characters_scroll = UniformListScrollHandle::new();
         self.scroll.set_offset(gpui::Point::default());
         self.answered.remove(&id);
         self.panels.update(cx, |p, cx| p.show(id, window, cx));

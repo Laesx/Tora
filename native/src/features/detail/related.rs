@@ -1,6 +1,6 @@
 //! Related anime, with their place in the list, and what the anime was adapted from.
 
-use gpui::{div, prelude::*, px, App, Div, Stateful};
+use gpui::{div, prelude::*, App, Div, Stateful};
 use tora_core::trackers::MediaRelation;
 
 use super::{section, Panels};
@@ -9,6 +9,7 @@ use crate::model::anime::enum_label;
 use crate::model::details::relation_label;
 use crate::store::session;
 use crate::ui::widgets::{chip, icon, open_link};
+use crate::ui::scale::px;
 
 /// "Manga: …", opening its page on the tracker.
 pub fn source_chips(sources: &[MediaRelation], cx: &App) -> Vec<Stateful<Div>> {

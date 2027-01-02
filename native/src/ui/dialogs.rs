@@ -2,12 +2,13 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, App, Context, Entity, Focusable as _, SharedString, Subscription, Window};
+use gpui::{div, prelude::*, App, Context, Entity, Focusable as _, SharedString, Subscription, Window};
 use gpui_component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_component::WindowExt as _;
 
 use super::theme::*;
+use crate::ui::scale::px;
 
 /// Asks before doing something, with the button that does it.
 pub fn ask(

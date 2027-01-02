@@ -10,7 +10,7 @@ pub mod popover;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, AnyView, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, Hsla, Stateful, Task, Window,
+    div, prelude::*, AnyElement, AnyView, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, Hsla, Stateful, Task, Window,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::switch::Switch;
@@ -23,6 +23,7 @@ use crate::model::dates::now_unix;
 use crate::model::episodes::total_label;
 use crate::model::playing::{clock, title, Update};
 use crate::store::{self, list, playing, session, Store};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, tip};
 use dashboard::Dashboard;

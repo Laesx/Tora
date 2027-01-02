@@ -10,6 +10,7 @@ use super::rules;
 use crate::model::torrents::{group_query, only_group, request};
 use crate::store::{self, nav, toast, torrents, Tone};
 use crate::ui::popup;
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, open_link};
 
@@ -27,7 +28,7 @@ pub fn open(at: Point<Pixels>, card: AnimeReleaseCard, r: BoardRelease, window: 
     popup::open(at, window, cx, move |menu, _, cx| {
         let get = request(&r, &card);
         let mut menu = menu
-            .min_w(gpui::px(240.))
+            .min_w(px(240.))
             .item(item("download", c(ACCENT), "Download now".into(), move |_, cx| torrents::download(vec![get.clone()], cx)));
         if !r.magnet_url.is_empty() {
             let link = r.magnet_url.clone();

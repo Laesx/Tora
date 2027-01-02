@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures::channel::mpsc::unbounded;
-use gpui::{div, prelude::*, px, App, ClipboardItem, Context, FontWeight, Global, PathPromptOptions, Window};
+use gpui::{div, prelude::*, App, ClipboardItem, Context, FontWeight, Global, PathPromptOptions, Window};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, Icon};
 use tora_core::app::{AppCore, CoreConfig};
@@ -15,6 +15,7 @@ use super::tray;
 use super::window::{self, set_stage, Stage};
 use crate::model::format::plural;
 use crate::store::{self, nav, session, Tone};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, mark};
 

@@ -1,10 +1,11 @@
 //! Every shortcut, and giving one other keys.
 
-use gpui::{div, prelude::*, px, App, Context, Entity, FontWeight, SharedString, Subscription};
+use gpui::{div, prelude::*, App, Context, Entity, FontWeight, SharedString, Subscription};
 use gpui_component::tooltip::Tooltip;
 
 use super::{button, Group, Row, Settings};
 use crate::app::keymap::{self, Shortcut};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::icon;
 
@@ -110,7 +111,7 @@ impl Settings {
                         cx.notify();
                     })),
             );
-        Row::new(s.label.clone(), "", control)
+        Row::new(s.label.clone(), control)
     }
 
     pub(super) fn shortcuts(&mut self, cx: &mut Context<Self>) -> Vec<Group> {
@@ -131,7 +132,7 @@ impl Settings {
                 el.opacity(0.4).cursor_default()
             }
         });
-        let mut groups = vec![Group { title: "Shortcuts", rows: vec![Row::new("Change shortcuts", hint, reset)] }];
+        let mut groups = vec![Group { title: "Shortcuts", rows: vec![Row::new("Change shortcuts", reset).note(hint)] }];
         for s in &all {
             let row = self.shortcut(s, cx);
             match groups.iter_mut().find(|g| g.title == s.group) {

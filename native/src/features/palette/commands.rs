@@ -18,6 +18,7 @@ use crate::model::status::Status;
 use crate::model::watchlist::{Scope, View};
 use crate::store::session::{account_name, tracker_label};
 use crate::store::{self, actions, list, nav, prefs, session};
+use crate::ui::scale;
 use crate::ui::theme::*;
 
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -80,7 +81,7 @@ pub fn open(id: i64, details: bool, cx: &mut App) {
 /// Looks for something on the tracker, in the Search tab.
 pub fn search_tracker(text: &str, cx: &App) -> Command {
     let what = text.to_string();
-    Command::new("", "globe", format!("Search {} for “{text}”", session(cx).tracker_name()), move |_, cx| {
+    Command::new("", "compass", format!("Search {} for “{text}”", session(cx).tracker_name()), move |_, cx| {
         nav::search(what.clone(), cx)
     })
 }
@@ -142,7 +143,7 @@ pub fn all(cx: &App) -> Vec<Command> {
         let label = format!("Show {}", scope.label());
         let keys = ["list_watching", "list_planning", "list_completed", "list_paused", "list_dropped", "list_all"][i];
         let view = View { scope, ..View::default() };
-        all.push(Command::new(format!("scope-{i}"), "list", label, move |_, cx| show_view(view.clone(), cx)).hint(key(keys)));
+        all.push(Command::new(format!("scope-{i}"), "tv", label, move |_, cx| show_view(view.clone(), cx)).hint(key(keys)));
     }
     for name in &l.list_names {
         let view = View { scope: Scope::Custom(name.clone()), ..View::default() };
@@ -175,6 +176,18 @@ pub fn all(cx: &App) -> Vec<Command> {
         })
         .words(&["drawer", "panel", "side"])
         .hint(key("dock")),
+    );
+    for (id, icon, label, run) in [
+        ("zoom_in", "zoom-in", "Zoom In", (|cx| prefs::step_zoom(true, cx)) as fn(&mut App)),
+        ("zoom_out", "zoom-out", "Zoom Out", |cx| prefs::step_zoom(false, cx)),
+        ("zoom_reset", "search", "Normal Zoom", |cx| prefs::set_zoom(scale::DEFAULT, cx)),
+    ] {
+        let zoom = Command::new(id, icon, label, move |_, cx| run(cx));
+        all.push(Command { stay: id != "zoom_reset", ..zoom.words(&["size", "scale", "larger", "smaller", "text"]).hint(key(id)) });
+    }
+    all.push(
+        Command::new("monitor", "chart-line", "Performance Graph", |_, cx| crate::app::monitor::show(cx))
+            .words(&["memory", "ram", "fps", "frames", "statistics"]),
     );
     for preset in &PRESETS {
         all.push(
@@ -265,7 +278,7 @@ pub fn for_anime(id: i64, cx: &App) -> Vec<Command> {
         all.push(go.color(status_color(status.id())));
     }
     if store::prefs(cx).torrents {
-        all.push(act("download", "Search Torrents", Box::new(move |_, cx| nav::search_torrents(id, cx))).color(c(SKY_400)));
+        all.push(act("magnet", "Search Torrents", Box::new(move |_, cx| nav::search_torrents(id, cx))).color(c(SKY_400)));
     }
     if actions::has_folder(a, cx) {
         all.push(act("folder-open", actions::OPEN_FOLDER, Box::new(move |_, cx| actions::open_folder(id, cx))).color(c(AMBER_400)));

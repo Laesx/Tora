@@ -5,9 +5,10 @@
 //! and the gone ones out. Wheel notches glide, as in a browser.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use gpui::{
-    div, point, prelude::*, px, App, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight, MouseButton,
+    div, point, prelude::*, App, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight, MouseButton,
     Pixels, Point, ScrollDelta, ScrollEvent, ScrollHandle, Window,
 };
 use gpui_component::scroll::ScrollableElement as _;
@@ -26,6 +27,7 @@ use crate::store::{self, actions, list, nav, session, Store};
 use crate::ui::covers::{self, optimized_cover_url, Cover, CoverCache};
 use crate::ui::motion::{Clock, Spring, FADE, FOLLOW, REFLOW, SETTLE};
 use crate::ui::popup;
+use crate::ui::scale::{dp, px};
 use crate::ui::theme::*;
 use crate::ui::widgets::{empty, icon};
 
@@ -60,9 +62,27 @@ pub struct ListView {
     /// The list or the columns changed: the next frame's new cards appear, moved ones slide
     rearranged: bool,
     clock: Clock,
-    pub dragging: Option<Vec<i64>>,
+    pub dragging: Option<Dragging>,
     /// A cover flying back here from its page: its card waits for it
     landing: Option<nav::Landing>,
+}
+
+/// Anime on their way with the pointer.
+pub struct Dragging {
+    pub ids: Vec<i64>,
+    since: Instant,
+}
+
+impl Dragging {
+    /// A card that was only brushed shows no board: letting it go changes nothing.
+    fn held(&self) -> bool {
+        self.since.elapsed() >= board::HOLD
+    }
+
+    /// The board has been there long enough to be seen; before that it takes no drop.
+    pub fn armed(&self) -> bool {
+        self.since.elapsed() >= board::HOLD + board::SEEN
+    }
 }
 
 pub fn mode(cx: &App) -> Mode {
@@ -116,7 +136,7 @@ impl ListView {
     }
 
     fn top(&self) -> f32 {
-        -f32::from(self.scroll.offset().y)
+        -dp(self.scroll.offset().y)
     }
 
     fn glide_to(&mut self, to: f32) {
@@ -238,7 +258,14 @@ impl ListView {
             list::select(cx, |s| s.only(id));
         }
         let ids = store::list(cx).selection.ids().to_vec();
-        self.dragging = Some(ids.clone());
+        self.dragging = Some(Dragging { ids: ids.clone(), since: Instant::now() });
+        cx.spawn(async move |this, cx| {
+            for wait in [board::HOLD, board::SEEN] {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }
+        })
+        .detach();
         self.hovered = None;
         cx.notify();
         ids
@@ -545,8 +572,8 @@ impl Render for ListView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::dev::probe::grid_rendered();
         let width = crate::app::shell::page_width(window, cx);
-        let measured = f32::from(self.scroll.bounds().size.height);
-        self.view_h = if measured > 1. { measured } else { f32::from(window.viewport_size().height) - 140. };
+        let measured = dp(self.scroll.bounds().size.height);
+        self.view_h = if measured > 1. { measured } else { dp(window.viewport_size().height) - 140. };
         self.update_rows(width, cx);
         let mut dt = self.clock.tick();
         if cx.reduce_motion() {
@@ -627,7 +654,7 @@ impl Render for ListView {
                     .vertical_scrollbar(&self.scroll),
             )
             .children(selection_bar(cx))
-            .children(self.dragging.clone().map(|ids| board::board(ids, cx)))
+            .children(self.dragging.as_ref().filter(|d| d.held()).map(|d| (d.ids.clone(), d.armed())).map(|(ids, armed)| board::board(ids, armed, cx)))
     }
 }
 

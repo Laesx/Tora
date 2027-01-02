@@ -2,11 +2,10 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, uniform_list, App, Context, Entity, FontWeight, SharedString, Stateful, Subscription, Window};
+use gpui::{div, prelude::*, uniform_list, App, Context, Entity, FontWeight, SharedString, Stateful, Subscription, Window};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::PopupMenuItem;
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::Sizable as _;
 use tora_core::db::LocalEpisodeFile;
 
 use crate::features::pick_anime::pick_anime;
@@ -14,6 +13,8 @@ use crate::model::files::{matched_by, shown, Which};
 use crate::model::format::bytes;
 use crate::store::{self, actions, list, nav, toast, Store, Tone};
 use crate::ui::popup;
+use crate::ui::scale::px;
+use crate::ui::scroller;
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, icon_button, segmented, tag, tip};
 
@@ -224,7 +225,7 @@ impl Render for Files {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.text).small().cleanable(true).aria_label("Search files")))
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.text).cleanable(true).aria_label("Search files")))
                     .child(segmented("files-which", which, &self.which, move |which, cx: &mut App| {
                         view.update(cx, |this, cx| {
                             this.which = which;
@@ -243,13 +244,10 @@ impl Render for Files {
                             .text_color(c(TEXT_MUTED))
                             .child(text);
                     }
-                    el.child(
-                        uniform_list("files", seen.len(), move |range, _, cx| {
-                            range.map(|i| row(i, &all[seen[i]], cx)).collect::<Vec<_>>()
-                        })
-                        .track_scroll(&self.scroll)
-                        .size_full(),
-                    )
+                    let rows = uniform_list("files", seen.len(), move |range, _, cx| {
+                        range.map(|i| row(i, &all[seen[i]], cx)).collect::<Vec<_>>()
+                    });
+                    el.child(scroller::inner(&self.scroll, rows.size_full()))
                     .vertical_scrollbar(&self.scroll)
                 }),
             )

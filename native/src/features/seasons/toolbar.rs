@@ -1,6 +1,6 @@
 //! Which season, and what of it.
 
-use gpui::{div, prelude::*, px, Context, Div, Entity, FontWeight, SharedString};
+use gpui::{div, prelude::*, Context, Div, Entity, FontWeight, SharedString};
 use gpui_component::input::{Input, InputState};
 use gpui_component::menu::PopupMenuItem;
 use gpui_component::popover::Popover;
@@ -19,6 +19,7 @@ use crate::model::sort::SortDir;
 use crate::store::{self, prefs, session};
 use crate::ui::bar::{badge, panel, search_field, small_button, Trigger};
 use crate::ui::popup;
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{chip, icon, icon_button, text_button, tip};
 

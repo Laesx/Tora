@@ -1,7 +1,7 @@
 //! The bar over the list: which part of it, search, filters, sort and how it looks. Its own view, so the
 //! caret of the search field and hovers redraw only this bar.
 
-use gpui::{div, prelude::*, px, App, Context, Entity, FontWeight, SharedString, Subscription, Window};
+use gpui::{div, prelude::*, App, Context, Entity, FontWeight, SharedString, Subscription, Window};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::popover::Popover;
@@ -23,6 +23,7 @@ use crate::store::{self, list, nav, prefs, session, Store};
 use crate::ui::bar::{badge, panel, search_field, segment, small_button, Trigger};
 use crate::ui::dialogs::{ask, prompt, Prompt};
 use crate::ui::popup;
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{chip, heading, icon, keys};
 

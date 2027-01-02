@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use gpui::{div, prelude::*, px, App, Context, Div, FontWeight, SharedString, Task, Window};
+use gpui::{div, prelude::*, App, Context, Div, FontWeight, SharedString, Task, Window};
 use gpui_component::spinner::Spinner;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::Sizable as _;
@@ -13,6 +13,7 @@ use tora_core::sync::{SyncProgress, SyncStep};
 use crate::model::format::{duration_ms, plural};
 use crate::store::activity::Activity;
 use crate::store::{self, activity_entity, Store};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::icon;
 

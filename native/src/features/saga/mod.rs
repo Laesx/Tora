@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    canvas, div, prelude::*, px, App, Bounds, Context, CursorStyle, Entity, FocusHandle, Focusable, FontWeight,
+    canvas, div, prelude::*, App, Bounds, Context, CursorStyle, Entity, FocusHandle, Focusable, FontWeight,
     Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, Pixels, Point, ScrollDelta,
     ScrollEvent, Stateful, Window,
 };
@@ -40,6 +40,7 @@ use crate::store::{self, nav, prefs, session, Store};
 use crate::ui::covers::{self, optimized_cover_url, CoverCache};
 use crate::ui::motion::{Clock, Spring, FADE, FOLLOW, REFLOW, SHEET};
 use crate::ui::popup;
+use crate::ui::scale::{dp, px};
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, icon_button, segmented, text_button, tip};
 
@@ -292,7 +293,7 @@ impl SagaView {
 
     fn window_size(&self) -> (f32, f32) {
         let s = self.bounds.get().size;
-        (f32::from(s.width).max(1.), f32::from(s.height).max(1.))
+        (dp(s.width).max(1.), dp(s.height).max(1.))
     }
 
     fn min_scale(&self) -> f32 {
@@ -357,7 +358,7 @@ impl SagaView {
 
     fn local(&self, p: Point<Pixels>) -> (f32, f32) {
         let o = self.bounds.get().origin;
-        (f32::from(p.x - o.x), f32::from(p.y - o.y))
+        (dp(p.x - o.x), dp(p.y - o.y))
     }
 
     fn board_point(&self, p: Point<Pixels>) -> (f32, f32) {
@@ -401,9 +402,9 @@ impl SagaView {
             ScrollDelta::Lines(l) if l.x.abs() > l.y.abs() => (l.x * 100. / 3., 0.),
             ScrollDelta::Lines(l) => return self.zoom_at((l.y * 0.05).exp(), Some(self.local(e.position)), cx),
             ScrollDelta::Pixels(p) if zoom => {
-                return self.zoom_at((f32::from(p.y) * 0.004).exp(), Some(self.local(e.position)), cx)
+                return self.zoom_at((dp(p.y) * 0.004).exp(), Some(self.local(e.position)), cx)
             }
-            ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
+            ScrollDelta::Pixels(p) => (dp(p.x), dp(p.y)),
         };
         self.pan_by(dx, dy);
         if let ScrollDelta::Pixels(_) = e.delta {
@@ -436,13 +437,13 @@ impl SagaView {
 
     fn moved(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
         if let Some(d) = &mut self.drag {
-            let (dx, dy) = (f32::from(e.position.x - d.from.x), f32::from(e.position.y - d.from.y));
+            let (dx, dy) = (dp(e.position.x - d.from.x), dp(e.position.y - d.from.y));
             d.moved |= dx.abs() + dy.abs() > 4.;
             if d.moved {
                 let now = Instant::now();
                 let dt = (now - d.last.1).as_secs_f32();
                 if dt > 0.004 {
-                    let v = (f32::from(e.position.x - d.last.0.x) / dt, f32::from(e.position.y - d.last.0.y) / dt);
+                    let v = (dp(e.position.x - d.last.0.x) / dt, dp(e.position.y - d.last.0.y) / dt);
                     d.speed = (d.speed.0 * 0.6 + v.0 * 0.4, d.speed.1 * 0.6 + v.1 * 0.4);
                     d.last = (e.position, now);
                 }
@@ -755,7 +756,7 @@ fn faces(graph: &SagaGraph, shape: &Shaper, cx: &App) -> HashMap<i64, Face> {
             }
             (shape.line(&text, 10., FontWeight::SEMIBOLD), bg, fg)
         });
-        let left = width - chip.as_ref().map_or(0., |(l, ..)| f32::from(l.width) + 18.);
+        let left = width - chip.as_ref().map_or(0., |(l, ..)| dp(l.width) + 18.);
         // As much as fits whole beside the chip; the year stays longest
         let facts = {
             let place = chip.is_none().then(|| "Not in list".to_string());
@@ -764,7 +765,7 @@ fn faces(graph: &SagaGraph, shape: &Shaper, cx: &App) -> HashMap<i64, Face> {
             [all, join(&[&place, &format, &year]), join(&[&place, &year])]
                 .into_iter()
                 .map(|text| shape.line(&text, 10., FontWeight::NORMAL))
-                .find(|line| f32::from(line.width) <= left)
+                .find(|line| dp(line.width) <= left)
                 .unwrap_or_else(|| shape.cut(&join(&[&year]), 10., FontWeight::NORMAL, left.max(20.)))
         };
         let cover = entry.map(|e| e.cover_image.clone()).or(m.cover_image.clone()).unwrap_or_default();
@@ -811,7 +812,7 @@ impl SagaView {
     fn legend(&self) -> impl IntoElement {
         let row = |(kind, label): (Option<SagaLinkKind>, &'static str)| {
             let sample = canvas(|_, _, _| (), move |area, _, window, _| {
-                let y = f32::from(area.size.height) / 2.;
+                let y = dp(area.size.height) / 2.;
                 let segs = vec![Seg::Move(2., y), Seg::Line(34., y)];
                 let line = PathPicture { segs, kind, arrow: false, alpha: 1. };
                 line.paint(area.origin.x.into(), area.origin.y.into(), 1., window);

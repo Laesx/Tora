@@ -1,11 +1,12 @@
 //! Scrolling of a tab's page: wheel notches glide, as in a browser, and Back returns to where it was.
 
-use gpui::{div, point, prelude::*, px, AnyElement, App, Context, ElementId, ScrollDelta, ScrollEvent, ScrollHandle, Window};
+use gpui::{div, point, prelude::*, AnyElement, App, Context, Div, ElementId, ScrollDelta, ScrollEvent, ScrollHandle, UniformList, UniformListScrollHandle, Window};
 use gpui_component::scroll::ScrollableElement as _;
 
 use super::motion::{Clock, Spring, FOLLOW};
 use crate::model::navigation::Tab;
 use crate::store;
+use crate::ui::scale::{dp, px};
 
 /// Frames a page gets to be long enough for the place it should return to
 const PATIENCE: u8 = 60;
@@ -25,17 +26,17 @@ pub trait Scrolls: Sized + 'static {
 
 impl Scroller {
     pub fn top(&self) -> f32 {
-        -f32::from(self.handle.offset().y)
+        -dp(self.handle.offset().y)
     }
 
     /// The height of what is seen; a guess before the first frame.
     pub fn view(&self) -> f32 {
-        let height = f32::from(self.handle.bounds().size.height);
+        let height = dp(self.handle.bounds().size.height);
         if height > 1. { height } else { 900. }
     }
 
     fn max(&self) -> f32 {
-        f32::from(self.handle.max_offset().y)
+        dp(self.handle.max_offset().y)
     }
 
     /// Where the page is or is on its way to.
@@ -103,6 +104,41 @@ impl Scroller {
         }
         self.clock.stop();
         false
+    }
+}
+
+/// Around a list that scrolls inside a page: the wheel moves the page only once the list is at its end. GPUI
+/// would move both at once.
+pub fn inner(handle: &UniformListScrollHandle, list: UniformList) -> Div {
+    let list = list.track_scroll(handle);
+    let handle = handle.0.borrow().base_handle.clone();
+    div()
+        .size_full()
+        // Called after the list's own, which has already moved it by `delta`
+        .on_scroll(move |event, window, cx| {
+            let delta = dp(event.delta.pixel_delta(window.line_height()).y);
+            if takes(dp(handle.offset().y) - delta, delta, dp(handle.max_offset().y)) {
+                cx.stop_propagation();
+            }
+        })
+        .child(list)
+}
+
+/// Whether a list at `offset` (0 at the top, negative below) has room in the direction of `delta`.
+fn takes(offset: f32, delta: f32, max: f32) -> bool {
+    if delta > 0. { offset < -0.5 } else { delta < 0. && offset > -max + 0.5 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::takes;
+
+    #[test]
+    fn a_list_takes_the_wheel_until_its_end() {
+        assert!(takes(-100., 30., 400.) && takes(-100., -30., 400.));
+        assert!(!takes(0., 30., 400.) && takes(0., -30., 400.));
+        assert!(takes(-400., 30., 400.) && !takes(-400., -30., 400.));
+        assert!(!takes(0., -30., 0.) && !takes(0., 0., 400.));
     }
 }
 

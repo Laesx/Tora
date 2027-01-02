@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, App, Context, Div, Entity, FontWeight, SharedString, Stateful, Subscription, Window};
+use gpui::{div, prelude::*, App, Context, Div, Entity, FontWeight, SharedString, Stateful, Subscription, Window};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
 use gpui_component::menu::PopupMenuItem;
@@ -19,6 +19,7 @@ use crate::model::torrents::{describe, group_query, moved, only_group};
 use crate::store::{self, torrents};
 use crate::ui::dialogs::{ask, prompt, Prompt};
 use crate::ui::popup;
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{chip, icon, icon_button, segmented, tag, tip};
 

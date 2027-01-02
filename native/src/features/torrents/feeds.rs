@@ -1,6 +1,6 @@
 //! The feeds: the ones that are read, and the ones searches go to.
 
-use gpui::{div, prelude::*, px, App, Context, Div, Entity, FontWeight, Stateful, Subscription, Window};
+use gpui::{div, prelude::*, App, Context, Div, Entity, FontWeight, Stateful, Subscription, Window};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::PopupMenuItem;
@@ -15,6 +15,7 @@ use crate::model::torrents::{display_url, nyaa_feed, CATEGORIES};
 use crate::store::{self, torrents};
 use crate::ui::dialogs::ask;
 use crate::ui::popup;
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{chip, icon, icon_button, segmented, text_button, tip};
 

@@ -1,7 +1,7 @@
 //! The Stats tab: the list in numbers, a year of watching, the backlog and the drives.
 
 use chrono::{Days, NaiveDate};
-use gpui::{div, prelude::*, px, App, Context, Div, FocusHandle, Focusable, FontWeight, Hsla, SharedString, Stateful, Window};
+use gpui::{div, prelude::*, App, Context, Div, FocusHandle, Focusable, FontWeight, Hsla, SharedString, Stateful, Window};
 use tora_core::db::ListStats;
 use tora_core::library::scanner::DriveStorageSummary;
 
@@ -18,6 +18,7 @@ use crate::model::status::Status;
 use crate::model::watchlist::Scope;
 use crate::store::{self, list, nav, prefs, records, session, Store};
 use crate::ui::scroller::{self, Scroller, Scrolls};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{checkbox, empty, heading, text_button, tip};
 

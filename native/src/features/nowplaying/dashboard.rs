@@ -1,6 +1,6 @@
 //! What to watch next, while nothing plays.
 
-use gpui::{div, img, prelude::*, px, AnyElement, App, Context, Div, FontWeight, ObjectFit, ScrollHandle, SharedString, Stateful, Window};
+use gpui::{div, img, prelude::*, AnyElement, App, Context, Div, FontWeight, ObjectFit, ScrollHandle, SharedString, Stateful, Window};
 use gpui_component::menu::PopupMenuItem;
 use gpui_component::scroll::ScrollableElement as _;
 use tora_core::app::WatchStats;
@@ -17,6 +17,7 @@ use crate::model::status::status_label;
 use crate::store::{self, actions, list, nav, prefs, session, Store};
 use crate::ui::covers::optimized_cover_url;
 use crate::ui::popup;
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, tag, text_button, tip};
 

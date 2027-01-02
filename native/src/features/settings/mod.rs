@@ -6,6 +6,7 @@ mod diagnostics;
 mod fields;
 mod files;
 mod library;
+mod memory;
 mod playback;
 mod shortcuts;
 mod system;
@@ -15,17 +16,19 @@ mod tracker;
 use std::collections::HashMap;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, FontWeight,
+    div, prelude::*, AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, FontWeight,
     ScrollHandle, SharedString, Stateful, Subscription, Window,
 };
 use gpui_component::color_picker::{ColorPickerEvent, ColorPickerState};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::Sizable as _;
+use gpui_component::slider::SliderState;
+use gpui_component::tooltip::Tooltip;
 
 use crate::model::fuzzy::{Query, Record};
 use crate::store::{self, nav, session, Store};
 use crate::ui::covers::{self, CoverCache};
+use crate::ui::scale::{dp, px};
 use crate::ui::theme::*;
 use crate::ui::widgets::icon;
 
@@ -82,7 +85,7 @@ impl Section {
             Self::Tracker => "user",
             Self::Library => "hard-drive",
             Self::Playback => "circle-play",
-            Self::Torrents => "download",
+            Self::Torrents => "magnet",
             Self::System => "monitor",
             Self::Shortcuts => "keyboard",
             Self::Diagnostics => "flask-conical",
@@ -107,6 +110,7 @@ pub const OPTIONS: &[Opt] = &[
     opt(Section::Appearance, "Accent color", &["theme", "highlight"]),
     opt(Section::Appearance, "Follow system theme", &["automatic", "dark mode", "light mode", "night"]),
     opt(Section::Appearance, "Light theme", &["automatic", "day"]),
+    opt(Section::Appearance, "Zoom", &["size", "scale", "text", "font", "larger", "smaller", "ui"]),
     opt(Section::Appearance, "Title language", &["romaji", "english", "native", "japanese"]),
     opt(Section::Appearance, "Date format", &["day", "month", "year", "region"]),
     opt(Section::Appearance, "Clock", &["time", "24h", "12h", "hours"]),
@@ -155,18 +159,22 @@ pub const OPTIONS: &[Opt] = &[
     opt(Section::System, "Start hidden", &["hidden", "tray", "startup", "login"]),
     opt(Section::Diagnostics, "Test a file name", &["parser", "anitomy", "episode", "match", "test"]),
     opt(Section::Diagnostics, "Log", &["bug", "report", "errors", "file"]),
-    opt(Section::Diagnostics, "Memory", &["ram", "usage", "performance"]),
+    opt(Section::Diagnostics, "Memory", &["ram", "usage", "performance", "graph", "fps", "covers"]),
     opt(Section::About, "Version", &["update", "github", "release"]),
     opt(Section::About, "Your data", &["folder", "database", "location"]),
-    opt(Section::About, "Season rules", &["anime relations", "episodes", "update"]),
-    opt(Section::About, "Update rules at startup", &["anime relations", "update", "check"]),
+    opt(Section::About, "Anime relations", &["season rules", "episodes", "update"]),
+    opt(Section::About, "Update relations at startup", &["anime relations", "rules", "update", "check"]),
     opt(Section::About, "Settings backups", &["restore", "snapshot"]),
 ];
 
-/// One option: its name and hint on the left, its control on the right, or below when it is `wide`.
+/// One option: its name on the left, its control on the right, or below when it is `wide`. What isn't clear from
+/// the name goes behind an icon next to it; only what is so right now (a path, a count) is always there.
 struct Row {
     label: SharedString,
-    hint: SharedString,
+    /// Shown when the icon next to the label is pointed at
+    info: SharedString,
+    /// Shown under the label
+    note: SharedString,
     control: AnyElement,
     wide: bool,
     /// Belongs to the option above it; `false`: that one is off, so this one does nothing
@@ -174,12 +182,29 @@ struct Row {
 }
 
 impl Row {
-    fn new(label: impl Into<SharedString>, hint: impl Into<SharedString>, control: impl IntoElement) -> Self {
-        Self { label: label.into(), hint: hint.into(), control: control.into_any_element(), wide: false, under: None }
+    fn new(label: impl Into<SharedString>, control: impl IntoElement) -> Self {
+        Self {
+            label: label.into(),
+            info: SharedString::default(),
+            note: SharedString::default(),
+            control: control.into_any_element(),
+            wide: false,
+            under: None,
+        }
     }
 
-    fn wide(label: impl Into<SharedString>, hint: impl Into<SharedString>, control: impl IntoElement) -> Self {
-        Self { wide: true, ..Self::new(label, hint, control) }
+    fn wide(label: impl Into<SharedString>, control: impl IntoElement) -> Self {
+        Self { wide: true, ..Self::new(label, control) }
+    }
+
+    fn info(mut self, text: impl Into<SharedString>) -> Self {
+        self.info = text.into();
+        self
+    }
+
+    fn note(mut self, text: impl Into<SharedString>) -> Self {
+        self.note = text.into();
+        self
     }
 
     fn under(mut self, on: bool) -> Self {
@@ -207,6 +232,9 @@ pub struct Settings {
     scroll: ScrollHandle,
     covers: Entity<CoverCache>,
     accent: Entity<ColorPickerState>,
+    zoom: Entity<SliderState>,
+    /// The zoom the slider was last set to
+    zoom_shown: u16,
     fields: HashMap<&'static str, fields::Field>,
     /// The shortcut waiting for its new keys
     recording: Option<shortcuts::Recording>,
@@ -236,13 +264,13 @@ fn button(id: impl Into<gpui::ElementId>, name: &'static str, label: impl Into<S
         .flex_none()
         .items_center()
         .gap(px(6.))
-        .h(px(28.))
-        .px(px(10.))
+        .h(px(30.))
+        .px(px(11.))
         .rounded(px(8.))
         .border_1()
         .border_color(c(BORDER_SUBTLE))
         .bg(c(BG_TERTIARY))
-        .text_size(px(12.))
+        .text_size(px(13.))
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
         .hover(|s| s.border_color(ca(ACCENT, 0.5)))
@@ -255,6 +283,7 @@ impl Settings {
         store::follow(&[Store::Session, Store::Prefs, Store::Activity, Store::Records, Store::Torrents], cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
         let accent = cx.new(|cx| ColorPickerState::new(window, cx));
+        let zoom = appearance::zoom_slider(cx);
         let subscriptions = vec![
             cx.observe_in(&store::nav_entity(cx), window, |this, _, window, cx| this.follow(window, cx)),
             cx.subscribe(&search, |this, _, event, cx| {
@@ -268,6 +297,7 @@ impl Settings {
                     appearance::set_accent(hex_of(*color), cx);
                 }
             }),
+            cx.subscribe(&zoom, |_, _, event, cx| appearance::zoom_moved(event, cx)),
         ];
         Self {
             open: false,
@@ -278,6 +308,8 @@ impl Settings {
             scroll: ScrollHandle::new(),
             covers: covers::shared(cx),
             accent,
+            zoom,
+            zoom_shown: store::prefs(cx).zoom,
             fields: HashMap::new(),
             recording: None,
             notice: None,
@@ -358,14 +390,23 @@ impl Settings {
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(row.label))
-                .when(!row.hint.is_empty(), |el| {
-                    el.child(div().text_size(px(11.5)).text_color(c(TEXT_MUTED)).child(row.hint))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(div().min_w_0().child(row.label.clone()))
+                        .when(!row.info.is_empty(), |el| el.child(info(&row.label, row.info))),
+                )
+                .when(!row.note.is_empty(), |el| {
+                    el.child(div().text_size(px(12.5)).text_color(c(TEXT_MUTED)).child(row.note))
                 });
             let el = div()
                 .relative()
                 .px(px(16.))
-                .py(px(11.))
+                .py(px(12.))
                 .when(row.under.is_some(), |el| el.pl(px(34.)))
                 .when(row.under == Some(false), |el| el.opacity(0.45))
                 .when(i < last, |el| el.border_b_1().border_color(c(BORDER_SUBTLE)));
@@ -389,7 +430,7 @@ impl Settings {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(div().px(px(4.)).text_size(px(12.)).font_weight(FontWeight::BOLD).text_color(c(TEXT_SECONDARY)).child(group.title))
+            .child(div().px(px(4.)).text_size(px(13.)).font_weight(FontWeight::BOLD).text_color(c(TEXT_SECONDARY)).child(group.title))
             .child(
                 div()
                     .rounded(px(12.))
@@ -399,6 +440,19 @@ impl Settings {
                     .children(rows),
             )
     }
+}
+
+/// The icon that explains an option.
+fn info(label: &SharedString, text: SharedString) -> impl IntoElement {
+    let shown = text.clone();
+    div()
+        .id(SharedString::from(format!("info-{label}")))
+        .aria_label(text)
+        .flex_none()
+        .text_color(c(TEXT_MUTED))
+        .hover(|s| s.text_color(c(ACCENT)))
+        .tooltip(move |window, cx| Tooltip::new(shown.clone()).build(window, cx))
+        .child(icon("info").size(px(14.)))
 }
 
 /// `#rrggbb` of a color.
@@ -439,10 +493,10 @@ impl Render for Settings {
                 .flex()
                 .items_center()
                 .gap(px(9.))
-                .h(px(32.))
+                .h(px(36.))
                 .px(px(10.))
                 .rounded(px(9.))
-                .text_size(px(13.))
+                .text_size(px(14.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
                 .map(|el| {
@@ -452,7 +506,7 @@ impl Render for Settings {
                         el.text_color(c(TEXT_SECONDARY)).hover(|s| s.bg(c(BG_TERTIARY)).text_color(c(TEXT_PRIMARY)))
                     }
                 })
-                .child(icon(section.icon()).size(px(15.)))
+                .child(icon(section.icon()).size(px(16.)))
                 .child(section.label())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.section = section;
@@ -465,14 +519,14 @@ impl Render for Settings {
         });
         let sections: Vec<_> = sections.collect();
         let size = window.viewport_size();
-        let height = (f32::from(size.height) - 90.).clamp(320., 720.);
+        let height = (dp(size.height) - 60.).clamp(320., 860.);
         let panel = div()
             .track_focus(&self.focus)
             .id("settings")
             .role(gpui::Role::Dialog)
             .aria_label("Settings")
             .key_context("Settings")
-            .w(px(940.))
+            .w(px(1080.))
             .max_w_full()
             .h(px(height))
             .flex()
@@ -491,7 +545,7 @@ impl Render for Settings {
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(
                 div()
-                    .w(px(200.))
+                    .w(px(216.))
                     .flex_none()
                     .h_full()
                     .flex()
@@ -501,11 +555,10 @@ impl Render for Settings {
                     .border_r_1()
                     .border_color(c(BORDER_SUBTLE))
                     .bg(ca(BG_PRIMARY, 0.5))
-                    .child(div().px(px(4.)).pb(px(8.)).text_size(px(16.)).font_weight(FontWeight::BOLD).child("Settings"))
+                    .child(div().px(px(4.)).pb(px(8.)).text_size(px(18.)).font_weight(FontWeight::BOLD).child("Settings"))
                     .child(
                         div().pb(px(8.)).child(
                             Input::new(&self.search)
-                                .small()
                                 .cleanable(true)
                                 .prefix(icon("search").size(px(13.)).text_color(c(TEXT_MUTED)))
                                 .aria_label("Search settings"),

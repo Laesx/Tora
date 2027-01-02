@@ -1,7 +1,7 @@
 //! The two cards: a poster, and a large one with enough to decide without opening it.
 
 use gpui::{
-    div, linear_color_stop, linear_gradient, prelude::*, px, Context, Corners, Div, FontWeight, Hsla, MouseButton, Pixels,
+    div, linear_color_stop, linear_gradient, prelude::*, Context, Corners, Div, FontWeight, Hsla, MouseButton, Pixels,
     Point, SharedString, Stateful,
 };
 use tora_core::trackers::SeasonalAnime;
@@ -16,6 +16,7 @@ use crate::model::status::Status;
 use crate::store::{self, list, nav, session};
 use crate::ui::covers::Cover;
 use crate::ui::motion::mix;
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, open_link, tip};
 

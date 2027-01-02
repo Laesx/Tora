@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
-    div, point, prelude::*, px, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    div, point, prelude::*, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
     MouseButton, Pixels, Point, Window,
 };
 use tora_core::trackers::SeasonalAnime;
@@ -24,6 +24,7 @@ use crate::ui::covers::{self, optimized_cover_url, CoverCache};
 use crate::ui::motion::{Clock, Spring, FADE};
 use crate::ui::popup;
 use crate::ui::scroller::{self, Scroller, Scrolls};
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::icon;
 

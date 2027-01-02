@@ -5,6 +5,9 @@
 //! By hand: every 2 s with frames it prints count, p50, p95, max and how many times the grid / drawer
 //! views rendered, so a hover sweep or a scroll reads as one line. In a tour, each phase prints one line.
 
+//!
+//! The performance window ([`watch`]) reads the same frames.
+
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
@@ -24,6 +27,14 @@ struct Probe {
     /// Time between two frames in a row (a longer gap is a pause, not a frame)
     intervals: Vec<Duration>,
     last_end: Option<Instant>,
+    /// The performance window is open: its frames since it last asked
+    watched: Option<Vec<Duration>>,
+}
+
+impl Probe {
+    fn measures(&self) -> bool {
+        self.enabled || self.watched.is_some()
+    }
 }
 
 thread_local! {
@@ -35,6 +46,21 @@ thread_local! {
 
 pub fn enabled() -> bool {
     PROBE.with(|p| p.borrow().enabled)
+}
+
+/// Whether frames are measured at all.
+pub fn measures() -> bool {
+    PROBE.with(|p| p.borrow().measures())
+}
+
+/// Starts or stops collecting for the performance window.
+pub fn watch(on: bool) {
+    PROBE.with(|p| p.borrow_mut().watched = on.then(Vec::new));
+}
+
+/// The time between each two frames in a row since the last call.
+pub fn take_gaps() -> Vec<Duration> {
+    PROBE.with(|p| p.borrow_mut().watched.as_mut().map(std::mem::take).unwrap_or_default())
 }
 
 /// For `tour.rs` (phase 4)
@@ -50,7 +76,7 @@ pub fn start_tour() {
 pub fn frame_start() {
     PROBE.with(|p| {
         let mut p = p.borrow_mut();
-        if p.enabled {
+        if p.measures() {
             p.frame_start = Some(Instant::now());
         }
     });
@@ -116,10 +142,15 @@ fn frame_end() {
         let mut p = p.borrow_mut();
         let Some(start) = p.frame_start.take() else { return false };
         let now = Instant::now();
-        p.samples.push(now - start);
-        if let Some(last) = p.last_end.replace(now).filter(|last| now - *last < Duration::from_millis(100)) {
-            p.intervals.push(now - last);
+        let gap = p.last_end.replace(now).map(|last| now - last).filter(|gap| *gap < Duration::from_millis(100));
+        if let Some(watched) = &mut p.watched {
+            watched.extend(gap);
         }
+        if !p.enabled {
+            return false;
+        }
+        p.samples.push(now - start);
+        p.intervals.extend(gap);
         let window_start = *p.window_start.get_or_insert(now);
         !p.tour && now - window_start >= Duration::from_secs(2)
     });

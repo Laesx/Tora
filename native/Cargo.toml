@@ -44,6 +44,8 @@ jiff = "1"
 # desktop over D-Bus
 tray-icon = { version = "0.25", default-features = false, features = ["ksni"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+# Keeping the performance window on top (Windows)
+raw-window-handle = "0.6"
 # Starting with the computer
 auto-launch = "0.6"
 # NFKD for the search (compiled data; already in GPUI's tree)

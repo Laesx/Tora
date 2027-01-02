@@ -1,10 +1,11 @@
 //! The right-click menu: one for the window, drawn over everything by the shell.
 
 use gpui::{
-    anchored, deferred, div, prelude::*, px, App, Context, DismissEvent, Entity, FocusHandle, Focusable as _, Global,
+    anchored, deferred, div, prelude::*, App, Context, DismissEvent, Entity, FocusHandle, Focusable as _, Global,
     Pixels, Point, Subscription, Window,
 };
 use gpui_component::menu::PopupMenu;
+use crate::ui::scale::px;
 
 /// As the kit's own menus (`gpui_base::POPUP_PRIORITY`)
 const POPUP_PRIORITY: usize = 100;

@@ -1,6 +1,6 @@
 //! Which anime is this? The anime of the list whose names are closest, or a search in it.
 
-use gpui::{div, img, prelude::*, px, Context, Entity, FontWeight, ObjectFit, SharedString, Subscription, Window};
+use gpui::{div, img, prelude::*, Context, Entity, FontWeight, ObjectFit, SharedString, Subscription, Window};
 use gpui_component::input::{Input, InputEvent, InputState};
 use tora_core::db::AnimeEntry;
 
@@ -9,6 +9,7 @@ use crate::model::status::status_label;
 use crate::store::{self, list, playing, session, Store};
 use crate::ui::covers::optimized_cover_url;
 use crate::store::nav;
+use crate::ui::scale::px;
 use crate::ui::theme::*;
 use crate::ui::widgets::{icon, text_button};
 
